@@ -247,7 +247,7 @@ import { getAuth, onAuthStateChanged }
 import {
   getFirestore, collection, query, where, orderBy, limit,
   getDocs, onSnapshot, doc, getDoc, updateDoc, arrayUnion, arrayRemove, increment,
-  writeBatch
+  writeBatch, addDoc, serverTimestamp
 } from 'https://www.gstatic.com/firebasejs/12.18.0/firebase-firestore.js';
 import { ensureUserProfile } from './wave-profile-utils.js';
 
@@ -505,6 +505,19 @@ async function handleFollowToggle(btn) {
       btn.className   = 'sfl-btn sfl-btn-sm sfl-btn-outline srch-follow-btn is-following';
       btn.setAttribute('aria-label', 'Following — click to unfollow');
       LOG.follow('Follow complete currentUid:', _user.uid, '→ targetUid:', uid);
+
+      // Notify the followed user (non-critical)
+      getDoc(myRef).then(meSnap => {
+        const me       = meSnap.exists() ? meSnap.data() : null;
+        const myName   = snxGetDisplayName(me, _user);
+        const myAvatar = me?.avatar || _user.photoURL || '';
+        return addDoc(collection(db, 'notifications', uid, 'items'), {
+          type: 'follow', fromUid: _user.uid, fromName: myName, fromAvatar: myAvatar,
+          fromProfile: `sfl-profile.html?uid=${_user.uid}`,
+          message: `${myName} started following you.`,
+          read: false, ts: serverTimestamp(), createdAt: Date.now(),
+        });
+      }).catch(() => {});
     }
   } catch(e) {
     LOG.error('Follow toggle error:', e.code, e.message);

@@ -126,9 +126,10 @@ import { getAuth, onAuthStateChanged }
   from 'https://www.gstatic.com/firebasejs/12.18.0/firebase-auth.js';
 import {
   getFirestore, collection, query, orderBy, limit, onSnapshot,
-  doc, updateDoc, writeBatch, getDocs, where
+  doc, getDoc, updateDoc, writeBatch, getDocs, where
 } from 'https://www.gstatic.com/firebasejs/12.18.0/firebase-firestore.js';
 import { ensureUserProfile } from './wave-profile-utils.js';
+import { snxGetNameFromData } from './snx-profile.js';
 
 // ── Always use the named 'shadow-nexus-wave' app to avoid collisions ──────────
 const _SNW_APP_NAME = 'shadow-nexus-wave';
@@ -184,12 +185,16 @@ function buildNotif(id, data) {
 
   // Build avatar or icon
   const avatarHTML = data.fromAvatar
-    ? `<img src="${data.fromAvatar}" style="width:40px;height:40px;border-radius:50%;object-fit:cover;flex-shrink:0;border:1px solid var(--sfl-border);" alt="" onerror="this.outerHTML='<div class=notif-icon>${icon}</div>'">`
+    ? `<img class="notif-avatar" src="${esc(data.fromAvatar)}" style="width:40px;height:40px;border-radius:50%;object-fit:cover;flex-shrink:0;border:1px solid var(--sfl-border);" alt="">`
     : `<div class="notif-icon">${icon}</div>`;
 
-  const textHTML = data.message
-    ? data.message.replace(/^(\S+)/, '<strong>$1</strong>')
-    : buildNotifText(data);
+  // When we know who sent it, always build the text from the type so the
+  // sender's name can be swapped for their *current* profile name below.
+  // (The stored fromName/message is frozen at send time and is often a
+  // placeholder like "Wave User" if the sender's profile hadn't loaded.)
+  const textHTML = (data.fromUid || !data.message)
+    ? buildNotifText(data)
+    : esc(data.message).replace(/^(\S+)/, '<strong>$1</strong>');
 
   a.innerHTML = `
     ${avatarHTML}
@@ -199,12 +204,52 @@ function buildNotif(id, data) {
     </div>
     ${isUnread ? '<div class="notif-unread-dot"></div>' : ''}
   `;
+  const img = a.querySelector('img.notif-avatar');
+  if (img) img.addEventListener('error', () => {
+    const d = document.createElement('div'); d.className = 'notif-icon'; d.textContent = icon; img.replaceWith(d);
+  }, { once: true });
+  if (data.fromUid) hydrateSender(a, data.fromUid, icon);
   a.addEventListener('click', () => markRead(id));
   return a;
 }
 
+const PLACEHOLDER_NAMES = new Set(['', 'wave user', 'user', 'unknown', 'unknown user', 'guest', 'anonymous']);
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+// Look up each sender's live profile once per page load.
+const _senderCache = new Map();
+function getSender(uid) {
+  if (!_senderCache.has(uid)) {
+    _senderCache.set(uid, getDoc(doc(db, 'users', uid))
+      .then(s => s.exists() ? s.data() : null)
+      .catch(() => null));
+  }
+  return _senderCache.get(uid);
+}
+
+async function hydrateSender(el, uid, icon) {
+  const u = await getSender(uid);
+  if (!u) return;
+  const name = snxGetNameFromData(u);
+  const nameEl = el.querySelector('.notif-from');
+  if (nameEl && !PLACEHOLDER_NAMES.has(name.trim().toLowerCase())) nameEl.textContent = name;
+  if (u.avatar && !el.querySelector('img.notif-avatar')) {
+    const iconEl = el.querySelector('.notif-icon');
+    if (iconEl) {
+      const img = document.createElement('img');
+      img.className = 'notif-avatar';
+      img.src = u.avatar; img.alt = '';
+      img.style.cssText = 'width:40px;height:40px;border-radius:50%;object-fit:cover;flex-shrink:0;border:1px solid var(--sfl-border);';
+      img.addEventListener('error', () => img.replaceWith(iconEl), { once: true });
+      iconEl.replaceWith(img);
+    }
+  }
+}
+
 function buildNotifText(data) {
-  const from = data.fromName ? `<strong>${data.fromName}</strong>` : '<strong>Wave User</strong>';
+  const from = `<strong class="notif-from">${esc(data.fromName || 'Wave User')}</strong>`;
   switch(data.type) {
     case 'follow':        return `${from} started following you`;
     case 'like':          return `${from} liked your video`;
@@ -214,7 +259,7 @@ function buildNotifText(data) {
     case 'video':         return `${from} uploaded a new video`;
     case 'message':       return `${from} sent you a message`;
     case 'friendRequest': return `${from} sent you a friend request`;
-    default:              return data.text || 'New notification';
+    default:              return esc(data.text || data.message || 'New notification');
   }
 }
 
