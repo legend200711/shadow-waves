@@ -72,10 +72,11 @@ export async function claimLegendName(user, { username, displayName }) {
       });
     } else {
       // Legacy Wave profile — back-fill Legends counters without touching existing data.
-      const legacyCounts = { followerCount: (prev.followers || []).length, followingCount: (prev.following || []).length };
-      for (const [k, v] of Object.entries({ ...legacyCounts, postCount: 0, isPrivate: false, bio: '', cover: '' })) {
-        if (prev[k] === undefined) base[k] = v;
-      }
+      // Counters may be missing or null on old docs; repair them from the legacy arrays.
+      const len = a => (Array.isArray(a) ? a.length : 0);
+      const counters = { followerCount: len(prev.followers), followingCount: len(prev.following), postCount: 0 };
+      for (const [k, v] of Object.entries(counters)) if (typeof prev[k] !== 'number') base[k] = v;
+      for (const [k, v] of Object.entries({ isPrivate: false, bio: '', cover: '' })) if (prev[k] == null) base[k] = v;
       if (!prev.avatar && user.photoURL) base.avatar = user.photoURL;
     }
     tx.set(userRef, base, { merge: true });
