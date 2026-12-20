@@ -19,6 +19,11 @@ export const WORKER_URL = EMULATOR
   : WAVE_WORKER_URL;
 if (EMULATOR && params.get('worker')) sessionStorage.setItem('legends.worker', params.get('worker'));
 
+/** Media goes to Cloudflare R2 through the Worker. Emulator runs use the Storage
+ *  emulator unless ?r2 is given (then the local Worker's R2 stand-in is used). */
+export const R2_UPLOADS = !EMULATOR || params.has('r2') || sessionStorage.getItem('legends.r2') === '1';
+if (EMULATOR && params.has('r2')) sessionStorage.setItem('legends.r2', '1');
+
 /** Firestore collection names. Posts live in the pre-existing `videos` collection
  *  so content uploaded through the classic Wave pages appears in Legends too. */
 export const COL = {

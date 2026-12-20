@@ -1774,7 +1774,10 @@ export default {
     // LEGENDS: token now requires a Firebase ID token; identity = verified uid and
     // publishing is limited to the room's host or seated co-hosts.
     if (url.pathname === '/livekit-token') return handleLegendsLiveKitToken(request, env, legendsCtx(cors, sec));
-    if (url.pathname.startsWith('/legends/')) return handleLegends(request, env, legendsCtx(cors, sec));
+    if (url.pathname.startsWith('/legends/')) {
+      const lr = await handleLegends(request, env, legendsCtx(cors, sec));
+      if (lr) return lr; // null → GET of an uploaded file, served by the R2 route below
+    }
 
     // ── Cloudflare Stream endpoints ──
     if (url.pathname === '/stream/upload-url') return handleStreamUploadUrl(request, env, cors, sec);

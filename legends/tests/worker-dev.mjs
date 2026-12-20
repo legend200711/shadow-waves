@@ -17,7 +17,23 @@ const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lgw-')), 'worker.mj
 await build({ entryPoints: [path.join(repo, 'wave-worker.js')], bundle: true, format: 'esm', platform: 'neutral', outfile: out, logLevel: 'warning' });
 const worker = (await import(pathToFileURL(out).href)).default;
 
+// In-memory stand-in for the R2 binding (put/get/delete only — what the Legends paths use).
+const objects = new Map();
+const BUCKET = {
+  async put(key, value, opts = {}) {
+    const buf = value instanceof ArrayBuffer ? Buffer.from(value) : Buffer.from(await new Response(value).arrayBuffer());
+    objects.set(key, { buf, httpMetadata: opts.httpMetadata || {}, customMetadata: opts.customMetadata || {} });
+    return { key, size: buf.length };
+  },
+  async get(key) {
+    const o = objects.get(key); if (!o) return null;
+    return { body: new Blob([o.buf]).stream(), size: o.buf.length, httpMetadata: o.httpMetadata, customMetadata: o.customMetadata, httpEtag: `"${o.buf.length}"` };
+  },
+  async delete(key) { objects.delete(key); },
+};
+
 const env = {
+  BUCKET,
   LEGENDS_EMULATOR: '1',
   FIRESTORE_EMULATOR_HOST: process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080',
   LIVEKIT_API_KEY: process.env.LIVEKIT_API_KEY || 'devkey',

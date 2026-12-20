@@ -1,13 +1,14 @@
 /**
  * uploads.js — media pipeline.
- *   Images → resized/compressed in the browser (max 1600px JPEG/WebP) → Firebase Storage.
- *   Video  → production: the existing Worker R2 multipart pipeline (/mpu/*)
- *            emulator:   Firebase Storage emulator (same rules path videos/{uid}/…)
+ *   Images → resized/compressed in the browser (max 1600px JPEG) → Cloudflare R2
+ *            via the Worker's authenticated /legends/upload endpoint.
+ *   Video  → the existing Worker R2 multipart pipeline (/mpu/*), DMs included.
+ *   Emulator runs (without ?r2) use the Firebase Storage emulator instead.
  * All uploads report progress via onProgress(0..1) and can be cancelled via AbortSignal.
  */
 import { storage, auth } from '../core/firebase.js';
 import { storageRef, uploadBytesResumable, getDownloadURL } from '../core/fb.js';
-import { APP, EMULATOR, WORKER_URL } from '../core/config.js';
+import { APP, R2_UPLOADS, WORKER_URL } from '../core/config.js';
 
 export function checkFile(file, kind) {
   if (!file) return 'Choose a file first.';
@@ -82,13 +83,36 @@ export async function uploadImage(folder, file, opts = {}) {
   const path = folder === 'dm'
     ? `dmMedia/${uid}/${opts.convId}/${Date.now()}_${rand()}.jpg`
     : `${folder}/${uid}/${Date.now()}_${rand()}.${blob === file ? ext(file, 'jpg') : 'jpg'}`;
+  if (R2_UPLOADS) return workerImageUpload(folder, blob, opts);
   return storageUpload(path, blob, { ...opts, contentType: blob.type || 'image/jpeg' });
+}
+
+async function workerImageUpload(folder, blob, { onProgress, signal } = {}) {
+  const idToken = await auth.currentUser.getIdToken();
+  const form = new FormData();
+  form.append('folder', folder);
+  form.append('idToken', idToken);
+  form.append('file', blob, `image.${(blob.type || 'image/jpeg').split('/')[1] || 'jpg'}`);
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${WORKER_URL}/legends/upload`);
+    xhr.upload.onprogress = e => e.lengthComputable && onProgress?.(e.loaded / e.total);
+    xhr.onload = () => {
+      let body = {}; try { body = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status === 200 && body.url) return resolve({ url: body.url, r2Key: body.key });
+      reject(new Error(body.message || (xhr.status === 404 ? 'Upload server is out of date — redeploy the Worker.' : `Upload failed (${xhr.status || 'network error'}).`)));
+    };
+    xhr.onerror = () => reject(new Error('Upload failed — could not reach the upload server.'));
+    xhr.onabort = () => reject(Object.assign(new Error('Upload cancelled'), { cancelled: true }));
+    signal?.addEventListener('abort', () => xhr.abort());
+    xhr.send(form);
+  });
 }
 
 /** Upload a video. Returns { url, r2Key? , path? } */
 export async function uploadVideo(file, { onProgress, signal, folder = 'videos', convId } = {}) {
   const user = auth.currentUser; if (!user) throw new Error('Sign in first.');
-  if (EMULATOR || folder === 'dm') {
+  if (!R2_UPLOADS) {
     const path = folder === 'dm'
       ? `dmMedia/${user.uid}/${convId}/${Date.now()}_${rand()}.${ext(file, 'mp4')}`
       : `videos/${user.uid}/${Date.now()}_${rand()}.${ext(file, 'mp4')}`;
