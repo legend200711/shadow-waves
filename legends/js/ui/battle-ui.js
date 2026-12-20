@@ -3,8 +3,8 @@
  *
  * Renders a split stage (this room's host on the left, the opponent on the right),
  * a score bar + timer HUD, countdown / winner overlays, per-side flame + gift buttons
- * and score pops. The opponent's video is pulled from their LiveKit room with a
- * subscribe-only token. All timing derives from the battle doc (startsAt / endsAt),
+ * and score pops. The opponent's video is pulled from their live room (phone-to-phone) as a
+ * receive-only viewer. All timing derives from the battle doc (startsAt / endsAt),
  * so every viewer sees the same phase without a server tick.
  *
  * mountBattle(container, opts) → { id, active, refresh(), destroy() }

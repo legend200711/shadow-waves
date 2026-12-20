@@ -1,6 +1,34 @@
 {
   "rules": {
 
+    // ── LEGENDS phone-to-phone live video signaling ──────────────────
+    // peers/{uid}: each phone in a live announces itself (only as itself).
+    // signals/{to}/{id}: WebRTC offers/answers/ICE addressed to one user;
+    // the sender must be the signed-in user, only the recipient can read
+    // or delete them. Who may SEND video is enforced by every receiver
+    // against the Firestore room doc (host + seated co-hosts only).
+    "legendsMesh": {
+      "$host": {
+        "peers": {
+          ".read": "auth != null",
+          "$uid": {
+            ".write": "auth != null && auth.uid == $uid && auth.token.firebase.sign_in_provider != 'anonymous'",
+            ".validate": "!newData.exists() || (newData.hasChildren(['session', 'publish', 'ts']) && newData.child('session').isString() && newData.child('session').val().length <= 40 && newData.child('publish').isBoolean())"
+          }
+        },
+        "signals": {
+          "$to": {
+            ".read": "auth != null && auth.uid == $to",
+            ".write": "auth != null && auth.uid == $to && !newData.exists()",
+            "$id": {
+              ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && ((!data.exists() && newData.child('from').val() == auth.uid) || (auth.uid == $to && !newData.exists()))",
+              ".validate": "!newData.exists() || (newData.hasChildren(['from', 'fs', 'ts', 'type', 'data']) && newData.child('data').isString() && newData.child('data').val().length < 20000)"
+            }
+          }
+        }
+      }
+    },
+
     // ── Co-Host system ────────────────────────────────────────────────
     // settings: written only by the host (uid == $liveId is the host UID).
     // requests: viewers request to join — writer must be themselves.

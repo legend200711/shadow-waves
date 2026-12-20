@@ -1,5 +1,5 @@
 /**
- * LIVE ROOM — LiveKit video stage (host + up to 5 co-hosts), chat, flames,
+ * LIVE ROOM — phone-to-phone video stage (host + up to 5 co-hosts), chat, flames,
  * gifts, moderation, co-host invites/requests, and Live Battles.
  */
 import { h, raw, mount } from '../core/dom.js';
@@ -9,7 +9,7 @@ import { store } from '../core/store.js';
 import { APP } from '../core/config.js';
 import * as L from '../services/live.js';
 import * as B from '../services/battles.js';
-import { LiveStage, LiveUnavailableError, moderate } from '../services/media.js';
+import { LiveStage, LiveUnavailableError, MAX_VIDEO_VIEWERS } from '../services/media.js';
 import { avatar, followButton, empty, userRow } from '../ui/components.js';
 import { openSheet, actionSheet, confirmSheet } from '../ui/sheet.js';
 import { openGiftPanel, playGiftFx } from '../ui/gifts-ui.js';
@@ -66,6 +66,7 @@ export async function render(root, { params }) {
     if (nextRole !== role) switchRole(nextRole, role);
     if (role === 'guest') applyForceMute(!!r.seats[me]?.forceMuted);
     if ((r.battleId || null) !== (battleCtl?.id || null)) syncBattle(r.battleId);
+    stage?.reconcile?.(); // seats changed → who may send video changed
     paintStage(); paintBar();
   }));
 
@@ -122,7 +123,7 @@ export async function render(root, { params }) {
     cleanups.push(L.watchMyInvite(hostUid, me, inv => { myInvite = inv; paintInviteBanner(); paintBar(); }));
   }
 
-  /* ── Role switching (viewer ↔ guest) and LiveKit connection ── */
+  /* ── Role switching (viewer ↔ guest) and the video connection ── */
   async function switchRole(next, prev) {
     role = next;
     if (prev === 'guest' && next === 'viewer') toast('You left the stage.');
@@ -134,13 +135,19 @@ export async function render(root, { params }) {
     connecting = true; videoNote = 'Connecting…'; paintStage();
     try {
       stage?.disconnect();
-      stage = new LiveStage({
-        onUpdate: p => { participants = p; paintStage(); },
+      const st = stage = new LiveStage({
+        onUpdate: p => { if (stage === st) { participants = p; paintStage(); } },
         onState: s => {
+          if (stage !== st) return;
           if (s === 'audio-blocked') showAudioUnlock();
-          if (s === 'reconnecting') videoNote = 'Reconnecting…';
           if (s === 'connected') videoNote = '';
+          if (s === 'full') videoNote = `This live is full — video is limited to ${MAX_VIDEO_VIEWERS} viewers. You can still chat.`;
           paintStage();
+        },
+        // Only the host and seated co-hosts may send video; a force-muted co-host isn't heard.
+        policy: {
+          isPublisher: uid => uid === hostUid || !!room?.seats?.[uid],
+          isMuted: uid => !!room?.seats?.[uid]?.forceMuted,
         },
       });
       await stage.connect(L.roomNameFor(hostUid), { publish });
@@ -346,12 +353,11 @@ export async function render(root, { params }) {
   async function toggleGuestMute(person) {
     const muted = !!room.seats[person.uid]?.forceMuted;
     try { await L.setGuestForceMute(hostUid, person.uid, !muted); } catch (e) { return toast(errMsg(e), { type: 'error' }); }
-    // Also mute the published track on the media server, so it stops even if the guest's app misbehaves.
-    if (!muted) moderate('mute', person.uid);
+    // Every viewer's phone also stops playing a force-muted co-host (media.js policy.isMuted).
   }
   async function removeGuest(person) {
     try { await L.unseatGuest(hostUid, person.uid); } catch (e) { return toast(errMsg(e), { type: 'error' }); }
-    moderate('remove', person.uid);
+    // Unseated → every phone stops accepting their video (media.js policy.isPublisher).
     L.systemLine(hostUid, `${person.name} was removed from the stage`);
   }
   function manageGuest(person) {

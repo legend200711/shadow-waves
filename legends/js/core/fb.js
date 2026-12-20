@@ -18,7 +18,7 @@ export {
 
 export {
   ref as dbRef, set as dbSet, onValue, onDisconnect, remove as dbRemove,
-  serverTimestamp as dbTimestamp, connectDatabaseEmulator,
+  serverTimestamp as dbTimestamp, connectDatabaseEmulator, push as dbPush, onChildAdded, update as dbUpdate,
 } from 'https://www.gstatic.com/firebasejs/12.18.0/firebase-database.js';
 
 export {

@@ -1,5 +1,5 @@
 /**
- * live.js — live-room state in Firestore/RTDB (video itself is LiveKit, see media.js).
+ * live.js — live-room state in Firestore/RTDB (video itself is phone-to-phone WebRTC, see media.js).
  *
  *  liveRooms/{hostUid}                 room doc (engine 'livekit'), seats{}, mutedUids[], battleId
  *  liveRooms/{hostUid}/liveMessages    chat + system lines
@@ -36,7 +36,7 @@ export function normalizeRoom(id, d = {}) {
     heartbeatAt: d.heartbeatAt || 0,
   };
 }
-/** A LiveKit room whose host stopped sending heartbeats (crash / lost network). */
+/** A Legends room (engine "livekit" is the historical marker for in-app rooms) whose host stopped sending heartbeats (crash / lost network). */
 export const isStale = r => r.engine === 'livekit' && r.heartbeatAt && Date.now() - r.heartbeatAt > 180000;
 export const heartbeat = hostUid => updateDoc(roomRef(hostUid), { heartbeatAt: Date.now() }).catch(() => {});
 /** URL to open a room: Legends rooms open in-app, legacy rooms in the classic player. */
