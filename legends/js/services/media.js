@@ -22,7 +22,10 @@ export async function fetchToken(roomName, canPublish) {
   } catch { throw new LiveUnavailableError('Live video service is unreachable.'); }
   const d = await r.json().catch(() => ({}));
   if (!r.ok) {
-    if (r.status === 500 && /not configured/i.test(d.error || '')) throw new LiveUnavailableError('Live video is not configured on the server yet (LiveKit API key/secret missing on the Worker).');
+    if (r.status === 500 && /not.configured/i.test(d.error || '')) {
+      const missing = Array.isArray(d.missing) && d.missing.length ? d.missing.join(', ') : 'LiveKit API key/secret';
+      throw new LiveUnavailableError(`Live video is not configured on the server yet — missing on the Worker: ${missing}.`);
+    }
     if (r.status === 403) throw Object.assign(new Error(d.error || 'forbidden'), { userMessage: 'You don\'t have a stage position in this live.' });
     throw new LiveUnavailableError(d.error || `Live token error (${r.status})`);
   }

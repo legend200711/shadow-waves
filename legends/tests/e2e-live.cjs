@@ -35,6 +35,7 @@ const videosPlaying = page => page.evaluate(() => [...document.querySelectorAll(
   const room = await until(() => H.adminGet(`liveRooms/${host.uid}`));
   ok(room && room.status === 'live' && room.engine === 'livekit' && room.title === 'Midnight session', 'room doc live');
   ok(await until(async () => (await videosPlaying(host.page)) >= 1, 15000), 'host sees own camera');
+  ok(await host.page.evaluate(() => { const w = document.createTreeWalker(document.querySelector('.room'), NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) if (n.nodeValue.trim() === 'null') return false; return true; }), 'no stray "null" text in the room');
 
   // ── Viewers ──
   await H.go(V[0].page, '/live-feed');

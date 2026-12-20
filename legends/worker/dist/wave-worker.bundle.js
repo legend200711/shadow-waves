@@ -129,7 +129,8 @@ var autoId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 20);
 var lkHttp = (env) => (env.LIVEKIT_URL || "").replace("wss://", "https://").replace("ws://", "http://");
 async function handleLiveKitToken(request, env, c) {
   if (request.method !== "POST") return json(c, 405, { error: "method_not_allowed" });
-  if (!env.LIVEKIT_API_KEY || !env.LIVEKIT_API_SECRET || !env.LIVEKIT_URL) return json(c, 500, { error: "LiveKit credentials not configured" });
+  const lkMissing = ["LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "LIVEKIT_URL"].filter((k) => !env[k]);
+  if (lkMissing.length) return json(c, 500, { error: "LiveKit credentials not configured", missing: lkMissing });
   const body = await request.json().catch(() => null);
   if (!body) return json(c, 400, { error: "invalid_json" });
   const claims = await verify(env, c, body.idToken);
@@ -179,7 +180,8 @@ async function lkAdmin(env, c, room, method, payload) {
   return d;
 }
 async function handleModerate(request, env, c) {
-  if (!env.LIVEKIT_API_KEY || !env.LIVEKIT_API_SECRET || !env.LIVEKIT_URL) return json(c, 500, { error: "not_configured" });
+  const lkMissing = ["LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "LIVEKIT_URL"].filter((k) => !env[k]);
+  if (lkMissing.length) return json(c, 500, { error: "not_configured", missing: lkMissing });
   const body = await request.json().catch(() => null);
   if (!body) return json(c, 400, { error: "invalid_json" });
   const claims = await verify(env, c, body.idToken);
