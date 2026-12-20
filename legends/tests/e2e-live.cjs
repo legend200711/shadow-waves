@@ -1,5 +1,5 @@
 /**
- * e2e-live.cjs — live streaming against a local LiveKit dev server + emulators + local Worker.
+ * e2e-live.cjs — phone-to-phone live streaming (WebRTC mesh) against the emulators + local Worker.
  * Host goes live → 5 viewers → chat / flames / gift → 6-person stage (request + invites)
  * → moderation (mute / remove) → second host → Live Battle with flames + gift → winner → end live.
  */
@@ -10,6 +10,12 @@ let fails = 0;
 const ok = (c, m) => { console.log(`${c ? 'PASS' : 'FAIL'} ${m}`); if (!c) fails++; };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 async function until(fn, ms = 10000, step = 300) { const t = Date.now(); while (Date.now() - t < ms) { try { const v = await fn(); if (v) return v; } catch {} await wait(step); } return null; }
+// DEBUG_PC=1 prints every phone's connections, stages and the signaling state when a video check fails.
+const pcInfo = async page => { if (!process.env.DEBUG_PC) return; console.log((await page.evaluate(async () => Promise.all((window.__pcs || []).filter(x => x.pc.connectionState !== 'closed').map(async ({ pc, rec }) => {
+  const inb = []; (await pc.getStats()).forEach(r => { if (r.type === 'inbound-rtp') inb.push(`${r.kind}:${r.packetsReceived}`); });
+  return `${(pc.peerUid || '?').slice(0, 4)} ${pc.connectionState}/${pc.signalingState} tx=[${pc.getTransceivers().map(t => `${t.mid}:${t.currentDirection}:${t.receiver.track?.kind}:${t.receiver.track?.muted ? 'M' : 'u'}`).join(' ')}] in=[${inb}] :: ${rec.log.join(',')}`;
+})))).join('\n'));
+};
 const tileInfo = page => page.evaluate(() => [...document.querySelectorAll('.stage .tile-live')].map(t => { const v = t.querySelector('video'); return `${t.dataset.seat.slice(0, 4)}:${v ? `rs${v.readyState}/w${v.videoWidth}/p${v.paused ? 0 : 1}` : t.innerText.replace(/\n/g, ' ').slice(0, 30)}`; }).join(' | '));
 const videosPlaying = page => page.evaluate(() => [...document.querySelectorAll('.stage .tile-live video, .battle-split video')].filter(v => v.readyState >= 2 && v.videoWidth > 0).length);
 
@@ -21,10 +27,27 @@ const videosPlaying = page => page.evaluate(() => [...document.querySelectorAll(
   const U = [];
   for (const [n, u] of names) {
     const x = await H.newUser(browser, { name: u, viewport: vp });
+    if (process.env.DEBUG_PC) await x.page.addInitScript(() => {
+      window.__pcs = []; const O = window.RTCPeerConnection;
+      window.RTCPeerConnection = class extends O { constructor(...a) { super(...a); const rec = { log: [] }; window.__pcs.push({ pc: this, rec });
+        this.addEventListener('signalingstatechange', () => rec.log.push(this.signalingState)); this.addEventListener('negotiationneeded', () => rec.log.push('nn'));
+        this.addEventListener('icecandidate', e => rec.log.push(e.candidate ? 'c' : 'c-end')); this.addEventListener('icegatheringstatechange', () => rec.log.push('g:' + this.iceGatheringState));
+        const aic = this.addIceCandidate.bind(this); this.addIceCandidate = async (x) => { try { const r = await aic(x); rec.log.push('+ice'); return r; } catch (e) { rec.log.push('+iceERR'); throw e; } }; } };
+    });
+    if (process.env.DEBUG_PC) { x.page.warns = []; x.page.on('console', m => { if (/mesh|stage|\[live\]/.test(m.text())) x.page.warns.push(m.text().slice(0, 160)); }); }
     await H.register(x.page, { name: n, username: u, email: `${u}@test.dev` });
     x.uid = await H.uidOf(x.page); x.name = n; U.push(x);
   }
   const [host, host2, ...V] = U;
+  async function dumpAll() {
+    if (!process.env.DEBUG_PC) return;
+      for (const x of [host, ...V]) { console.log(`--- ${x.name} (${x.uid.slice(0, 4)}) pcs`); await pcInfo(x.page); console.log('   warnings:', (x.page.warns || []).slice(-8).join(' || '));
+        console.log('   stages:', await x.page.evaluate(() => (window.__legendsStages || []).map(st => `${st.session?.slice(0, 4)} active=${st.active} pub=${st.publishing} busy=${st._busy} early=${st.early.length} conns=${st.conns.size} local=${!!st.local.video}`).join(' | '))); }
+      const mesh = await fetch(`http://127.0.0.1:9000/legendsMesh/${host.uid}.json?ns=shadow-nexus-wave-default-rtdb`, { headers: { Authorization: 'Bearer owner' } }).then(r => r.json());
+      console.log('   presence:', Object.entries(mesh.peers || {}).map(([u, p]) => `${u.slice(0, 4)}:${p.session.slice(0, 4)}:${p.publish ? 'pub' : 'view'}`).join(' '));
+      console.log('   undelivered:', Object.entries(mesh.signals || {}).map(([to, l]) => `${to.slice(0, 4)}←${Object.values(l).map(m => m.from.slice(0, 4) + ':' + m.type).join(',')}`).join(' | '));
+      console.log('   seats:', Object.keys((await H.adminGet(`liveRooms/${host.uid}`)).seats || {}).map(u => u.slice(0, 4)).join(' '));
+      }
   ok(U.every(u => u.uid), 'registered 7 users');
 
   // ── Go live ──
@@ -45,6 +68,50 @@ const videosPlaying = page => page.evaluate(() => [...document.querySelectorAll(
   ok(await until(async () => (await videosPlaying(V[4].page)) >= 1, 20000), 'viewer receives host video');
   const vc = await until(async () => { const t = (await host.page.textContent('[data-viewers]')).trim(); return t === '5' && t; }, 15000);
   ok(!!vc, `viewer count shows 5 (${vc})`);
+
+  // ── Signaling rules (Realtime Database): no impersonation, no reading others' inboxes ──
+  const rules = await V[2].page.evaluate(async ({ hostUid, other }) => {
+    const { rtdb } = await import('/legends/js/core/firebase.js');
+    const { dbRef, dbSet, dbPush, dbRemove, onValue } = await import('/legends/js/core/fb.js');
+    const tryIt = p => p.then(() => 'ok', e => (/permission/i.test(e.message) ? 'denied' : e.message));
+    const read = path => new Promise(res => { const u = onValue(dbRef(rtdb, path), () => { u(); res('ok'); }, e => res(/permission/i.test(e.message) ? 'denied' : e.message)); });
+    const base = `legendsMesh/${hostUid}`;
+    const sig = from => ({ from, fs: 'x', ts: 'y', type: 'ice', data: '""', t: Date.now() });
+    return {
+      fakePresence: await tryIt(dbSet(dbRef(rtdb, `${base}/peers/${other}`), { session: 's', publish: true, ts: 1 })),
+      readOthersInbox: await read(`${base}/signals/${other}`),
+      spoofFrom: await tryIt(dbPush(dbRef(rtdb, `${base}/signals/${other}`), sig(other))),
+      validSignal: await tryIt(dbPush(dbRef(rtdb, `${base}/signals/${other}`), sig((await import('/legends/js/core/firebase.js')).auth.currentUser.uid))),
+      wipeOthersInbox: await tryIt(dbRemove(dbRef(rtdb, `${base}/signals/${other}`))),
+    };
+  }, { hostUid: host.uid, other: V[3].uid });
+  ok(rules.fakePresence === 'denied', `can't announce presence as someone else (${rules.fakePresence})`);
+  ok(rules.readOthersInbox === 'denied', `can't read another user's signaling inbox (${rules.readOthersInbox})`);
+  ok(rules.spoofFrom === 'denied', `can't send signals as someone else (${rules.spoofFrom})`);
+  ok(rules.validSignal === 'ok', `can send signals as yourself (${rules.validSignal})`);
+  ok(rules.wipeOthersInbox === 'denied', `can't delete another user's inbox (${rules.wipeOthersInbox})`);
+
+  // ── Video capacity: first MAX_VIDEO_VIEWERS viewers (by join time) get video ──
+  const cap = await V[2].page.evaluate(async () => {
+    const { LiveStage, MAX_VIDEO_VIEWERS: N } = await import('/legends/js/services/media.js');
+    const peers = new Map([['h', { publish: true, ts: 0, session: 'a' }], ...Array.from({ length: N + 1 }, (_, i) => [`v${String(i).padStart(2, '0')}`, { publish: false, ts: i + 1, session: 'x' }])]);
+    const as = (me, publishing = false) => Object.assign(new LiveStage(), { host: 'h', me, peers, publishing });
+    const last = `v${String(N).padStart(2, '0')}`, prev = `v${String(N - 1).padStart(2, '0')}`;
+    return { N, lastGets: as(last).wanted('h'), prevGets: as(prev).wanted('h'), hostToLast: as('h', true).wanted(last), hostToFirst: as('h', true).wanted('v00'), viewerToViewer: as('v00').wanted('v01') };
+  });
+  ok(cap.prevGets && cap.hostToFirst && !cap.lastGets && !cap.hostToLast && !cap.viewerToViewer, `video limited to ${cap.N} viewers; viewers never connect to each other (${JSON.stringify(cap)})`);
+
+  // ── A modified app pretending to be on stage (no seat) is ignored by every phone ──
+  await host2.page.evaluate(async hostUid => {
+    const { LiveStage } = await import('/legends/js/services/media.js');
+    window.__rogue = new LiveStage({ policy: { isPublisher: () => true } }); // claims it may publish
+    await window.__rogue.connect(`legends_${hostUid}`, { publish: true });
+  }, host.uid);
+  await wait(6000);
+  const rogueSeen = await Promise.all([host.page, V[4].page].map(p => p.evaluate(uid => !!document.querySelector(`[data-seat="${uid}"]`), host2.uid)));
+  ok(rogueSeen.every(x => !x), `unseated "publisher" is not shown (host ${rogueSeen[0]}, viewer ${rogueSeen[1]})`);
+  ok((await videosPlaying(V[4].page)) === 1, 'viewer still sees only the host');
+  await host2.page.evaluate(() => window.__rogue.disconnect());
 
   // chat + flames
   await V[0].page.fill('#liveChatInput', 'Hello from the shadows');
@@ -68,7 +135,8 @@ const videosPlaying = page => page.evaluate(() => [...document.querySelectorAll(
   await host.page.click('[data-invite]');
   await host.page.waitForSelector(`[data-accept-request="${V[0].uid}"]`, { timeout: 10000 });
   await host.page.click(`[data-accept-request="${V[0].uid}"]`);
-  ok(await until(async () => (await videosPlaying(host.page)) >= 2, 20000), 'request accepted → 2 on stage');
+  ok(await until(async () => (await videosPlaying(host.page)) >= 2, 40000), 'request accepted → 2 on stage');
+  if ((await videosPlaying(host.page)) < 2) { console.log('   host tiles:', await tileInfo(host.page)); await dumpAll(); }
   for (const v of V.slice(1)) {
     await host.page.locator(`[data-invite-user="${v.uid}"]:not([disabled])`).click({ timeout: 10000 });
     await host.page.locator(`[data-invite-user="${v.uid}"]`).filter({ hasText: 'Invited' }).waitFor({ timeout: 10000 }).catch(() => {});
@@ -82,10 +150,17 @@ const videosPlaying = page => page.evaluate(() => [...document.querySelectorAll(
   ok(!!seats, 'five co-hosts seated');
   ok(seats && new Set(Object.values(seats).map(s => s.slot)).size === 5, 'unique seat slots');
   ok(await until(() => host.page.$('.stage.n6'), 10000), 'stage uses 6-person layout');
-  const six = await until(async () => (await videosPlaying(V[2].page)) === 6 && 6, 30000);
+  // Phone-to-phone: every publisher encodes one copy per receiver, so with 7 browsers on one
+  // test machine (~36 encodes) video can take a while to start. Report how long it took.
+  const t6 = Date.now();
+  const six = await until(async () => (await videosPlaying(V[2].page)) === 6 && 6, 60000);
+  console.log(`   (6 videos on a guest after ${Math.round((Date.now() - t6) / 1000)} s)`);
   ok(six === 6, `guest sees 6 live videos (${await videosPlaying(V[2].page)})`);
-  if (six !== 6) console.log('   V2 tiles:', await tileInfo(V[2].page));
-  ok(await until(async () => (await videosPlaying(host2.page.isClosed() ? host.page : host.page)) === 6, 20000), 'host sees 6 live videos');
+  if (six !== 6) {
+    console.log('   V2 tiles:', await tileInfo(V[2].page)); await pcInfo(V[2].page); console.log('   uids:', U.map(u => u.name + '=' + u.uid.slice(0, 4)).join(' '));
+    await dumpAll();
+  }
+  ok(await until(async () => (await videosPlaying(host.page)) === 6, 60000), 'host sees 6 live videos');
   await host.page.screenshot({ path: `${OUT}/22-stage-6-mobile.png` });
   await host.page.setViewportSize({ width: 1280, height: 800 }); await wait(800);
   await host.page.screenshot({ path: `${OUT}/23-stage-6-desktop.png` });
@@ -99,10 +174,13 @@ const videosPlaying = page => page.evaluate(() => [...document.querySelectorAll(
   }, host.uid);
   ok(extra === 'permission-denied', 'non-host cannot seat themselves');
 
-  // moderation: mute V1's mic through LiveKit
+  // moderation: force-mute V1 — every phone stops playing V1's audio
+  const audioFrom = (page, uid) => page.evaluate(() => [...document.querySelectorAll('audio')].filter(a => a.srcObject && a.srcObject.getAudioTracks().some(t => t.readyState === 'live')).length);
+  const audioBefore = await audioFrom(V[2].page);
   await host.page.click(`[data-manage="${V[1].uid}"]`); // corner button on the tile
   await host.page.click('.action-item >> text=Mute microphone');
   ok(await until(async () => (await H.adminGet(`liveRooms/${host.uid}`)).seats[V[1].uid].forceMuted === true), 'guest force-muted flag');
+  ok(await until(async () => (await audioFrom(V[2].page)) === audioBefore - 1, 8000), `other phones stop playing the muted guest (${audioBefore} → ${await audioFrom(V[2].page)})`);
   ok(await until(() => V[1].page.evaluate(() => document.querySelector('[data-mic]')?.disabled === true), 8000), 'guest mic button locked');
   // remove V3 from stage
   // remove V3 from the Stage sheet's "On stage" list
@@ -115,8 +193,8 @@ const videosPlaying = page => page.evaluate(() => [...document.querySelectorAll(
   await V[4].page.click('[data-leave-stage]');
   ok(await until(() => host.page.$('.stage.n4'), 10000), 'layout adapts to 4');
   await host.page.screenshot({ path: `${OUT}/24-stage-4.png` });
-  ok(await until(async () => (await videosPlaying(V[3].page)) >= 4, 20000), 'removed guest is back to watching');
-  console.log('   V3 tiles:', await tileInfo(V[3].page));
+  ok(await until(async () => (await videosPlaying(V[3].page)) >= 4, 40000), 'removed guest is back to watching');
+  if ((await videosPlaying(V[3].page)) < 4) { console.log('   V3 tiles:', await tileInfo(V[3].page)); console.log('   uids:', U.map(u => u.name + '=' + u.uid.slice(0, 4)).join(' ')); await dumpAll(); }
 
   // ── Battle ──
   await H.go(host2.page, '/go-live');
@@ -140,7 +218,8 @@ const videosPlaying = page => page.evaluate(() => [...document.querySelectorAll(
   ok(bt && bt.endsAt - bt.startsAt === 30000, 'battle active with 30 s window');
   ok(await until(async () => (await H.adminGet(`liveRooms/${host.uid}`)).battleId === battleId), 'challenger room linked');
   ok(await until(() => V[3].page.$('[data-countdown]'), 8000), 'viewers see countdown');
-  ok(await until(async () => (await videosPlaying(V[3].page)) >= 2, 20000), 'battle split shows both hosts');
+  ok(await until(async () => (await videosPlaying(V[3].page)) >= 2, 40000), 'battle split shows both hosts');
+  if ((await videosPlaying(V[3].page)) < 2) { console.log('   uids:', U.map(u => u.name + '=' + u.uid.slice(0, 4)).join(' ')); await dumpAll(); }
   await until(() => V[3].page.evaluate(() => !document.querySelector('[data-countdown]')), 10000);
   await V[3].page.screenshot({ path: `${OUT}/25-battle-viewer.png` });
   for (let i = 0; i < 6; i++) { await V[3].page.click('[data-battle-flame="A"]'); await wait(60); }

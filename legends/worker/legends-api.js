@@ -5,6 +5,7 @@
  *   POST /legends/gift         { idToken, giftId, recipientUid, context, clientTxId } → { ok, txId, balance }
  *   POST /legends/live/moderate{ idToken, action: 'mute'|'remove', targetUid } → { ok }
  *   POST /legends/upload       multipart { file, folder, idToken } → { url, key }   (images → R2)
+ *   POST /legends/ice          { idToken } → { iceServers, turn }  (STUN, + Cloudflare TURN if configured)
  *
  * Security model
  *   • Every call needs a Firebase ID token (verified with Google's public keys).
@@ -17,7 +18,8 @@
  *     (sender, clientTxId).
  *
  * Required Worker secrets: LIVEKIT_API_KEY, LIVEKIT_API_SECRET (+ LIVEKIT_URL var),
- * WAVE_SA_CLIENT_EMAIL, WAVE_SA_PRIVATE_KEY (gifts). R2 binding BUCKET (uploads). See LEGENDS_PLAN.md.
+ * WAVE_SA_CLIENT_EMAIL, WAVE_SA_PRIVATE_KEY (gifts). R2 binding BUCKET (uploads).
+ * Optional: TURN_KEY_ID, TURN_KEY_API_TOKEN (Cloudflare TURN relay for live video). See LEGENDS_PLAN.md.
  *
  * Local testing only: LEGENDS_EMULATOR="1" + FIRESTORE_EMULATOR_HOST makes the module
  * talk to the Firestore emulator and accept the Auth emulator's unsigned tokens.
@@ -349,6 +351,27 @@ async function handleUpload(request, env, c) {
   return json(c, 200, { url: `${new URL(request.url).origin}/${key}`, key });
 }
 
+/* ═══════════════ ICE servers for phone-to-phone live video ═══════════════ */
+const STUN_SERVERS = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
+async function handleIce(request, env, c) {
+  const body = await request.json().catch(() => ({}));
+  if (!await verify(env, c, body.idToken)) return json(c, 401, { error: 'unauthorized' });
+  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return json(c, 200, { iceServers: STUN_SERVERS, turn: false });
+  const base = `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(env.TURN_KEY_ID)}/credentials`;
+  const opts = { method: 'POST', headers: { Authorization: `Bearer ${env.TURN_KEY_API_TOKEN}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ ttl: 86400 }) };
+  try {
+    let r = await fetch(`${base}/generate-ice-servers`, opts);
+    if (r.status === 404) r = await fetch(`${base}/generate`, opts); // older API shape
+    const d = await r.json().catch(() => ({}));
+    const list = Array.isArray(d.iceServers) ? d.iceServers : d.iceServers ? [d.iceServers] : [];
+    if (!r.ok || !list.length) throw new Error(`TURN credentials ${r.status}`);
+    return json(c, 200, { iceServers: [...STUN_SERVERS, ...list], turn: true });
+  } catch (e) {
+    console.warn('[legends] turn', e.message);
+    return json(c, 200, { iceServers: STUN_SERVERS, turn: false });
+  }
+}
+
 /**
  * Router for /legends/* paths. Returns null when the path is not ours.
  * c = { cors, sec, projectId, verifyIdToken(idToken, projectId), signLiveKitJwt(key, secret, payload) }
@@ -364,6 +387,7 @@ export async function handleLegends(request, env, c) {
     if (path === '/legends/gift') return await handleGift(request, env, c);
     if (path === '/legends/live/moderate') return await handleModerate(request, env, c);
     if (path === '/legends/upload') return await handleUpload(request, env, c);
+    if (path === '/legends/ice') return await handleIce(request, env, c);
   } catch (e) {
     console.error('[legends]', path, e.message, e.detail || '');
     return json(c, e.status === 500 ? 500 : 502, { error: 'server_error', message: e.message });
