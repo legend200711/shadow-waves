@@ -19,6 +19,16 @@ export function render(root) {
     hint.className = e ? 'hint' : 'hint'; hint.textContent = e || 'Checking…';
     if (!e) { const ok = await isUsernameAvailable(uname.value).catch(() => true); hint.className = ok ? 'ok-text' : 'error-text'; hint.textContent = ok ? `@${uname.value} is available` : `@${uname.value} is taken`; }
   });
+  // The old Wave profile can arrive after this screen renders: fill empty fields from it.
+  let nameTouched = false, unameTouched = false;
+  name.addEventListener('input', () => { nameTouched = true; });
+  uname.addEventListener('input', () => { unameTouched = true; });
+  const unsub = store.subscribe(({ profile: p }) => {
+    if (!p) return;
+    if (!nameTouched && !name.value && p.displayName) name.value = p.displayName;
+    const s = normalizeUsername((p.username || '').replace(/[^a-z0-9_.]/gi, '')).slice(0, 20);
+    if (!unameTouched && !uname.value && s.length >= 3) { uname.value = s; uname.dispatchEvent(new Event('input')); unameTouched = false; }
+  });
   root.append(h('div.auth', h('form.auth-card.glass', { onsubmit: async e => {
     e.preventDefault(); err.textContent = '';
     if (!name.value.trim()) return (err.textContent = 'Enter a display name.');
@@ -31,4 +41,5 @@ export function render(root) {
     h('label.field', h('span', 'Legend name'), uname, hint),
     err, btn,
     h('button.btn.btn-ghost.btn-block', { type: 'button', style: { marginTop: '8px' }, onclick: () => logout() }, 'Sign out'))));
+  return unsub;
 }

@@ -115,8 +115,16 @@ service cloud.firestore {
     function nonAnon() {
       return isSignedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous';
     }
+    // Counter value, with null / missing / non-numbers (legacy Wave docs) counted as 0.
+    function numOf(m, field) {
+      let v = m.get(field, 0);
+      return v is number ? v : 0;
+    }
+    function hasNum(m, field) {
+      return m.get(field, null) is number;
+    }
     function numDelta(field) {
-      return request.resource.data.get(field, 0) - resource.data.get(field, 0);
+      return numOf(request.resource.data, field) - numOf(resource.data, field);
     }
     function changed() {
       return request.resource.data.diff(resource.data).affectedKeys();
@@ -134,10 +142,11 @@ service cloud.firestore {
     // Profile counters the OWNER may not inflate.
     function ownerCountersOk() {
       let fc = numDelta('followerCount');
-      let legacyInit = !('followerCount' in resource.data)
-        && request.resource.data.get('followerCount', 0) == resource.data.get('followers', []).size();
+      // One-time repair of a legacy profile whose counter is missing or null.
+      let legacyInit = !hasNum(resource.data, 'followerCount')
+        && numOf(request.resource.data, 'followerCount') == (resource.data.get('followers', []) is list ? resource.data.get('followers', []).size() : 0);
       return (fc == 0 || fc == -1 || legacyInit)
-        && numDelta('followingCount') >= -1 && (numDelta('followingCount') <= 1 || !('followingCount' in resource.data))
+        && numDelta('followingCount') >= -1 && (numDelta('followingCount') <= 1 || !hasNum(resource.data, 'followingCount'))
         && numDelta('postCount') >= -1 && numDelta('postCount') <= 1
         && numDelta('giftCoinsReceived') == 0
         && !('email' in changed());
