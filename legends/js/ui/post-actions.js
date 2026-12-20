@@ -1,5 +1,5 @@
 /** post-actions.js — share, report, delete, block from a post's menu. */
-import { h, raw } from '../core/dom.js';
+import { h, raw, mount } from '../core/dom.js';
 import { actionSheet, confirmSheet, openSheet } from './sheet.js';
 import { toast, errMsg } from './toast.js';
 import { store } from '../core/store.js';
@@ -25,7 +25,7 @@ export function reportSheet({ type, targetId, targetUid, title = 'Report' }) {
   const list = h('div.col.gap-sm');
   const send = h('button.btn.btn-danger.btn-block', { disabled: true, 'data-report-send': '1' }, 'Submit report');
   const paint = () => {
-    list.replaceChildren(...REPORT_REASONS.map(r => h(`button.chip${reason === r ? '.active' : ''}`, { style: { justifyContent: 'flex-start', height: '40px' }, onclick: () => { reason = r; send.disabled = false; paint(); } }, r)));
+    mount(list, ...REPORT_REASONS.map(r => h(`button.chip${reason === r ? '.active' : ''}`, { style: { justifyContent: 'flex-start', height: '40px' }, onclick: () => { reason = r; send.disabled = false; paint(); } }, r)));
   };
   paint();
   const s = openSheet({ title, content: [h('p.muted.small', 'Reports are confidential. Our moderators review every report.'), list, h('div', { style: { height: '10px' } }), details, h('div', { style: { height: '10px' } }), send] });
@@ -40,7 +40,7 @@ export function editPostSheet(post, onSaved) {
   const cap = h('textarea.textarea', { maxlength: 2200 }); cap.value = post.caption;
   let vis = post.visibility;
   const seg = h('div.seg');
-  const paint = () => seg.replaceChildren(...[['public', 'Everyone'], ['followers', 'Legends only']].map(([v, l]) => h(`button${vis === v ? '.active' : ''}`, { onclick: () => { vis = v; paint(); } }, l)));
+  const paint = () => mount(seg, ...[['public', 'Everyone'], ['followers', 'Legends only']].map(([v, l]) => h(`button${vis === v ? '.active' : ''}`, { onclick: () => { vis = v; paint(); } }, l)));
   paint();
   const s = openSheet({ title: 'Edit post', content: [h('label.field', h('span', 'Caption'), cap), h('div.field', h('span', 'Who can see this'), seg),
     h('button.btn.btn-primary.btn-block', { onclick: async () => {

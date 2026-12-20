@@ -1,5 +1,5 @@
 /** SEARCH & DISCOVERY — Legends, posts, live streams, topics. */
-import { h, raw } from '../core/dom.js';
+import { h, raw, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { navigate } from '../core/router.js';
 import { store } from '../core/store.js';
@@ -20,7 +20,7 @@ export function render(root, { query }) {
   let rooms = [];
   const unsubLive = watchLiveRooms(r => { rooms = r; if (scope === 'live' || !input.value.trim()) run(); });
 
-  const paintScopes = () => scopes.replaceChildren(...[['all', 'All'], ['legends', 'Legends'], ['posts', 'Posts'], ['live', 'Live']].map(([s, l]) =>
+  const paintScopes = () => mount(scopes, ...[['all', 'All'], ['legends', 'Legends'], ['posts', 'Posts'], ['live', 'Live']].map(([s, l]) =>
     h(`button.chip${scope === s ? '.active' : ''}`, { 'data-scope': s, onclick: () => { scope = s; run(); } }, l)));
 
   let t, gen = 0;
@@ -32,7 +32,7 @@ export function render(root, { query }) {
     history.replaceState(null, '', `#/search${q ? `?q=${encodeURIComponent(q)}&scope=${scope}` : ''}`);
     const my = ++gen;
     if (!q) return discover(my);
-    results.replaceChildren(loader());
+    mount(results, loader());
     try {
       const wantUsers = scope === 'all' || scope === 'legends', wantPosts = scope === 'all' || scope === 'posts', wantLive = scope === 'all' || scope === 'live';
       const [users, posts] = await Promise.all([wantUsers && !q.startsWith('#') ? searchUsers(q) : [], wantPosts ? searchPosts(q) : []]);
@@ -43,8 +43,8 @@ export function render(root, { query }) {
       if (users.length) blocks.push(h('div.section', h('div.label', 'Legends')), h('div.list', users.filter(u => !store.get().blocked.has(u.uid)).map(u => userRow(u))));
       if (live.length) blocks.push(h('div.section', h('div.label', 'Live now')), liveList(live));
       if (posts.length) blocks.push(h('div.section', h('div.label', 'Posts')), h('div.grid3', posts.map(p => postTile(p))));
-      results.replaceChildren(...(blocks.length ? blocks : [empty({ icon: 'search', title: `No results for “${q}”`, text: 'Try a different name, #tag or keyword.' })]));
-    } catch (e) { results.replaceChildren(empty({ icon: 'shield', title: 'Search failed', text: errMsg(e) })); }
+      mount(results, ...(blocks.length ? blocks : [empty({ icon: 'search', title: `No results for “${q}”`, text: 'Try a different name, #tag or keyword.' })]));
+    } catch (e) { mount(results, empty({ icon: 'shield', title: 'Search failed', text: errMsg(e) })); }
   }
 
   function liveList(list) {
@@ -58,21 +58,21 @@ export function render(root, { query }) {
     const topicGrid = h('div.topic-grid', TOPICS.map(tp => h('button.topic', { 'data-topic': tp, onclick: () => showTopic(tp) }, `#${tp}`)));
     const sugg = h('div.list', loader());
     const trending = h('div.grid3', loader());
-    results.replaceChildren(
+    mount(results, 
       rooms.length ? h('div', h('div.section-head', h('div.label', 'Live now'), h('button.link-btn.small', { onclick: () => navigate('/live-feed') }, 'Live Feed →')), liveList(rooms.slice(0, 4))) : null,
       h('div.section', h('div.label', 'Explore topics')), topicGrid,
       h('div.section', h('div.label', 'Suggested Legends')), sugg,
       h('div.section', h('div.label', 'Trending posts')), trending);
     suggestedLegends(store.get().user.uid, store.get().following, 6)
-      .then(u => my === gen && sugg.replaceChildren(...(u.length ? u.map(x => userRow(x)) : [h('p.muted.small', 'You\'re following everyone we know. Impressive.')])))
-      .catch(e => sugg.replaceChildren(h('p.muted.small', errMsg(e))));
-    feedPage('trending').then(r => my === gen && trending.replaceChildren(...(r.posts.length ? r.posts.map(p => postTile(p)) : [h('p.muted.small', 'Nothing trending yet.')])))
-      .catch(e => trending.replaceChildren(h('p.muted.small', errMsg(e))));
+      .then(u => my === gen && mount(sugg, ...(u.length ? u.map(x => userRow(x)) : [h('p.muted.small', 'You\'re following everyone we know. Impressive.')])))
+      .catch(e => mount(sugg, h('p.muted.small', errMsg(e))));
+    feedPage('trending').then(r => my === gen && mount(trending, ...(r.posts.length ? r.posts.map(p => postTile(p)) : [h('p.muted.small', 'Nothing trending yet.')])))
+      .catch(e => mount(trending, h('p.muted.small', errMsg(e))));
   }
 
   async function showTopic(tp) {
     const my = ++gen;
-    results.replaceChildren(h('div.section-head', h('h2', `#${tp}`), h('button.link-btn.small', { onclick: () => run() }, 'Back')), loader());
+    mount(results, h('div.section-head', h('h2', `#${tp}`), h('button.link-btn.small', { onclick: () => run() }, 'Back')), loader());
     try {
       const r = await feedPage('foryou', null, tp);
       if (my !== gen) return;

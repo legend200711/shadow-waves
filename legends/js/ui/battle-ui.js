@@ -9,7 +9,7 @@
  *
  * mountBattle(container, opts) → { id, active, refresh(), destroy() }
  */
-import { h, raw } from '../core/dom.js';
+import { h, raw, mount } from '../core/dom.js';
 import { icon } from './icons.js';
 import { avatar } from './components.js';
 import { toast, errMsg } from './toast.js';
@@ -50,7 +50,7 @@ export function mountBattle(container, { battleId, hostUid, me, isHost, getParti
 
   function sideActions(uid, el) {
     const side = sideOf(uid);
-    const flameBtn = h('button.round-btn.lit.side-flame', {
+    const flameBtn = h('button.round-btn.lit', {
       'aria-label': `Send flames to ${nameOf(uid)}`, 'data-battle-flame': side,
       onclick: e => {
         if (phase !== 'live') { toast(phase === 'countdown' ? 'The battle is about to start…' : 'This battle is over.'); return; }
@@ -64,8 +64,8 @@ export function mountBattle(container, { battleId, hostUid, me, isHost, getParti
       'data-battle-gift': side,
       onclick: () => onGift?.(side, { uid, displayName: nameOf(uid), name: nameOf(uid), avatar: avatarOf(uid) }),
     }, raw(icon('gift', 14)), 'Gift');
-    const tag = h('div.side-tag', h('div.row.gap-sm', { style: { alignItems: 'center' } }, giftBtn));
-    el.append(flameBtn, tag);
+    // Placed under the score HUD, clear of the chat overlay at the bottom.
+    el.append(h('div.side-actions', flameBtn, giftBtn));
   }
 
   function attachInto(el, track, mirror) {
@@ -81,7 +81,7 @@ export function mountBattle(container, { battleId, hostUid, me, isHost, getParti
     el.querySelector('video')?.remove();
     let ph = el.querySelector('.tl-ph');
     if (!ph) { ph = h('div.tl-ph'); el.prepend(ph); }
-    ph.replaceChildren(h('div.col.gap-sm', { style: { alignItems: 'center' } },
+    mount(ph, h('div.col.gap-sm', { style: { alignItems: 'center' } },
       avatar({ displayName: nameOf(uid), avatar: avatarOf(uid) }, 'xl', { ring: true }),
       h('span.tiny.muted', note)));
   }
@@ -184,14 +184,14 @@ export function mountBattle(container, { battleId, hostUid, me, isHost, getParti
   let overlayKind = null;
   function showOverlay(kind, text) {
     if (kind === 'countdown') {
-      if (overlayKind !== 'countdown') overlay.replaceChildren(h('div.countdown', { 'data-countdown': '1' }, h('span')));
+      if (overlayKind !== 'countdown') mount(overlay, h('div.countdown', { 'data-countdown': '1' }, h('span')));
       const span = overlay.querySelector('.countdown span');
       if (span.textContent !== text) { span.textContent = text; span.style.animation = 'none'; void span.offsetWidth; span.style.animation = ''; }
     } else if (kind === 'winner') {
       if (overlayKind !== 'winner') {
         const w = battle.winner;
         const draw = w === 'draw' || !w;
-        overlay.replaceChildren(h('div.winner', { 'data-winner': draw ? 'draw' : w },
+        mount(overlay, h('div.winner', { 'data-winner': draw ? 'draw' : w },
           h('div.col.gap-sm', { style: { alignItems: 'center' } },
             h('div.w-crown', raw(icon('crown', 64))),
             draw ? h('h2', 'DRAW') : h('h2', 'VICTORY'),
@@ -200,7 +200,7 @@ export function mountBattle(container, { battleId, hostUid, me, isHost, getParti
             h('div.row.gap', h('span.pill', { style: { background: 'var(--side-a)' } }, `${battle.aName}: ${fmtNum(battle.scoreA)}`),
               h('span.pill', { style: { background: 'var(--side-b)' } }, `${battle.bName}: ${fmtNum(battle.scoreB)}`)))));
       }
-    } else if (overlayKind) overlay.replaceChildren();
+    } else if (overlayKind) mount(overlay);
     overlayKind = kind;
   }
 
@@ -211,7 +211,7 @@ export function mountBattle(container, { battleId, hostUid, me, isHost, getParti
 
   /* ── Wiring ── */
   root.style.display = 'none';
-  container.replaceChildren(root);
+  mount(container, root);
   let built = false;
   const unsub = B.watchBattle(battleId, b => {
     if (destroyed) return;

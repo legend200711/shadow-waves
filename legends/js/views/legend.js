@@ -1,5 +1,5 @@
 /** LEGEND — a member's Legend File (profile). */
-import { h, raw, safeUrl } from '../core/dom.js';
+import { h, raw, safeUrl, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { store } from '../core/store.js';
 import { navigate } from '../core/router.js';
@@ -24,7 +24,7 @@ export async function render(root, { params, query }) {
 
   let user = null, followsMe = false, tab = query.get('tab') || 'videos', stats = null;
   const container = h('div');
-  const unsub = watchUser(uid, u => { const first = !user; user = u; if (first) { root.replaceChildren(container); } paint(); });
+  const unsub = watchUser(uid, u => { const first = !user; user = u; if (first) { mount(root, container); } paint(); });
   if (!mine) isFollowedBy(uid).then(v => { followsMe = v; paint(); });
   creatorFlameStats(uid).then(s => { stats = s; paintStats(); }).catch(() => {});
 
@@ -35,7 +35,7 @@ export async function render(root, { params, query }) {
   function paintStats() {
     if (!user) return;
     const stat = (n, l, onclick, key) => h('button.lf-stat', { onclick, 'data-stat': key }, h('b', fmtNum(n)), h('span', l));
-    statsEl.replaceChildren(
+    mount(statsEl, 
       stat(user.followerCount, 'Legends', () => navigate(`/legend/${uid}/legends?tab=followers`), 'followers'),
       stat(user.followingCount, 'Following', () => navigate(`/legend/${uid}/legends?tab=following`), 'following'),
       stat(user.postCount, 'Posts', () => content.scrollIntoView({ behavior: 'smooth' }), 'posts'),
@@ -46,7 +46,7 @@ export async function render(root, { params, query }) {
 
   function paint() {
     if (!user) {
-      container.replaceChildren(h('div.page', empty({ icon: 'legend', title: 'Legend not found', text: 'This Legend File doesn\'t exist or was removed.', action: h('button.btn', { onclick: () => navigate('/home') }, 'Go home') })));
+      mount(container, h('div.page', empty({ icon: 'legend', title: 'Legend not found', text: 'This Legend File doesn\'t exist or was removed.', action: h('button.btn', { onclick: () => navigate('/home') }, 'Go home') })));
       return;
     }
     const blocked = store.get().blocked.has(uid);
@@ -65,7 +65,7 @@ export async function render(root, { params, query }) {
            h('button.icon-btn.solid', { 'aria-label': 'Send gift', onclick: () => openGiftPanel({ uid, name: user.displayName }, { type: 'profile', id: uid }) }, raw(icon('gift', 20))),
            h('button.icon-btn.solid', { 'aria-label': 'More', 'data-profile-more': '1', onclick: moreMenu }, raw(icon('more', 20)))];
 
-    container.replaceChildren(h(`div.lf.accent-${user.accent}`,
+    mount(container, h(`div.lf.accent-${user.accent}`,
       cover,
       h('div.lf-inner',
         h('div.lf-head', av,
@@ -85,7 +85,7 @@ export async function render(root, { params, query }) {
   }
 
   function paintTabs() {
-    tabsEl.replaceChildren(...[['videos', 'Videos'], ['photos', 'Photos'], ['notes', 'Notes'], ['battles', 'Battles']].map(([t, l]) =>
+    mount(tabsEl, ...[['videos', 'Videos'], ['photos', 'Photos'], ['notes', 'Notes'], ['battles', 'Battles']].map(([t, l]) =>
       h(`button.tab${t === tab ? '.active' : ''}`, { role: 'tab', 'data-tab': t, onclick: () => { tab = t; history.replaceState(null, '', `#/legend/${uid}?tab=${t}`); paintTabs(); loadTab(); } }, l)));
   }
 
@@ -93,9 +93,9 @@ export async function render(root, { params, query }) {
   async function loadTab() {
     stopScroll?.(); stopScroll = null;
     const myGen = ++loadGen;
-    if (store.get().blocked.has(uid)) return content.replaceChildren(empty({ icon: 'block', title: 'You blocked this Legend', text: 'Unblock to see their posts.' }));
-    if (!canSeeContent()) return content.replaceChildren(empty({ icon: 'lock', title: 'This Legend File is private', text: `Follow ${user.displayName} to see their posts.` }));
-    content.replaceChildren(loader());
+    if (store.get().blocked.has(uid)) return mount(content, empty({ icon: 'block', title: 'You blocked this Legend', text: 'Unblock to see their posts.' }));
+    if (!canSeeContent()) return mount(content, empty({ icon: 'lock', title: 'This Legend File is private', text: `Follow ${user.displayName} to see their posts.` }));
+    mount(content, loader());
     if (tab === 'battles') return loadBattles(myGen);
     const type = { videos: 'video', photos: 'photo', notes: 'text' }[tab];
     const grid = h('div.grid3'), sentinel = h('div', { style: { height: '1px' } });
@@ -108,14 +108,14 @@ export async function render(root, { params, query }) {
         cursor = r.cursor; done = r.done;
         const items = r.posts.filter(p => p.mediaType === type);
         items.forEach(p => grid.appendChild(postTile(p))); shown += items.length;
-        if (!shown && done) content.replaceChildren(empty({ icon: type === 'video' ? 'video' : type === 'photo' ? 'image' : 'edit', title: mine ? `Share your first ${type === 'text' ? 'note' : type}` : `No ${tab} yet`, action: mine ? h('button.btn.btn-primary', { onclick: () => navigate(`/create/${type}`) }, 'Create') : null }));
+        if (!shown && done) mount(content, empty({ icon: type === 'video' ? 'video' : type === 'photo' ? 'image' : 'edit', title: mine ? `Share your first ${type === 'text' ? 'note' : type}` : `No ${tab} yet`, action: mine ? h('button.btn.btn-primary', { onclick: () => navigate(`/create/${type}`) }, 'Create') : null }));
         else if (shown < 9 && !done) { busy = false; return more(); }
-      } catch (e) { console.error(e); content.replaceChildren(empty({ icon: 'shield', title: 'Couldn\'t load posts', text: errMsg(e) })); }
+      } catch (e) { console.error(e); mount(content, empty({ icon: 'shield', title: 'Couldn\'t load posts', text: errMsg(e) })); }
       busy = false;
     };
     await more();
     if (myGen !== loadGen) return;
-    if (shown) { content.replaceChildren(grid, sentinel); stopScroll = infiniteScroll(sentinel, more); }
+    if (shown) { mount(content, grid, sentinel); stopScroll = infiniteScroll(sentinel, more); }
   }
 
   async function loadBattles(myGen) {
@@ -130,13 +130,13 @@ export async function render(root, { params, query }) {
           h('div.meta', h('div.name', `vs ${opp.name}`), h('div.sub', `${fmtNum(mineScore)} – ${fmtNum(theirs)} · ${timeAgo(b.endedAt || b.endsAt)}`)),
           h(`span.pill${res === 'WIN' ? '.pill-blue' : '.pill-dark'}`, res));
       });
-      content.replaceChildren(
+      mount(content, 
         h('div.stat-cards', { style: { marginBottom: '12px' } },
           h('div.stat-card', h('b', String(record.wins)), h('span', 'Wins')),
           h('div.stat-card', h('b', String(record.losses)), h('span', 'Losses')),
           h('div.stat-card', h('b', String(record.draws)), h('span', 'Draws'))),
         rows.length ? h('div.list', rows) : empty({ icon: 'battle', title: 'No battles yet', text: mine ? 'Go live and challenge another live Legend.' : '' }));
-    } catch (e) { content.replaceChildren(empty({ icon: 'shield', title: 'Couldn\'t load battles', text: errMsg(e) })); }
+    } catch (e) { mount(content, empty({ icon: 'shield', title: 'Couldn\'t load battles', text: errMsg(e) })); }
   }
 
   function moreMenu() {

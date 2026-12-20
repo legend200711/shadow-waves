@@ -1,5 +1,5 @@
 /** Edit Legend File — picture, cover, name, bio, links, accent, Legend name. */
-import { h, raw, safeUrl } from '../core/dom.js';
+import { h, raw, safeUrl, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { store } from '../core/store.js';
 import { navigate } from '../core/router.js';
@@ -16,8 +16,8 @@ export function render(root) {
   let avatarUrl = p.avatar || '', coverUrl = p.cover || '', accent = p.accent || 'electric';
   const avBox = h('div'), coverBox = h('div.lf-cover', { style: { height: '140px', borderRadius: 'var(--r-lg)', cursor: 'pointer' } });
   const paintMedia = () => {
-    avBox.replaceChildren(avatar({ displayName: name.value || p.displayName, avatar: avatarUrl }, 'xl', { ring: true }));
-    coverBox.replaceChildren(coverUrl ? h('img', { src: safeUrl(coverUrl), alt: '' }) : h('div.grid-lines'),
+    mount(avBox, avatar({ displayName: name.value || p.displayName, avatar: avatarUrl }, 'xl', { ring: true }));
+    mount(coverBox, coverUrl ? h('img', { src: safeUrl(coverUrl), alt: '' }) : h('div.grid-lines'),
       h('span.pill.pill-dark', { style: { position: 'absolute', right: '10px', bottom: '10px', zIndex: 2 } }, raw(icon('image', 14)), 'Change cover'));
   };
   const name = h('input.input', { id: 'epName', value: p.displayName, maxlength: 40 });
@@ -50,7 +50,7 @@ export function render(root) {
   coverBox.addEventListener('click', () => pick('covers', u => { coverUrl = u; }, 1800));
 
   const accentRow = h('div.row.gap');
-  const paintAccent = () => accentRow.replaceChildren(...ACCENTS.map(([a, c]) => h('button', { 'aria-label': `${a} accent`, onclick: () => { accent = a; paintAccent(); },
+  const paintAccent = () => mount(accentRow, ...ACCENTS.map(([a, c]) => h('button', { 'aria-label': `${a} accent`, onclick: () => { accent = a; paintAccent(); },
     style: { width: '34px', height: '34px', clipPath: 'var(--hex)', border: 0, cursor: 'pointer', background: c, outline: accent === a ? '2px solid #fff' : 'none', boxShadow: accent === a ? `0 0 14px ${c}` : 'none' } })));
   paintAccent(); paintMedia();
   name.addEventListener('input', paintMedia);

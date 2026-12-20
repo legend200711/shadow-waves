@@ -1,4 +1,4 @@
-import { h, raw } from '../core/dom.js';
+import { h, raw, mount } from '../core/dom.js';
 import { icon } from './icons.js';
 import { openSheet } from './sheet.js';
 import { avatar, empty, loader } from './components.js';
@@ -31,8 +31,8 @@ export function openComments(post, onCount) {
   const me = store.get().user?.uid;
   unsub = watchComments(post.id, items => {
     title.textContent = `${items.length} comment${items.length === 1 ? '' : 's'}`;
-    if (!items.length) { list.replaceChildren(empty({ icon: 'comment', title: 'No comments yet', text: post.allowComments ? 'Start the conversation.' : '' })); return; }
-    list.replaceChildren(...items.map(c => h('div.comment', { 'data-comment': c.id },
+    if (!items.length) { mount(list, empty({ icon: 'comment', title: 'No comments yet', text: post.allowComments ? 'Start the conversation.' : '' })); return; }
+    mount(list, ...items.map(c => h('div.comment', { 'data-comment': c.id },
       h('div', { style: { cursor: 'pointer' }, onclick: () => { s.close(); navigate(`/legend/${c.authorId}`); } }, avatar({ displayName: c.authorName, avatar: c.authorAvatar }, 'sm')),
       h('div.c-body',
         h('div.c-name', c.authorName, ' ', h('span.muted.tiny', timeAgo(c.createdAt))),

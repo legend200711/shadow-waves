@@ -1,5 +1,5 @@
 /** Creator Insights — Daily Flame of Shadows stats and gift history. */
-import { h, raw } from '../core/dom.js';
+import { h, raw, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { store } from '../core/store.js';
 import { creatorFlameStats, flameHistory, myDailyFlame, msUntilRecharge } from '../services/flames.js';
@@ -15,17 +15,17 @@ export async function render(root, { query }) {
   const tabs = h('div.tabs'); const body = h('div', { style: { marginTop: '14px' } });
   root.append(h('div.page', pageHeader('Insights', { back: true }), tabs, body));
   let unsubWallet = null;
-  const paintTabs = () => tabs.replaceChildren(...[['flames', 'Flames'], ['gifts', 'Gifts']].map(([t, l]) => h(`button.tab${t === tab ? '.active' : ''}`, { 'data-tab': t, onclick: () => { tab = t; load(); } }, l)));
+  const paintTabs = () => mount(tabs, ...[['flames', 'Flames'], ['gifts', 'Gifts']].map(([t, l]) => h(`button.tab${t === tab ? '.active' : ''}`, { 'data-tab': t, onclick: () => { tab = t; load(); } }, l)));
   async function load() {
-    paintTabs(); unsubWallet?.(); body.replaceChildren(loader());
+    paintTabs(); unsubWallet?.(); mount(body, loader());
     try { tab === 'flames' ? await flames() : await gifts(); }
-    catch (e) { body.replaceChildren(empty({ icon: 'shield', title: 'Couldn\'t load insights', text: errMsg(e) })); }
+    catch (e) { mount(body, empty({ icon: 'shield', title: 'Couldn\'t load insights', text: errMsg(e) })); }
   }
   async function flames() {
     const [s, hist, daily] = await Promise.all([creatorFlameStats(uid), flameHistory(uid), myDailyFlame()]);
     const max = Math.max(1, ...hist.map(x => x.count));
     const hh = Math.floor(msUntilRecharge() / 3600000);
-    body.replaceChildren(
+    mount(body, 
       h(`div.daily-card${daily ? '.spent' : ''}`, h('div.df-ico', raw(icon('flame', 28))),
         h('div', h('b', daily ? 'Your Daily Flame is spent' : 'Your Daily Flame is ready'),
           h('div.muted.small', daily ? `It recharges in about ${hh}h. Long-press a flame on any post to bestow it.` : 'Long-press the flame on any post to bestow your Daily Flame of Shadows (worth 10).'))),
@@ -41,7 +41,7 @@ export async function render(root, { query }) {
   }
   async function gifts() {
     const bal = h('span.coin', '…');
-    unsubWallet = watchWallet(uid, b => bal.replaceChildren(raw(icon('coin', 18)), b == null ? '—' : fmtNum(b)));
+    unsubWallet = watchWallet(uid, b => mount(bal, raw(icon('coin', 18)), b == null ? '—' : fmtNum(b)));
     const [recv, sent] = await Promise.all([giftHistory(uid, 'received').catch(e => { console.warn(e); return []; }), giftHistory(uid, 'sent').catch(() => [])]);
     const total = recv.reduce((n, t) => n + (t.creatorCoins || 0), 0);
     const row = (t, dir) => {
@@ -50,7 +50,7 @@ export async function render(root, { query }) {
         h('div.small.muted', dir === 'in' ? `from ${t.senderName || 'a Legend'}` : `to ${t.recipientName || 'a Legend'}`, ` · ${t.contentType || ''} · ${timeAgo(t.createdAt)}`)),
         h('span.coin', dir === 'in' ? `+${t.creatorCoins ?? t.coinAmount}` : `−${t.coinAmount}`));
     };
-    body.replaceChildren(
+    mount(body, 
       h('div.wallet-row', h('div', h('div.label', 'Wallet balance'), bal), h('button.btn.btn-sm.btn-gold', { onclick: buyCoinsSheet }, 'Get coins')),
       h('div.stat-cards', h('div.stat-card', h('b', fmtNum(total)), h('span', 'Coins earned from gifts')), h('div.stat-card', h('b', String(recv.length)), h('span', 'Gifts received')), h('div.stat-card', h('b', String(sent.length)), h('span', 'Gifts sent'))),
       h('div.section', h('div.label', 'Received')), recv.length ? h('div', recv.map(t => row(t, 'in'))) : h('p.muted.small', 'No gifts received yet.'),

@@ -1,5 +1,5 @@
 /** components.js — shared building blocks. */
-import { h, raw, safeUrl } from '../core/dom.js';
+import { h, raw, safeUrl, mount } from '../core/dom.js';
 import { icon } from './icons.js';
 import { initials, fmtNum } from '../core/format.js';
 import { store } from '../core/store.js';
@@ -35,7 +35,7 @@ export function followButton(uid, { size = 'sm', onChange } = {}) {
   const paint = () => {
     const f = store.get().following.has(uid);
     btn.className = `btn btn-${size} ${f ? 'following' : 'btn-primary'}`;
-    btn.replaceChildren(raw(icon(f ? 'userCheck' : 'userPlus', 16)), f ? 'Legend' : 'Follow');
+    mount(btn, raw(icon(f ? 'userCheck' : 'userPlus', 16)), f ? 'Legend' : 'Follow');
     btn.setAttribute('aria-pressed', String(f));
   };
   btn.addEventListener('click', async e => {

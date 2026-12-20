@@ -1,5 +1,5 @@
 /** HOME — the everyday vertical video feed. */
-import { h, raw } from '../core/dom.js';
+import { h, raw, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { createReel } from '../ui/reel.js';
 import { feedPage } from '../services/posts.js';
@@ -19,7 +19,7 @@ export async function render(root, { query }) {
 
   let cursor = null, done = false, loading = false, reels = [], active = -1, gen = 0;
 
-  const paintTabs = () => tabs.replaceChildren(...[['legends', 'Legends'], ['foryou', 'For You'], ['trending', 'Trending']].map(([m, l]) =>
+  const paintTabs = () => mount(tabs, ...[['legends', 'Legends'], ['foryou', 'For You'], ['trending', 'Trending']].map(([m, l]) =>
     h(`button${m === mode ? '.active' : ''}`, { role: 'tab', 'aria-selected': String(m === mode), 'data-feed': m, onclick: () => { mode = m; lastMode = m; reset(); } }, l))); // tapping the active tab refreshes
 
   const io = new IntersectionObserver(entries => {
@@ -83,8 +83,8 @@ export async function render(root, { query }) {
       box.append(h('div.label', { style: { margin: '10px 0' } }, 'Suggested Legends'), list);
       try {
         const sugg = await suggestedLegends(store.get().user.uid, store.get().following, 8);
-        list.replaceChildren(...(sugg.length ? sugg.map(u => userRow(u)) : [h('p.muted.small', 'No suggestions yet — invite your friends to LEGENDS.')]));
-      } catch (e) { list.replaceChildren(h('p.muted.small', errMsg(e))); }
+        mount(list, ...(sugg.length ? sugg.map(u => userRow(u)) : [h('p.muted.small', 'No suggestions yet — invite your friends to LEGENDS.')]));
+      } catch (e) { mount(list, h('p.muted.small', errMsg(e))); }
     } else {
       box.append(empty({ icon: 'video', title: 'No posts yet', text: 'Be the first Legend to share a video or photo.',
         action: h('button.btn.btn-primary', { onclick: () => navigate('/create') }, raw(icon('create', 18)), 'Create a post') }));
@@ -95,7 +95,7 @@ export async function render(root, { query }) {
     gen++; paintTabs();
     reels.forEach(r => { io.unobserve(r); r.controller?.release(); });
     reels = []; cursor = null; done = false; loading = false; active = -1;
-    feed.replaceChildren(); feed.scrollTop = 0;
+    mount(feed); feed.scrollTop = 0;
     loadMore();
   }
 

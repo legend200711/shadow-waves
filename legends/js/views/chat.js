@@ -1,5 +1,5 @@
 /** A private conversation. */
-import { h, raw, safeUrl } from '../core/dom.js';
+import { h, raw, safeUrl, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { navigate } from '../core/router.js';
 import { store } from '../core/store.js';
@@ -17,7 +17,7 @@ export async function render(root, { params }) {
   if (otherUid === me) return navigate('/messages', { replace: true });
   root.append(loader());
   const other = await getUser(otherUid);
-  root.replaceChildren();
+  mount(root);
   if (!other) return root.append(h('div.page', empty({ icon: 'legend', title: 'Legend not found' })));
 
   const scroll = h('div.chat-scroll', { 'aria-live': 'polite' });
@@ -42,12 +42,12 @@ export async function render(root, { params }) {
 
   const perm = await canMessage(other);
   let convId = convIdFor(me, otherUid);
-  if (!perm.ok) { notice.replaceChildren(h('div.notice', { style: { margin: '8px' } }, perm.why)); composer.classList.add('hidden'); }
-  else { try { convId = await ensureConversation(otherUid); } catch (e) { notice.replaceChildren(h('div.notice.error', { style: { margin: '8px' } }, errMsg(e))); } }
+  if (!perm.ok) { mount(notice, h('div.notice', { style: { margin: '8px' } }, perm.why)); composer.classList.add('hidden'); }
+  else { try { convId = await ensureConversation(otherUid); } catch (e) { mount(notice, h('div.notice.error', { style: { margin: '8px' } }, errMsg(e))); } }
 
   let msgs = [];
   const unsub = watchMessages(convId, (list, err) => {
-    if (err && err.code === 'permission-denied' && !perm.ok) { scroll.replaceChildren(empty({ icon: 'message', title: 'No messages' })); return; }
+    if (err && err.code === 'permission-denied' && !perm.ok) { mount(scroll, empty({ icon: 'message', title: 'No messages' })); return; }
     msgs = list; paint();
     if (document.visibilityState === 'visible') markConversationRead(convId, list);
   });
@@ -71,7 +71,7 @@ export async function render(root, { params }) {
       if (mine && !m.deleted) row.addEventListener('contextmenu', e => { e.preventDefault(); actionSheet('Message', [{ label: 'Unsend', icon: 'trash', danger: true, onClick: () => unsendMessage(convId, m.id).catch(x => toast(errMsg(x), { type: 'error' })) }]); });
       nodes.push(row);
     });
-    scroll.replaceChildren(...nodes);
+    mount(scroll, ...nodes);
     if (atBottom || msgs.at(-1)?.senderUid === me) scroll.scrollTop = scroll.scrollHeight;
   }
 

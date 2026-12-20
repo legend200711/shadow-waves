@@ -1,5 +1,5 @@
 /** Settings — account, privacy, security, blocked Legends, sign out. */
-import { h, raw } from '../core/dom.js';
+import { h, raw, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { store } from '../core/store.js';
 import { navigate } from '../core/router.js';
@@ -65,6 +65,6 @@ export async function render(root) {
     const list = h('div.list', loader());
     openSheet({ title: 'Blocked Legends', content: list });
     const users = await listBlocked(user.uid).catch(() => []);
-    list.replaceChildren(...(users.length ? users.map(u => userRow(u, { onClick: () => {}, action: h('button.btn.btn-xs', { onclick: async e => { await unblock(u.uid); e.target.closest('.list-item').remove(); toast('Unblocked.'); } }, 'Unblock') })) : [empty({ icon: 'block', title: 'No one blocked' })]));
+    mount(list, ...(users.length ? users.map(u => userRow(u, { onClick: () => {}, action: h('button.btn.btn-xs', { onclick: async e => { await unblock(u.uid); e.target.closest('.list-item').remove(); toast('Unblocked.'); } }, 'Unblock') })) : [empty({ icon: 'block', title: 'No one blocked' })]));
   }
 }

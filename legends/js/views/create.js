@@ -1,5 +1,5 @@
 /** CREATE — post videos, photos, text, or start a live stream. */
-import { h, raw } from '../core/dom.js';
+import { h, raw, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { navigate, currentPath } from '../core/router.js';
 import { pageHeader, toggle } from '../ui/components.js';
@@ -58,8 +58,8 @@ function renderComposer(root, kind) {
       const f = list[0]; const bad = checkFile(f, 'video'); if (bad) return (err.textContent = bad);
       files = [f]; probe = null;
       const url = URL.createObjectURL(f);
-      previewBox.replaceChildren(h('video.preview-media', { src: url, controls: true, playsInline: true, muted: true }),
-        h('div.row.between.small.muted', { style: { marginTop: '6px' } }, h('span', `${f.name} · ${fmtBytes(f.size)}`), h('button.link-btn', { onclick: () => { files = []; previewBox.replaceChildren(); drop.classList.remove('hidden'); } }, 'Remove')));
+      mount(previewBox, h('video.preview-media', { src: url, controls: true, playsInline: true, muted: true }),
+        h('div.row.between.small.muted', { style: { marginTop: '6px' } }, h('span', `${f.name} · ${fmtBytes(f.size)}`), h('button.link-btn', { onclick: () => { files = []; mount(previewBox); drop.classList.remove('hidden'); } }, 'Remove')));
       drop.classList.add('hidden');
       probe = await probeVideo(f);
     } else {
@@ -78,12 +78,12 @@ function renderComposer(root, kind) {
     const addMore = files.length < 10
       ? h('button.th.dropzone', { style: { padding: 0, justifyContent: 'center' }, onclick: () => input.click(), 'aria-label': 'Add more photos' }, raw(icon('plus', 24)))
       : null;
-    previewBox.replaceChildren(files.length ? h('div.thumbs', thumbs, addMore) : '');
+    mount(previewBox, files.length ? h('div.thumbs', thumbs, addMore) : '');
     drop.classList.toggle('hidden', files.length > 0);
   }
 
   const visSeg = h('div.seg');
-  const paintVis = () => visSeg.replaceChildren(...[['public', 'globe', 'Everyone'], ['followers', 'users', 'Legends only']].map(([v, ic, l]) =>
+  const paintVis = () => mount(visSeg, ...[['public', 'globe', 'Everyone'], ['followers', 'users', 'Legends only']].map(([v, ic, l]) =>
     h(`button${visibility === v ? '.active' : ''}`, { type: 'button', onclick: () => { visibility = v; paintVis(); } }, raw(icon(ic, 16)), l)));
   paintVis();
   const topicSel = h('select.select', { onchange: e => { topic = e.target.value; } }, h('option', { value: '' }, 'No topic'), TOPICS.map(t => h('option', { value: t }, t)));

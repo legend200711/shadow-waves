@@ -1,5 +1,5 @@
 /** NOTIFICATIONS — the notification center. */
-import { h, raw, safeUrl } from '../core/dom.js';
+import { h, raw, safeUrl, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { navigate } from '../core/router.js';
 import { store } from '../core/store.js';
@@ -34,17 +34,17 @@ export function render(root) {
     pageHeader('Notifications', { back: true, actions: [h('button.icon-btn.solid', { 'aria-label': 'Manage notifications', 'data-notif-menu': '1', onclick: menu }, raw(icon('more', 20)))] }),
     chips, list));
   const unsub = watchNotifications(uid, (n, err) => {
-    if (err) return list.replaceChildren(empty({ icon: 'shield', title: 'Couldn\'t load notifications', text: errMsg(err) }));
+    if (err) return mount(list, empty({ icon: 'shield', title: 'Couldn\'t load notifications', text: errMsg(err) }));
     items = n; paint();
   });
   function paint() {
-    chips.replaceChildren(...FILTERS.map(([f, l]) => {
+    mount(chips, ...FILTERS.map(([f, l]) => {
       const unread = items.filter(i => !i.read && (f === 'all' || TYPES[i.type]?.cat === f)).length;
       return h(`button.chip${filter === f ? '.active' : ''}`, { 'data-filter': f, onclick: () => { filter = f; paint(); } }, l, unread ? h('span.pill.pill-blue', unread) : null);
     }));
     const shown = items.filter(i => TYPES[i.type] && (filter === 'all' || TYPES[i.type].cat === filter) && !store.get().blocked.has(i.fromUid));
-    if (!shown.length) return list.replaceChildren(empty({ icon: 'bell', title: 'You\'re all caught up', text: 'Flames, new Legends, comments, gifts and invites will show up here.' }));
-    list.replaceChildren(...shown.map(n => {
+    if (!shown.length) return mount(list, empty({ icon: 'bell', title: 'You\'re all caught up', text: 'Flames, new Legends, comments, gifts and invites will show up here.' }));
+    mount(list, ...shown.map(n => {
       const T = TYPES[n.type];
       return h(`div.notif${n.read ? '' : '.unread'}`, { 'data-notif': n.type, onclick: () => { if (!n.read) markRead(uid, n.id).catch(() => {}); navigate(T.go(n)); } },
         h('div.n-ico', avatar({ displayName: n.fromName, avatar: n.fromAvatar }, 'md'), h(`span.n-type.${T.cls}`, raw(icon(T.ico, 12)))),

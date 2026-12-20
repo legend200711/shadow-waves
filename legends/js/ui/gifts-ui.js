@@ -1,5 +1,5 @@
 /** gifts-ui.js — gift panel, original neon gift art, and gift animations. */
-import { h, raw } from '../core/dom.js';
+import { h, raw, mount } from '../core/dom.js';
 import { icon } from './icons.js';
 import { openSheet } from './sheet.js';
 import { toast, errMsg } from './toast.js';
@@ -54,11 +54,11 @@ export async function openGiftPanel(target, context, { onSent } = {}) {
     grid, h('div', { style: { height: '14px' } }), status, sendBtn,
     h('p.tiny.muted', { style: { textAlign: 'center', marginTop: '10px' } }, context.type === 'battle' ? 'Gifts add their coin value to this side\'s battle score.' : '90% of every gift goes to the creator.'),
   ] });
-  unsub = watchWallet(me.uid, b => { balance = b; balEl.replaceChildren(raw(icon('coin', 16)), b == null ? '—' : fmtNum(b)); paint(); });
+  unsub = watchWallet(me.uid, b => { balance = b; mount(balEl, raw(icon('coin', 16)), b == null ? '—' : fmtNum(b)); paint(); });
 
   loadCatalog().then(c => { catalog = c; paint(); }).catch(() => {});
   function paint() {
-    grid.replaceChildren(...catalog.map(g => h(`button.gift-item${selected?.id === g.id ? '.selected' : ''}${balance != null && balance < g.coins ? '.unaffordable' : ''}`,
+    mount(grid, ...catalog.map(g => h(`button.gift-item${selected?.id === g.id ? '.selected' : ''}${balance != null && balance < g.coins ? '.unaffordable' : ''}`,
       { 'data-gift': g.id, onclick: () => { selected = g; paint(); } },
       giftArt(g), h('span.g-name', g.name), h('span.coin.g-cost', raw(icon('coin', 12)), g.coins))));
     sendBtn.disabled = !selected || sending;
@@ -83,7 +83,7 @@ export function buyCoinsSheet() {
   const packs = [1, 5, 10, 25, 50];
   let amt = 5;
   const list = h('div.chips.wrap');
-  const paint = () => list.replaceChildren(...packs.map(p => h(`button.chip${p === amt ? '.active' : ''}`, { onclick: () => { amt = p; paint(); } }, `$${p} · ${p * 100} coins`)));
+  const paint = () => mount(list, ...packs.map(p => h(`button.chip${p === amt ? '.active' : ''}`, { onclick: () => { amt = p; paint(); } }, `$${p} · ${p * 100} coins`)));
   paint();
   const note = h('div.error-text');
   openSheet({ title: 'Get Shadow Coins', content: [

@@ -1,5 +1,5 @@
 /** LIVE FEED — discover live streams and battles. */
-import { h, raw, safeUrl } from '../core/dom.js';
+import { h, raw, safeUrl, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { navigate } from '../core/router.js';
 import { store } from '../core/store.js';
@@ -39,19 +39,19 @@ export function render(root) {
     const counts = {};
     (rooms || []).forEach(r => { counts[r.category] = (counts[r.category] || 0) + 1; });
     const battles = (rooms || []).filter(r => r.battleId).length;
-    chips.replaceChildren(...['All', ...(battles ? ['Battles'] : []), 'Following', ...LIVE_CATEGORIES.filter(c => counts[c] && c !== 'Battles')].map(c =>
+    mount(chips, ...['All', ...(battles ? ['Battles'] : []), 'Following', ...LIVE_CATEGORIES.filter(c => counts[c] && c !== 'Battles')].map(c =>
       h(`button.chip${cat === c ? '.active' : ''}`, { 'data-cat': c, onclick: () => { cat = c; paint(); } }, c, c === 'Battles' ? ` · ${battles}` : counts[c] ? ` · ${counts[c]}` : '')));
-    if (err) return body.replaceChildren(empty({ icon: 'shield', title: 'Couldn\'t load live streams', text: errMsg(err) }));
+    if (err) return mount(body, empty({ icon: 'shield', title: 'Couldn\'t load live streams', text: errMsg(err) }));
     if (!rooms) return;
     const following = store.get().following;
     let list = rooms;
     if (cat === 'Battles') list = rooms.filter(r => r.battleId);
     else if (cat === 'Following') list = rooms.filter(r => following.has(r.hostId));
     else if (cat !== 'All') list = rooms.filter(r => r.category === cat);
-    if (!list.length) return body.replaceChildren(empty({ icon: 'live', title: cat === 'Following' ? 'None of your Legends are live' : 'No one is live here yet', text: 'Start a stream and be the first.', action: h('button.btn.btn-live', { onclick: () => navigate('/go-live') }, 'Go Live') }));
+    if (!list.length) return mount(body, empty({ icon: 'live', title: cat === 'Following' ? 'None of your Legends are live' : 'No one is live here yet', text: 'Start a stream and be the first.', action: h('button.btn.btn-live', { onclick: () => navigate('/go-live') }, 'Go Live') }));
     const recommended = cat === 'All' ? [...list].sort((a, b) => (following.has(b.hostId) - following.has(a.hostId)) || (b.viewers - a.viewers)) : list;
     const battleRooms = recommended.filter(r => r.battleId);
-    body.replaceChildren(
+    mount(body, 
       cat === 'All' && battleRooms.length ? h('div', h('div.section-head', h('div.label', 'Battles live now')), h('div.live-grid', battleRooms.map(card)), h('div', { style: { height: '18px' } })) : null,
       cat === 'All' ? h('div.section-head', h('div.label', 'Recommended for you')) : null,
       h('div.live-grid', (cat === 'All' ? recommended.filter(r => !r.battleId) : recommended).map(card)));

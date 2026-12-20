@@ -1,5 +1,5 @@
 /** MESSAGES — conversation list. */
-import { h, raw } from '../core/dom.js';
+import { h, raw, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { navigate } from '../core/router.js';
 import { store } from '../core/store.js';
@@ -15,9 +15,9 @@ export function render(root) {
   const list = h('div.list', loader());
   root.append(h('div.page', pageHeader('Messages', { back: true, actions: [h('button.icon-btn.solid', { 'aria-label': 'New message', 'data-new-message': '1', onclick: newMessage }, raw(icon('edit', 20)))] }), list));
   const unsub = watchConversations(me, (convs, err) => {
-    if (err) return list.replaceChildren(empty({ icon: 'shield', title: 'Couldn\'t load messages', text: errMsg(err) }));
-    if (!convs.length) return list.replaceChildren(empty({ icon: 'message', title: 'No conversations yet', text: 'Start a private conversation with any Legend.', action: h('button.btn.btn-primary', { onclick: newMessage }, 'New message') }));
-    list.replaceChildren(...convs.map(c => {
+    if (err) return mount(list, empty({ icon: 'shield', title: 'Couldn\'t load messages', text: errMsg(err) }));
+    if (!convs.length) return mount(list, empty({ icon: 'message', title: 'No conversations yet', text: 'Start a private conversation with any Legend.', action: h('button.btn.btn-primary', { onclick: newMessage }, 'New message') }));
+    mount(list, ...convs.map(c => {
       let press;
       const el = h(`div.conv${c.unreadCount ? '.unread' : ''}`, { 'data-conv': c.otherUid, onclick: () => navigate(`/messages/${c.otherUid}`),
         oncontextmenu: e => { e.preventDefault(); manage(c); } },
@@ -47,7 +47,7 @@ export function render(root) {
     openSheet({ title: 'New message', cls: 'sheet-tall', content: [inp, res] });
     let t; inp.addEventListener('input', () => { clearTimeout(t); t = setTimeout(async () => {
       const users = (await searchUsers(inp.value).catch(() => [])).filter(u => u.uid !== me);
-      res.replaceChildren(...users.map(u => userRow(u, { action: null, onClick: () => { document.querySelector('.scrim')?.click(); navigate(`/messages/${u.uid}`); } })));
+      mount(res, ...users.map(u => userRow(u, { action: null, onClick: () => { document.querySelector('.scrim')?.click(); navigate(`/messages/${u.uid}`); } })));
     }, 250); });
     setTimeout(() => inp.focus(), 200);
   }

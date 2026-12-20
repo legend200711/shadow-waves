@@ -1,5 +1,5 @@
 /** Go Live setup: camera preview, title, category. */
-import { h, raw } from '../core/dom.js';
+import { h, raw, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { navigate } from '../core/router.js';
 import { startRoom } from '../services/live.js';
@@ -12,7 +12,7 @@ export async function render(root) {
   const status = h('div.small.muted');
   const title = h('input.input', { id: 'liveTitle', placeholder: 'What\'s happening on your live?', maxlength: 80 });
   const chips = h('div.chips.wrap', { style: { margin: '10px 0' } });
-  const paintChips = () => chips.replaceChildren(...LIVE_CATEGORIES.map(c => h(`button.chip${c === cat ? '.active' : ''}`, { onclick: () => { cat = c; paintChips(); } }, c)));
+  const paintChips = () => mount(chips, ...LIVE_CATEGORIES.map(c => h(`button.chip${c === cat ? '.active' : ''}`, { onclick: () => { cat = c; paintChips(); } }, c)));
   paintChips();
   const goBtn = h('button.btn.btn-live.btn-block', { 'data-start-live': '1' }, raw(icon('live', 18)), 'Go Live');
   root.append(h('div.live-setup', video,
