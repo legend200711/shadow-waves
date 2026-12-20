@@ -90,7 +90,7 @@ Search, Messages and Notifications sit in the top bar.
 |---|---|
 | Live video | Worker secrets `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` (LIVEKIT_URL already set) and a redeploy of the Worker (`deploy-wave.sh`) |
 | Gifts | Worker secrets `WAVE_SA_CLIENT_EMAIL`/`WAVE_SA_PRIVATE_KEY` (already used by the social bridge) and a Worker redeploy. Coins are bought through the existing external PayPal worker |
-| Video upload | Existing R2 multipart path in the Worker (already deployed). Photos and DM media use Firebase Storage: deploy `storage-wave.rules` |
+| Video upload | Existing R2 multipart path in the Worker (already deployed); DM videos use it too. Photos (posts, avatars, covers, thumbnails, DM images) go to R2 via the Worker's authenticated `POST /legends/upload` (images only, 10 MB, stored under `legends/{folder}/{uid}/`) and are served by the Worker's GET route. Needs the Worker's `BUCKET` R2 binding; Firebase Storage is not used in production |
 | Gift kill switch (optional) | Create `platformSettings/gifts` with `enabled: false` to pause gifting; per-gift price/enable overrides go in `giftCatalog/{giftId}` |
 | Rules | `firebase deploy --only firestore:rules,storage,database --project shadow-nexus-wave` |
 | Indexes | `firebase deploy --only firestore:indexes --project shadow-nexus-wave` |
@@ -125,7 +125,7 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
 
 * Notifications are in-app (real-time badges and list); device push notifications are not wired up.
 * Buying coins goes through the existing external PayPal worker, which can't be run locally, so it was not exercised in tests. Gifting itself was tested with wallets seeded in the emulator.
-* Video upload to R2 in production uses the existing multipart contract; tests use Firebase Storage (the emulator path), so the R2 path was not exercised here.
+* Video upload to R2 in production uses the existing multipart contract, which was not exercised here. Image uploads to R2 are tested (`e2e-r2-upload.cjs`) against an in-memory R2 stand-in in `worker-dev.mjs`.
 * Google sign-in uses the standard Firebase popup; it was not exercised in automated tests.
 * Private accounts hide the post grid and lists from non-followers and make new posts followers-only; there is no follow-request approval step.
 

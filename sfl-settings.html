@@ -1441,12 +1441,14 @@ function resizeImage(file, maxW, maxH, quality = 0.85) {
  * @param {Function} onProgress - Called with (ratio 0–1) on each progress event
  * @returns {Promise<string>}   - Public CDN URL
  */
-function uploadToR2(blob, r2Key, uid, onProgress) {
+async function uploadToR2(blob, r2Key, uid, onProgress) {
+  const idToken = (await auth.currentUser?.getIdToken().catch(() => '')) || '';
   const DIAG = '[SFL-Upload]';
   console.log(`${DIAG} [7] R2 upload started | key="${r2Key}" | size=${blob.size} bytes (${(blob.size/1024).toFixed(1)} KB) | uid=${uid} | worker=${R2_WORKER_URL}`);
 
   return new Promise((resolve, reject) => {
     const fd = new FormData();
+    fd.append('idToken', idToken);
     fd.append('file', blob, r2Key.split('/').pop()); // filename hint for MIME detection
     fd.append('uid',  uid);
 

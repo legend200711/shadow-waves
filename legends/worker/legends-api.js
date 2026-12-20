@@ -4,6 +4,7 @@
  *   POST /livekit-token        { idToken, roomName, canPublish }   → { token, url }
  *   POST /legends/gift         { idToken, giftId, recipientUid, context, clientTxId } → { ok, txId, balance }
  *   POST /legends/live/moderate{ idToken, action: 'mute'|'remove', targetUid } → { ok }
+ *   POST /legends/upload       multipart { file, folder, idToken } → { url, key }   (images → R2)
  *
  * Security model
  *   • Every call needs a Firebase ID token (verified with Google's public keys).
@@ -16,7 +17,7 @@
  *     (sender, clientTxId).
  *
  * Required Worker secrets: LIVEKIT_API_KEY, LIVEKIT_API_SECRET (+ LIVEKIT_URL var),
- * WAVE_SA_CLIENT_EMAIL, WAVE_SA_PRIVATE_KEY (gifts). See LEGENDS_PLAN.md.
+ * WAVE_SA_CLIENT_EMAIL, WAVE_SA_PRIVATE_KEY (gifts). R2 binding BUCKET (uploads). See LEGENDS_PLAN.md.
  *
  * Local testing only: LEGENDS_EMULATOR="1" + FIRESTORE_EMULATOR_HOST makes the module
  * talk to the Firestore emulator and accept the Auth emulator's unsigned tokens.
@@ -316,6 +317,36 @@ async function handleGift(request, env, c) {
   return json(c, 503, { error: 'busy', message: 'Too many gifts at once — try again.' });
 }
 
+/* ═══════════════ Image upload → R2 ═══════════════ */
+const UPLOAD_FOLDERS = new Set(['posts', 'avatars', 'covers', 'thumbnails', 'dm']);
+const IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+
+async function handleUpload(request, env, c) {
+  if (!env.BUCKET) return json(c, 503, { error: 'not_configured', message: 'R2 bucket binding BUCKET is missing on the Worker.' });
+  if (!(request.headers.get('Content-Type') || '').toLowerCase().startsWith('multipart/form-data')) return json(c, 400, { error: 'expected_multipart' });
+  const len = Number(request.headers.get('Content-Length') || 0);
+  if (len > MAX_IMAGE_BYTES + 64 * 1024) return json(c, 413, { error: 'too_large', message: 'Images must be under 10 MB.' });
+  let form;
+  try { form = await request.formData(); } catch { return json(c, 400, { error: 'bad_form' }); }
+  const claims = await verify(env, c, form.get('idToken'));
+  if (!claims) return json(c, 401, { error: 'unauthorized' });
+  const folder = String(form.get('folder') || '');
+  if (!UPLOAD_FOLDERS.has(folder)) return json(c, 400, { error: 'bad_folder' });
+  const file = form.get('file');
+  if (!file || typeof file === 'string') return json(c, 400, { error: 'no_file' });
+  const type = (file.type || '').split(';')[0].trim().toLowerCase();
+  const ext = IMAGE_TYPES[type];
+  if (!ext) return json(c, 415, { error: 'unsupported_type', message: 'Only JPEG, PNG, WebP or GIF images.' });
+  if (file.size > MAX_IMAGE_BYTES) return json(c, 413, { error: 'too_large', message: 'Images must be under 10 MB.' });
+  const key = `legends/${folder}/${claims.sub}/${Date.now()}_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}.${ext}`;
+  await env.BUCKET.put(key, await file.arrayBuffer(), {
+    httpMetadata: { contentType: type, cacheControl: 'public, max-age=31536000, immutable' },
+    customMetadata: { uploaderUid: claims.sub, app: 'legends', folder },
+  });
+  return json(c, 200, { url: `${new URL(request.url).origin}/${key}`, key });
+}
+
 /**
  * Router for /legends/* paths. Returns null when the path is not ours.
  * c = { cors, sec, projectId, verifyIdToken(idToken, projectId), signLiveKitJwt(key, secret, payload) }
@@ -323,10 +354,14 @@ async function handleGift(request, env, c) {
 export async function handleLegends(request, env, c) {
   const path = new URL(request.url).pathname;
   if (!path.startsWith('/legends/')) return null;
+  // GET/DELETE /legends/<folder>/… is an uploaded file: the Worker's R2 file routes
+  // serve it, or delete it for its signed-in owner.
+  if (['GET', 'HEAD', 'DELETE'].includes(request.method)) return null;
   if (request.method !== 'POST') return json(c, 405, { error: 'method_not_allowed' });
   try {
     if (path === '/legends/gift') return await handleGift(request, env, c);
     if (path === '/legends/live/moderate') return await handleModerate(request, env, c);
+    if (path === '/legends/upload') return await handleUpload(request, env, c);
   } catch (e) {
     console.error('[legends]', path, e.message, e.detail || '');
     return json(c, e.status === 500 ? 500 : 502, { error: 'server_error', message: e.message });
