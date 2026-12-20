@@ -290,7 +290,9 @@
     try {
       // Encode each path segment individually so slashes are preserved in the URL
       const encodedKey = r2Key.split('/').map(encodeURIComponent).join('/');
-      await fetch(`${R2_WORKER_URL}/${encodedKey}`, { method: 'DELETE' });
+      const u = window._snxCurrentUser;
+      const idToken = (u && typeof u.getIdToken === 'function') ? await u.getIdToken() : '';
+      await fetch(`${R2_WORKER_URL}/${encodedKey}`, { method: 'DELETE', headers: { Authorization: `Bearer ${idToken}` } });
     } catch (e) { console.warn('[SNX Music] R2 delete best-effort failed:', e); }
   }
 

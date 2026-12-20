@@ -406,10 +406,12 @@ $('avatarFileInput').addEventListener('change', e => {
 
 /* Upload avatar to Cloudflare R2 Worker — mirrors sfl-settings.html pattern */
 async function uploadAvatar(uid, file) {
+  const idToken = await auth.currentUser?.getIdToken().catch(() => '') || '';
   return new Promise(resolve => {
     const fd = new FormData();
     fd.append('file', file, file.name || 'avatar.jpg');
     fd.append('uid', uid);
+    fd.append('idToken', idToken);
     const xhr = new XMLHttpRequest();
     xhr.open('POST', R2_WORKER_URL);
     xhr.onload = () => {

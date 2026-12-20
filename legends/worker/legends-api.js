@@ -354,8 +354,9 @@ async function handleUpload(request, env, c) {
 export async function handleLegends(request, env, c) {
   const path = new URL(request.url).pathname;
   if (!path.startsWith('/legends/')) return null;
-  // GET /legends/<folder>/… is an uploaded file: let the Worker's R2 file route serve it.
-  if (request.method === 'GET' || request.method === 'HEAD') return null;
+  // GET/DELETE /legends/<folder>/… is an uploaded file: the Worker's R2 file routes
+  // serve it, or delete it for its signed-in owner.
+  if (['GET', 'HEAD', 'DELETE'].includes(request.method)) return null;
   if (request.method !== 'POST') return json(c, 405, { error: 'method_not_allowed' });
   try {
     if (path === '/legends/gift') return await handleGift(request, env, c);

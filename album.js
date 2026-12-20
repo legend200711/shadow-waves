@@ -921,11 +921,14 @@
         const uid    = (liveUser() || currentUser)?.uid || 'guest';
         const MAX_RETRIES = 3;
 
-        function attempt(retryNum) {
+        async function attempt(retryNum) {
+            const u = liveUser() || currentUser;
+            const idToken = (u && typeof u.getIdToken === 'function') ? await u.getIdToken().catch(() => '') : '';
             return new Promise((resolve, reject) => {
                 const fd = new FormData();
                 fd.append('file', file);
                 fd.append('uid',  uid);
+                fd.append('idToken', idToken || '');
 
                 const xhr = new XMLHttpRequest();
                 xhr.open('POST', R2_URL);

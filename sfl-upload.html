@@ -850,6 +850,7 @@ async function uploadThumbnail(uid, thumbFile) {
     const fd = new FormData();
     fd.append('file', thumbFile, thumbFile.name || 'thumb.jpg');
     fd.append('uid', uid);
+    fd.append('idToken', (await auth.currentUser?.getIdToken().catch(() => '')) || '');
     const res = await fetch(WORKER_URL, { method: 'POST', body: fd });
     if (!res.ok) return null;
     const data = await res.json();

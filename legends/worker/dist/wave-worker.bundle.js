@@ -387,7 +387,7 @@ async function handleUpload(request, env, c) {
 async function handleLegends(request, env, c) {
   const path = new URL(request.url).pathname;
   if (!path.startsWith("/legends/")) return null;
-  if (request.method === "GET" || request.method === "HEAD") return null;
+  if (["GET", "HEAD", "DELETE"].includes(request.method)) return null;
   if (request.method !== "POST") return json(c, 405, { error: "method_not_allowed" });
   try {
     if (path === "/legends/gift") return await handleGift(request, env, c);
@@ -430,7 +430,7 @@ function corsHeaders(origin) {
   return {
     "Access-Control-Allow-Origin": allowed,
     "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, X-User-UID, Upload-Offset, Upload-Length, Tus-Resumable",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-User-UID, Upload-Offset, Upload-Length, Tus-Resumable",
     "Access-Control-Max-Age": "86400",
     "Vary": "Origin"
   };
@@ -481,6 +481,18 @@ function mimeFromExt(filename) {
     webm: "audio/webm"
   };
   return map[ext] || null;
+}
+async function verifyUploaderToken(env, idToken) {
+  if (env.LEGENDS_EMULATOR === "1" && env.FIRESTORE_EMULATOR_HOST) {
+    try {
+      const p = (idToken || "").split(".")[1];
+      const c = JSON.parse(atob(p.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((p.length + 3) % 4)));
+      return c.aud === WAVE_PROJECT_ID && c.sub && (!c.exp || c.exp > Date.now() / 1e3) ? c : null;
+    } catch {
+      return null;
+    }
+  }
+  return verifyFirebaseIdToken(idToken, WAVE_PROJECT_ID);
 }
 async function verifyFirebaseIdToken(idToken, projectId) {
   try {
@@ -1898,9 +1910,25 @@ var wave_worker_default = {
     }
     if (request.method === "DELETE") {
       const key2 = url.pathname.slice(1);
-      if (!key2) {
+      if (!key2 || key2.includes("..")) {
         return new Response(JSON.stringify({ error: "key is required" }), {
           status: 400,
+          headers: mergeHeaders(cors, sec, { "Content-Type": "application/json" })
+        });
+      }
+      const delToken = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+      const delClaims = delToken ? await verifyUploaderToken(env, delToken) : null;
+      if (!delClaims || !delClaims.sub) {
+        return new Response(JSON.stringify({ error: "Unauthorized \u2014 valid Firebase ID token required" }), {
+          status: 401,
+          headers: mergeHeaders(cors, sec, { "Content-Type": "application/json" })
+        });
+      }
+      const ku = delClaims.sub, parts = key2.split("/");
+      const ownsKey = parts[0] === ku || parts[0] === "profiles" && parts[1] === ku || parts[0] === "legends" && parts[2] === ku;
+      if (!ownsKey) {
+        return new Response(JSON.stringify({ error: "Forbidden \u2014 you can only delete your own files" }), {
+          status: 403,
           headers: mergeHeaders(cors, sec, { "Content-Type": "application/json" })
         });
       }
@@ -1972,7 +2000,15 @@ var wave_worker_default = {
       });
     }
     const file = formData.get("file");
-    const userUid = (formData.get("uid") || "anonymous").replace(/[^a-zA-Z0-9_-]/g, "");
+    const upClaims = await verifyUploaderToken(env, formData.get("idToken") || "");
+    const formUid = (formData.get("uid") || "").replace(/[^a-zA-Z0-9_-]/g, "");
+    if (!upClaims || !upClaims.sub || formUid && formUid !== upClaims.sub) {
+      return new Response(JSON.stringify({ error: "Unauthorized \u2014 sign in and try again" }), {
+        status: 401,
+        headers: mergeHeaders(cors, sec, { "Content-Type": "application/json" })
+      });
+    }
+    const userUid = upClaims.sub;
     if (!file || typeof file === "string") {
       return new Response(JSON.stringify({ error: "No file received" }), {
         status: 400,

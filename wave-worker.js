@@ -83,7 +83,7 @@ function corsHeaders(origin) {
   return {
     'Access-Control-Allow-Origin':  allowed,
     'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, X-User-UID, Upload-Offset, Upload-Length, Tus-Resumable',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-User-UID, Upload-Offset, Upload-Length, Tus-Resumable',
     'Access-Control-Max-Age':       '86400',
     'Vary':                         'Origin',
   };
@@ -140,6 +140,20 @@ function mimeFromExt(filename) {
 //   const claims = await verifyFirebaseIdToken(idToken, firebaseProjectId);
 //   if (!claims || claims.sub !== expectedUid) { /* reject */ }
 //
+/** ID token check for the generic upload/delete routes. Local emulator runs only
+ *  (LEGENDS_EMULATOR=1 + FIRESTORE_EMULATOR_HOST, never set on the deployed Worker)
+ *  accept the Auth emulator's unsigned tokens, as legends-api.js does. */
+async function verifyUploaderToken(env, idToken) {
+  if (env.LEGENDS_EMULATOR === '1' && env.FIRESTORE_EMULATOR_HOST) {
+    try {
+      const p = (idToken || '').split('.')[1];
+      const c = JSON.parse(atob(p.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((p.length + 3) % 4)));
+      return c.aud === WAVE_PROJECT_ID && c.sub && (!c.exp || c.exp > Date.now() / 1000) ? c : null;
+    } catch { return null; }
+  }
+  return verifyFirebaseIdToken(idToken, WAVE_PROJECT_ID);
+}
+
 async function verifyFirebaseIdToken(idToken, projectId) {
   try {
     // ── 1. Split the JWT ──
@@ -1776,7 +1790,7 @@ export default {
     if (url.pathname === '/livekit-token') return handleLegendsLiveKitToken(request, env, legendsCtx(cors, sec));
     if (url.pathname.startsWith('/legends/')) {
       const lr = await handleLegends(request, env, legendsCtx(cors, sec));
-      if (lr) return lr; // null → GET of an uploaded file, served by the R2 route below
+      if (lr) return lr; // null → GET/DELETE of an uploaded file, handled by the R2 routes below
     }
 
     // ── Cloudflare Stream endpoints ──
@@ -1898,9 +1912,25 @@ export default {
     if (request.method === 'DELETE') {
       // url.pathname is already decoded by the URL constructor; slice off the leading '/'
       const key = url.pathname.slice(1);
-      if (!key) {
+      if (!key || key.includes('..')) {
         return new Response(JSON.stringify({ error: 'key is required' }), {
           status: 400, headers: mergeHeaders(cors, sec, { 'Content-Type': 'application/json' })
+        });
+      }
+      // Only the signed-in owner may delete: Authorization: Bearer <Firebase ID token>,
+      // and the key must sit under that uid ({uid}/…, profiles/{uid}/…, legends/{folder}/{uid}/…).
+      const delToken = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+      const delClaims = delToken ? await verifyUploaderToken(env, delToken) : null;
+      if (!delClaims || !delClaims.sub) {
+        return new Response(JSON.stringify({ error: 'Unauthorized — valid Firebase ID token required' }), {
+          status: 401, headers: mergeHeaders(cors, sec, { 'Content-Type': 'application/json' })
+        });
+      }
+      const ku = delClaims.sub, parts = key.split('/');
+      const ownsKey = parts[0] === ku || (parts[0] === 'profiles' && parts[1] === ku) || (parts[0] === 'legends' && parts[2] === ku);
+      if (!ownsKey) {
+        return new Response(JSON.stringify({ error: 'Forbidden — you can only delete your own files' }), {
+          status: 403, headers: mergeHeaders(cors, sec, { 'Content-Type': 'application/json' })
         });
       }
       try {
@@ -1985,7 +2015,17 @@ export default {
     }
 
     const file    = formData.get('file');
-    const userUid = (formData.get('uid') || 'anonymous').replace(/[^a-zA-Z0-9_-]/g, '');
+    // The uploader must be signed in: the uid comes from the verified ID token,
+    // never from the form (the old 'uid' field is ignored apart from a match check).
+    const upClaims = await verifyUploaderToken(env, formData.get('idToken') || '');
+    const formUid  = (formData.get('uid') || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    if (!upClaims || !upClaims.sub || (formUid && formUid !== upClaims.sub)) {
+      return new Response(JSON.stringify({ error: 'Unauthorized — sign in and try again' }), {
+        status: 401,
+        headers: mergeHeaders(cors, sec, { 'Content-Type': 'application/json' })
+      });
+    }
+    const userUid = upClaims.sub;
 
     if (!file || typeof file === 'string') {
       return new Response(JSON.stringify({ error: 'No file received' }), {

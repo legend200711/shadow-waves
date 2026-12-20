@@ -50,6 +50,24 @@ async function upload({ idToken, folder = 'posts', bytes, type = 'image/jpeg' })
   const buf = Buffer.from(await got.arrayBuffer());
   ok(got.status === 200 && got.headers.get('content-type') === 'image/jpeg' && buf.equals(jpg), 'Worker serves the uploaded bytes back');
 
+  // ── Classic Wave routes: generic POST / and DELETE /{key} now need a signed-in owner ──
+  const v = await signUp('victim@test.dev');
+  const gen = async (fields) => { const f = new FormData(); for (const [k, x] of Object.entries(fields)) f.append(k, x); f.append('file', new Blob([jpg], { type: 'image/jpeg' }), 'p.jpg'); const r = await fetch(W, { method: 'POST', body: f }); return { status: r.status, body: await r.json().catch(() => ({})) }; };
+  let g = await gen({ uid: v.uid });
+  ok(g.status === 401, `generic upload without token → 401 (${g.status})`);
+  g = await gen({ uid: v.uid, idToken: u.idToken });
+  ok(g.status === 401, 'generic upload pretending to be another uid → 401');
+  g = await gen({ uid: u.uid, idToken: u.idToken });
+  ok(g.status === 200 && g.body.key.startsWith(`${u.uid}/`), 'generic upload with own token → 200, stored under own uid');
+  const vKey = (await gen({ idToken: v.idToken })).body.key;
+  const del = (key, tok) => fetch(`${W}/${key}`, { method: 'DELETE', headers: tok ? { Authorization: `Bearer ${tok}` } : {} }).then(r => r.status);
+  ok(await del(vKey) === 401, 'delete without token → 401');
+  ok(await del(vKey, u.idToken) === 403, "delete someone else's file → 403");
+  ok((await fetch(`${W}/${vKey}`)).status === 200, "victim's file still there");
+  ok(await del(vKey, v.idToken) === 200 && (await fetch(`${W}/${vKey}`)).status === 404, 'owner can delete own file');
+  ok(await del(`profiles/${u.uid}/music/none.mp3`, u.idToken) === 200, 'owner can delete own profiles/{uid}/ music');
+  ok(await del(r.body.key, u.idToken) === 200, 'owner can delete own legends/ upload');
+
   // ── Browser: photo post with R2 uploads switched on ──
   const browser = await H.launch();
   const A = await H.newUser(browser, { name: 'r2' });
