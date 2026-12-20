@@ -4,7 +4,7 @@ import { icon } from '../ui/icons.js';
 import { store } from '../core/store.js';
 import { navigate } from '../core/router.js';
 import { updateMyProfile } from '../services/users.js';
-import { logout, changePassword, resetPassword, getPrivateAccount, savePrivateAccount } from '../services/auth.js';
+import { logout, changePassword, resetPassword, getPrivateAccount } from '../services/auth.js';
 import { listBlocked, unblock } from '../services/social.js';
 import { pageHeader, toggle, userRow, loader, empty } from '../ui/components.js';
 import { openSheet, confirmSheet } from '../ui/sheet.js';
@@ -32,12 +32,11 @@ export async function render(root) {
       })),
     h('div.label', 'Privacy'),
     h('div.set-group',
-      row('lock', 'Private Legend File', 'Only approved Legends who follow you see your posts and lists', toggle(!!p.isPrivate, async v => {
+      row('lock', 'Private Legend File', 'New posts are shared with your Legends (followers) only, and only they see your post grid and lists', toggle(!!p.isPrivate, async v => {
         try { await updateMyProfile(user.uid, { isPrivate: v }); toast(v ? 'Your Legend File is now private. New posts default to Legends only.' : 'Your Legend File is now public.'); }
         catch (x) { toast(errMsg(x), { type: 'error' }); }
       }, 'Private account')),
       row('message', 'Who can message you', null, dmSel),
-      row('eye', 'Show activity status', 'Let Legends see when you\'re live or active', toggle(priv.showActivity !== false, v => savePrivateAccount(user.uid, { showActivity: v }).then(() => toast('Saved.')), 'Show activity')),
       row('block', 'Blocked Legends', 'Manage who you\'ve blocked', null, blockedSheet)),
     h('div.label', 'Creator'),
     h('div.set-group',

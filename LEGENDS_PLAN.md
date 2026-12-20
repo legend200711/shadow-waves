@@ -57,10 +57,10 @@ Search, Messages and Notifications sit in the top bar.
 
 | Path | Purpose | Writers |
 |---|---|---|
-| `users/{uid}` | Public Legend File: displayName, username, usernameLower, displayNameLower, bio, avatar, cover, accent, followerCount, followingCount, postCount, flamesReceived, giftCoinsReceived, isPrivate, isLive | owner; others only ±1 on follower/following counts |
-| `users/{uid}/private/account` | email, settings (messages-from, show-activity) | owner |
+| `users/{uid}` | Public Legend File: displayName, username, usernameLower, displayNameLower, bio, avatar, cover, accent, followerCount, followingCount, postCount, giftCoinsReceived, isPrivate, dmPolicy (everyone / legends / nobody), isLive | owner; others only ±1 on follower/following counts |
+| `users/{uid}/private/account` | email (never on the public doc) | owner |
 | `usernames/{lower}` | uid — username uniqueness | owner (create/delete) |
-| `videos/{id}` | Posts: mediaType, videoUrl / photoUrls[], thumbnailUrl, caption, creator*, flames, dailyFlames, comments, shares, giftCoins, visibility, status | owner; counters by others |
+| `videos/{id}` | Posts: mediaType (video / photo / text), videoUrl / photoUrls[], thumbnailUrl, caption, creator*, flames, dailyFlames, comments, shares, giftCoins, visibility, status | owner; counters by others |
 | `videos/{id}/comments/{cid}` | comments | author |
 | `flames/{uid}_{postId}` | Flame of Shadows reaction (creatorId, day) | reactor |
 | `dailyFlames/{uid}_{dayMillis}` | the once-per-UTC-day Daily Flame (worth 10) | reactor; rules verify the day |
@@ -77,22 +77,55 @@ Search, Messages and Notifications sit in the top bar.
 
 ## 4. Daily Flame of Shadows (signature reaction)
 * **Flame**: tap to ignite or extinguish a blue shadow flame on any post. One per user per post. Counts toward `flames`.
-* **Daily Flame of Shadows**: each Legend gets one per UTC day to bestow on one post, worth 10 flames, with a special animation and badge. Firestore rules enforce it: the document id must contain `request.time.date()`.
+* **Daily Flame of Shadows**: each Legend gets one per UTC day to bestow on one post, worth 10 flames, with its own full-screen animation and a notification to the creator. Long-press the flame button to bestow it. Firestore rules enforce it: the document id must contain `request.time.date()`.
 * Creator stats (Legend File → Insights) show flames received today, over 7 days and over all time, plus Daily Flames received.
 
 ## 5. Live, co-hosting and battles
 * LiveKit room name `legends_{hostUid}`. The token comes from the Worker after ID-token verification.
-* Six seats: host plus up to 5 guests. The host invites; the viewer accepts or rejects. Viewers can also request a seat and the host approves. The host can remove a guest and mute their mic or camera. The layout adapts to 1–6 tiles.
-* Battles: a host challenges another live host. A 5-second countdown starts a timed battle (default 3 min). Score = flame taps (1 pt each, rate-bounded) + gift coin value (written by the backend). The winner is announced and the result is kept in battle history on both Legend Files.
+* Six seats: host plus up to 5 guests. The host invites; the viewer accepts or rejects. Viewers can also request a seat and the host approves. The host can remove a guest or force-mute their mic (the flag is enforced in the app and the Worker also mutes the published track on the LiveKit server). Hosts can mute viewers in chat and delete messages. The layout adapts to 1–6 tiles.
+* Battles: a host challenges another live host. The opponent accepts, then a 5-second countdown starts a timed battle (default 3 min, rules allow 30 s–10 min). Both rooms show a split screen of the two hosts. Score = flame taps (1 pt each, rate-bounded) + gift coin value (written by the backend). The winner is announced and the result is kept in battle history on both Legend Files.
 
 ## 6. What requires backend configuration (cannot be done from code)
 | Feature | Needs |
 |---|---|
 | Live video | Worker secrets `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` (LIVEKIT_URL already set) and a redeploy of the Worker (`deploy-wave.sh`) |
 | Gifts | Worker secrets `WAVE_SA_CLIENT_EMAIL`/`WAVE_SA_PRIVATE_KEY` (already used by the social bridge) and a Worker redeploy. Coins are bought through the existing external PayPal worker |
-| Video upload | Existing R2 multipart path in the Worker (already deployed). Photos use Firebase Storage |
+| Video upload | Existing R2 multipart path in the Worker (already deployed). Photos and DM media use Firebase Storage: deploy `storage-wave.rules` |
+| Gift kill switch (optional) | Create `platformSettings/gifts` with `enabled: false` to pause gifting; per-gift price/enable overrides go in `giftCatalog/{giftId}` |
 | Rules | `firebase deploy --only firestore:rules,storage,database --project shadow-nexus-wave` |
 | Indexes | `firebase deploy --only firestore:indexes --project shadow-nexus-wave` |
 
 The app checks these at runtime. If the Worker or LiveKit is not configured, the
 UI says exactly that instead of pretending the feature works.
+
+The new Worker code is in `legends/worker/legends-api.js` and is bundled into
+`wave-worker.js` by wrangler (`npx wrangler deploy --config wrangler-wave.jsonc`).
+`LEGENDS_EMULATOR` must **never** be set on the deployed Worker: it switches token
+verification to the emulator's unsigned tokens.
+
+## 7. Testing
+
+Everything below runs locally against emulators. No production data is touched.
+
+| Piece | How it runs in tests |
+|---|---|
+| Firebase | `firebase emulators:start --project shadow-nexus-wave --config firebase.test.json` (auth 9099, firestore 8080, database 9000, storage 9199) using the real rules files |
+| Worker | `node legends/tests/worker-dev.mjs` bundles the real `wave-worker.js` and serves it on :8787 with `LEGENDS_EMULATOR=1` |
+| LiveKit | `livekit-server --dev --bind 127.0.0.1 --node-ip 127.0.0.1` (key `devkey` / secret `secret`) |
+| App | any static server on the repo root (e.g. `python3 -m http.server 5173`), opened with `?emulator=1` |
+
+Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with the `firebase@12.18.0` npm package and `esbuild`):
+
+* `legends/tests/api-gifts.cjs`: Worker gift transaction, idempotency, catalog overrides, blocks, battle scoring, LiveKit token policy, CORS (28 checks)
+* `legends/tests/e2e-social.cjs`: register, text/photo/video posts, feed autoplay, flames, Daily Flame, comments, follow, notifications, DMs with read receipts, privacy enforcement, followers-only posts, profile edit, search, gifting, responsive screenshots
+* `legends/tests/e2e-live.cjs`: 7 browsers: go live, viewers, chat, flames, gifts, 6-person stage (request + invites), moderation, layout changes, battle with flames + gifts, winner, history, end live
+* `legends/tests/e2e-routes.cjs`: connections, insights, settings, DM policy, private account, block/unblock, search, notification filters, logout/login, auth guard
+
+## 8. Known limitations
+
+* Notifications are in-app (real-time badges and list); device push notifications are not wired up.
+* Buying coins goes through the existing external PayPal worker, which can't be run locally, so it was not exercised in tests. Gifting itself was tested with wallets seeded in the emulator.
+* Video upload to R2 in production uses the existing multipart contract; tests use Firebase Storage (the emulator path), so the R2 path was not exercised here.
+* Google sign-in uses the standard Firebase popup; it was not exercised in automated tests.
+* Private accounts hide the post grid and lists from non-followers and make new posts followers-only; there is no follow-request approval step.
+

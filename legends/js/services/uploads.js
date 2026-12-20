@@ -123,6 +123,8 @@ async function uploadVideoR2(file, user, { onProgress, signal }) {
           }
           res = await xhrPut(url || `${WORKER_URL}/mpu/part?${new URLSearchParams({ key, r2UploadId, partNumber: String(partNumber) })}`,
             url ? 'PUT' : 'POST', slice, signal, l => onProgress?.(Math.min(0.99, (sent + l) / file.size)));
+          // If the bucket's CORS hides ETag from presigned PUTs, switch to the Worker proxy.
+          if (url && !res.etag) { presign = false; throw new Error('ETag not exposed by R2 CORS'); }
           res = url ? { partNumber, etag: res.etag } : { partNumber: res.json.partNumber, etag: res.json.etag };
           break;
         } catch (e) {

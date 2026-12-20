@@ -149,5 +149,3 @@ export async function getPrivateAccount(uid) {
   const s = await getDoc(doc(db, COL.users, uid, 'private', 'account'));
   return s.exists() ? s.data() : {};
 }
-export const savePrivateAccount = (uid, data) =>
-  setDoc(doc(db, COL.users, uid, 'private', 'account'), { ...data, updatedAt: serverTimestamp() }, { merge: true });

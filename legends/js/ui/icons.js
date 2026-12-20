@@ -60,11 +60,14 @@ export function icon(name, size = 24, cls = '') {
 export const ICONS = Object.keys(P);
 
 /** The LEGENDS wordmark: a faceted "L" crest + logotype. */
+let logoSeq = 0;
 export function logo(size = 28) {
+  // Unique gradient id per instance: a shared id breaks when the first copy is hidden.
+  const gid = `lg-crest-${++logoSeq}`;
   return `<span class="logo"><svg width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true">
-    <defs><linearGradient id="lg-crest" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7fd8ff"/><stop offset="1" stop-color="#2463ff"/></linearGradient></defs>
-    <path d="M16 1.5 29 9v14L16 30.5 3 23V9z" fill="none" stroke="url(#lg-crest)" stroke-width="1.8"/>
-    <path d="M11.5 8.5v15h10" fill="none" stroke="url(#lg-crest)" stroke-width="2.6" stroke-linecap="square"/>
+    <defs><linearGradient id="${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7fd8ff"/><stop offset="1" stop-color="#2463ff"/></linearGradient></defs>
+    <path d="M16 1.5 29 9v14L16 30.5 3 23V9z" fill="none" stroke="url(#${gid})" stroke-width="1.8"/>
+    <path d="M11.5 8.5v15h10" fill="none" stroke="url(#${gid})" stroke-width="2.6" stroke-linecap="square"/>
     <path d="M16 12.5v6h5" fill="none" stroke="#bfeaff" stroke-width="1.2" opacity=".7"/>
   </svg><span class="logo-word">LEGENDS</span></span>`;
 }
