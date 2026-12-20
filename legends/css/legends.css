@@ -110,6 +110,7 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
   box-shadow: 0 0 0 2px var(--bg);
 }
 .view { min-height: calc(100vh - var(--top-h)); }
+.route-view { display: contents; }
 
 .nav {
   position: fixed; z-index: 50; left: 0; right: 0; bottom: 0;
@@ -279,6 +280,7 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .toast.in { opacity: 1; transform: none; }
 .toast-error { border-color: rgba(255, 79, 110, .6); }
 .toast-success { border-color: rgba(62, 230, 168, .5); }
+.toast-action { pointer-events: auto; margin-left: 12px; background: none; border: 0; color: var(--cyan); font-weight: 800; text-transform: uppercase; letter-spacing: .06em; cursor: pointer; }
 
 /* ── Sheets / dialogs ── */
 .scrim { position: fixed; inset: 0; z-index: 200; background: rgba(0, 2, 8, .6); backdrop-filter: blur(3px); display: flex; align-items: flex-end; justify-content: center; opacity: 0; transition: opacity .25s; }

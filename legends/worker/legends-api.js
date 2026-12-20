@@ -221,7 +221,7 @@ async function handleGift(request, env, c) {
   if (!UID_RE.test(recipientUid || '')) return json(c, 400, { error: 'invalid_recipient' });
   if (recipientUid === uid) return json(c, 400, { error: 'self_gift' });
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(clientTxId || '')) return json(c, 400, { error: 'invalid_tx' });
-  if (!['post', 'live', 'battle'].includes(context.type) || !DOC_ID_RE.test(context.id || '')) return json(c, 400, { error: 'invalid_context' });
+  if (!['post', 'live', 'battle', 'profile'].includes(context.type) || !DOC_ID_RE.test(context.id || '')) return json(c, 400, { error: 'invalid_context' });
   if (context.type === 'battle' && !DOC_ID_RE.test(context.battleId || '')) return json(c, 400, { error: 'invalid_context' });
   if (!isEmu(env) && (!env.WAVE_SA_CLIENT_EMAIL || !env.WAVE_SA_PRIVATE_KEY)) return json(c, 500, { error: 'not_configured' });
 
@@ -257,6 +257,7 @@ async function handleGift(request, env, c) {
     if (balance < price) return fail(402, 'insufficient_coins', { balance, price });
 
     let side = null;
+    if (context.type === 'profile' && context.id !== recipientUid) return fail(400, 'bad_context');
     if (context.type === 'post' && (!D.post || D.post.creatorId !== recipientUid)) return fail(400, 'bad_context');
     if (context.type === 'live') {
       const r = D.room;
@@ -282,14 +283,14 @@ async function handleGift(request, env, c) {
         txId, senderId: uid, senderName, senderAvatar, recipientId: recipientUid, creatorId: recipientUid, recipientName,
         giftId, giftName: base.name, coinAmount: price, creatorCoins, platformCoins, creatorPct: CREATOR_PCT, platformPct: 100 - CREATOR_PCT,
         contentType: context.type, contentId: context.id, postId: context.type === 'post' ? context.id : null,
-        battleId: context.battleId || null, side, isLive: context.type !== 'post',
+        battleId: context.battleId || null, side, isLive: context.type === 'live' || context.type === 'battle',
         source: 'legends', status: 'completed',
       }, { mustNotExist: true, serverTime: ['createdAt'] }),
       setDoc(env, c, paths.recipient, {}, { merge: true, inc: { giftCoinsReceived: price } }),
       setDoc(env, c, `notifications/${recipientUid}/items/${autoId()}`, {
         type: 'gift', fromUid: uid, fromName: senderName, fromAvatar: senderAvatar, read: false,
         giftId, giftName: base.name, coins: price,
-        ...(context.type === 'post' ? { postId: context.id } : { hostUid: context.id }),
+        ...(context.type === 'post' ? { postId: context.id } : context.type === 'profile' ? {} : { hostUid: context.id }),
         ...(context.battleId ? { battleId: context.battleId } : {}),
       }, { serverTime: ['ts'] }),
     ];

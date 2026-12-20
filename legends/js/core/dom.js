@@ -7,9 +7,13 @@ const RAW = Symbol('raw');
 export const raw = html => ({ [RAW]: html });
 
 export function h(tag, attrs, ...children) {
+  // tag syntax: 'name.class1.class2#id' (the #id part is optional and may come anywhere)
+  let id = null;
+  tag = tag.replace(/#([\w-]+)/, (_, x) => { id = x; return ''; });
   const [name, ...classes] = tag.split('.');
   const el = document.createElement(name || 'div');
   if (classes.length) el.className = classes.join(' ');
+  if (id) el.id = id;
   if (attrs && (typeof attrs !== 'object' || attrs instanceof Node || Array.isArray(attrs) || attrs[RAW] !== undefined)) {
     children.unshift(attrs); attrs = null;
   }

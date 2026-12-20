@@ -47,7 +47,7 @@ export async function openGiftPanel(target, context, { onSent } = {}) {
   const grid = h('div.gift-grid');
   const sendBtn = h('button.btn.btn-gold.btn-block', { disabled: true, 'data-send-gift': '1' }, 'Select a gift');
   const status = h('div.error-text');
-  let unsub = null;
+  let unsub = null, catalog = getCatalog();
   const s = openSheet({ title: `Gift ${target.name}`, onClose: () => unsub?.(), content: [
     h('div.wallet-row', h('div', h('div.label', 'Shadow Coins'), balEl),
       h('button.btn.btn-sm', { onclick: () => buyCoinsSheet() }, raw(icon('plus', 14)), 'Get coins')),
@@ -56,7 +56,7 @@ export async function openGiftPanel(target, context, { onSent } = {}) {
   ] });
   unsub = watchWallet(me.uid, b => { balance = b; balEl.replaceChildren(raw(icon('coin', 16)), b == null ? '—' : fmtNum(b)); paint(); });
 
-  const catalog = await loadCatalog().catch(() => getCatalog());
+  loadCatalog().then(c => { catalog = c; paint(); }).catch(() => {});
   function paint() {
     grid.replaceChildren(...catalog.map(g => h(`button.gift-item${selected?.id === g.id ? '.selected' : ''}${balance != null && balance < g.coins ? '.unaffordable' : ''}`,
       { 'data-gift': g.id, onclick: () => { selected = g; paint(); } },

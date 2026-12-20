@@ -54,15 +54,20 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
+    // Caller's role; '' when the profile doc does not exist yet (just after sign-up).
+    function myRole() {
+      let p = /databases/$(database)/documents/users/$(request.auth.uid);
+      return exists(p) ? get(p).data.get('role', '') : '';
+    }
+
     function isFounder() {
       return isSignedIn()
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'founder';
+        && myRole() == 'founder';
     }
 
     function isModerator() {
       return isSignedIn()
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
-             in ['founder', 'moderator', 'admin'];
+        && myRole() in ['founder', 'moderator', 'admin'];
     }
 
     // Fields a signed-in user is allowed to write into ANOTHER user's doc

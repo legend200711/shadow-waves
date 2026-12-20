@@ -36,7 +36,7 @@ export function watchWallet(uid, cb) {
   return onSnapshot(doc(db, COL.wallets, uid), s => cb(s.exists() ? (s.data().shadowCoins || 0) : 0), () => cb(null));
 }
 
-/** context: { type: 'post'|'live'|'battle', id, battleId?, side? } */
+/** context: { type: 'post'|'live'|'battle'|'profile', id, battleId?, side? } */
 export async function sendGift(giftId, recipientUid, context) {
   const user = auth.currentUser; if (!user) throw Object.assign(new Error('auth'), { userMessage: 'Sign in to send gifts.' });
   let res;

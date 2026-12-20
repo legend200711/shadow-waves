@@ -1,8 +1,9 @@
 import { h } from '../core/dom.js';
 let host;
-export function toast(msg, { type = 'info', ms = 3200 } = {}) {
+export function toast(msg, { type = 'info', ms = 3200, action = null } = {}) {
   if (!host) { host = h('div.toasts', { role: 'status', 'aria-live': 'polite' }); document.body.appendChild(host); }
-  const t = h(`div.toast.toast-${type}`, msg);
+  const t = h(`div.toast.toast-${type}`, msg,
+    action ? h('button.toast-action', { onclick: () => { action.onClick(); t.remove(); } }, action.label) : null);
   host.appendChild(t);
   requestAnimationFrame(() => t.classList.add('in'));
   setTimeout(() => { t.classList.remove('in'); setTimeout(() => t.remove(), 300); }, ms);

@@ -43,9 +43,11 @@ export function flameButton(post) {
     catch (e) { lit = was; post.flames += lit ? 1 : -1; paint(); toast(errMsg(e), { type: 'error' }); }
     busy = false;
   };
-  btn.addEventListener('click', e => { e.stopPropagation(); btn.ignite(); });
-  // long-press opens the Daily Flame
-  let t; btn.addEventListener('pointerdown', () => { t = setTimeout(() => { t = null; dailyFlameSheet(post, () => paint()); }, 550); });
+  // long-press opens the Daily Flame (and swallows the click that follows the release)
+  let t, longPressed = false;
+  btn.addEventListener('click', e => { e.stopPropagation(); if (longPressed) { longPressed = false; return; } btn.ignite(); });
+  btn.addEventListener('contextmenu', e => e.preventDefault());
+  btn.addEventListener('pointerdown', () => { longPressed = false; t = setTimeout(() => { t = null; longPressed = true; dailyFlameSheet(post, () => paint()); }, 550); });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, () => clearTimeout(t)));
   btn.repaint = paint;
   return btn;

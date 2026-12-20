@@ -20,7 +20,7 @@ export async function render(root, { query }) {
   let cursor = null, done = false, loading = false, reels = [], active = -1, gen = 0;
 
   const paintTabs = () => tabs.replaceChildren(...[['legends', 'Legends'], ['foryou', 'For You'], ['trending', 'Trending']].map(([m, l]) =>
-    h(`button${m === mode ? '.active' : ''}`, { role: 'tab', 'aria-selected': String(m === mode), 'data-feed': m, onclick: () => { if (m !== mode) { mode = m; lastMode = m; reset(); } } }, l)));
+    h(`button${m === mode ? '.active' : ''}`, { role: 'tab', 'aria-selected': String(m === mode), 'data-feed': m, onclick: () => { mode = m; lastMode = m; reset(); } }, l))); // tapping the active tab refreshes
 
   const io = new IntersectionObserver(entries => {
     for (const e of entries) {

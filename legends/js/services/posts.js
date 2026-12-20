@@ -80,15 +80,24 @@ export async function getPost(id) {
 /** Posts on a Legend File. Owners see everything; others see public (+followers-only if following). */
 export async function userPosts(uid, { mediaType = null, cursor = null, max = 24 } = {}) {
   const mine = store.get().user?.uid === uid;
-  const parts = [where('creatorId', '==', uid)];
-  if (!mine) {
-    const canSeeFollowers = store.get().following.has(uid);
-    parts.push(where('status', '==', 'published'));
-    parts.push(canSeeFollowers ? where('visibility', 'in', ['public', 'followers']) : where('visibility', '==', 'public'));
+  const build = withFollowers => {
+    const parts = [where('creatorId', '==', uid)];
+    if (!mine) {
+      parts.push(where('status', '==', 'published'));
+      parts.push(withFollowers ? where('visibility', 'in', ['public', 'followers']) : where('visibility', '==', 'public'));
+    }
+    parts.push(orderBy('createdAt', 'desc'), limit(max));
+    if (cursor) parts.push(startAfter(cursor));
+    return query(collection(db, COL.posts), ...parts);
+  };
+  const withFollowers = !mine && store.get().following.has(uid);
+  let snap;
+  try { snap = await getDocs(build(withFollowers)); }
+  catch (e) {
+    // A follow that was just tapped may not be committed yet; show public posts meanwhile.
+    if (!withFollowers || e.code !== 'permission-denied') throw e;
+    snap = await getDocs(build(false));
   }
-  parts.push(orderBy('createdAt', 'desc'), limit(max));
-  if (cursor) parts.push(startAfter(cursor));
-  const snap = await getDocs(query(collection(db, COL.posts), ...parts));
   let posts = snap.docs.map(d => normalizePost(d.id, d.data()));
   if (mediaType) posts = posts.filter(p => p.mediaType === mediaType);
   return { posts, cursor: snap.docs.at(-1) || null, done: snap.docs.length < max };

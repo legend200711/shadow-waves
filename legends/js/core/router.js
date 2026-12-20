@@ -44,17 +44,26 @@ export async function resolve() {
   current.cleanup = null;
   const mod = await match.loader();
   if (current.token !== token) return; // navigated again while loading
-  outlet.replaceChildren();
+  // Each render gets its own container: an async view that finishes after the user
+  // has already navigated away writes into a detached node, never over the new page.
+  const view = document.createElement('div');
+  view.className = 'route-view';
+  outlet.replaceChildren(view);
   outlet.dataset.route = match.pattern.split('/')[1] || 'home';
   window.scrollTo(0, 0);
   const ctx = { params, query: new URLSearchParams(qs || ''), path };
+  let cleanup = null;
   try {
-    current.cleanup = (await mod.render(outlet, ctx)) || null;
+    cleanup = (await mod.render(view, ctx)) || null;
   } catch (e) {
-    console.error('[router] render failed', e);
-    const { renderError } = await import('../ui/components.js');
-    outlet.replaceChildren(renderError(e));
+    if (current.token === token) {
+      console.error('[router] render failed', e);
+      const { renderError } = await import('../ui/components.js');
+      view.replaceChildren(renderError(e));
+    }
   }
+  if (current.token !== token) { try { cleanup?.(); } catch {} return; }
+  current.cleanup = cleanup;
   current.path = path;
   depth++;
   document.dispatchEvent(new CustomEvent('legends:route', { detail: { path, pattern: match.pattern } }));

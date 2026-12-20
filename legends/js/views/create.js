@@ -1,7 +1,7 @@
 /** CREATE — post videos, photos, text, or start a live stream. */
 import { h, raw } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
-import { navigate } from '../core/router.js';
+import { navigate, currentPath } from '../core/router.js';
 import { pageHeader, toggle } from '../ui/components.js';
 import { toast, errMsg } from '../ui/toast.js';
 import { checkFile, uploadImage, uploadVideo, probeVideo } from '../services/uploads.js';
@@ -72,9 +72,13 @@ function renderComposer(root, kind) {
     }
   }
   function paintThumbs() {
-    previewBox.replaceChildren(files.length ? h('div.thumbs', files.map((f, i) => h('div.th', h('img', { src: URL.createObjectURL(f), alt: '' }),
-      h('button', { 'aria-label': 'Remove photo', onclick: () => { files.splice(i, 1); paintThumbs(); } }, raw(icon('close', 14))))),
-      files.length < 10 ? h('button.th.dropzone', { style: { padding: 0, justifyContent: 'center' }, onclick: () => input.click(), 'aria-label': 'Add more photos' }, raw(icon('plus', 24)))) : null) : '');
+    const thumbs = files.map((f, i) => h('div.th',
+      h('img', { src: URL.createObjectURL(f), alt: '' }),
+      h('button', { 'aria-label': 'Remove photo', onclick: () => { files.splice(i, 1); paintThumbs(); } }, raw(icon('close', 14)))));
+    const addMore = files.length < 10
+      ? h('button.th.dropzone', { style: { padding: 0, justifyContent: 'center' }, onclick: () => input.click(), 'aria-label': 'Add more photos' }, raw(icon('plus', 24)))
+      : null;
+    previewBox.replaceChildren(files.length ? h('div.thumbs', thumbs, addMore) : '');
     drop.classList.toggle('hidden', files.length > 0);
   }
 
@@ -110,8 +114,9 @@ function renderComposer(root, kind) {
       const { id, mentions } = await createPost({ mediaType: kind, caption: caption.value, visibility, topic, allowComments, media });
       for (const m of mentions) { const u = await getUserByUsername(m).catch(() => null); if (u) notify(u.uid, 'mention', { postId: id, text: caption.value.slice(0, 120) }); }
       progress.style.width = '100%';
-      toast('Posted to LEGENDS.', { type: 'success' });
-      navigate(`/post/${id}`, { replace: true });
+      // Only jump to the new post if the creator is still on this composer.
+      if (currentPath() === `/create/${kind}`) { toast('Posted to LEGENDS.', { type: 'success' }); navigate(`/post/${id}`, { replace: true }); }
+      else toast('Your post is live.', { type: 'success', action: { label: 'View', onClick: () => navigate(`/post/${id}`) } });
     } catch (e) {
       console.error('[create]', e);
       err.textContent = e.cancelled ? 'Upload cancelled.' : errMsg(e);
