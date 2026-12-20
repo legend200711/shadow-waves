@@ -17,7 +17,7 @@
 'use strict';
 
 /* ─── Version — bump this string to force a full cache refresh ─── */
-const CACHE_VERSION = 'snw-v2026.09.23';
+const CACHE_VERSION = 'snw-v2026.12.20-legends';
 const CACHE_NAME    = `snw-shell-${CACHE_VERSION}`;
 const MEDIA_CACHE   = `snw-media-${CACHE_VERSION}`;
 
@@ -40,6 +40,8 @@ const SHELL_FILES = [
   'sfl-settings.html',
   'offline.html',
   'index.html',
+  'legends/css/legends.css',
+  'legends/js/app.js',
 
   /* Styles */
   'sfl-theme.css',
@@ -167,6 +169,17 @@ self.addEventListener('fetch', event => {
     NETWORK_ONLY_PATHS.some(p => url.pathname.endsWith(p))
   ) {
     event.respondWith(fetch(request));
+    return;
+  }
+
+  /* LEGENDS app modules — network-first so deploys are picked up without a cache bump */
+  if (url.origin === self.location.origin && url.pathname.startsWith(`${BASE}legends/`) && !url.pathname.includes('/vendor/')) {
+    event.respondWith(
+      fetch(request).then(res => {
+        if (res && res.status === 200) { const c = res.clone(); caches.open(CACHE_NAME).then(cache => cache.put(request, c)); }
+        return res;
+      }).catch(() => caches.match(request))
+    );
     return;
   }
 

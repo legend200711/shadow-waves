@@ -7,3 +7,7 @@ package-lock.json
 *.bak2
 *.bak3
 _archive/
+
+# Emulator / test output
+*-debug.log
+legends/tests/output/

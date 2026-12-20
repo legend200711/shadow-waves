@@ -1,0 +1,335 @@
+/**
+ * legends-api.js — server endpoints for LEGENDS, mounted by wave-worker.js.
+ *
+ *   POST /livekit-token        { idToken, roomName, canPublish }   → { token, url }
+ *   POST /legends/gift         { idToken, giftId, recipientUid, context, clientTxId } → { ok, txId, balance }
+ *   POST /legends/live/moderate{ idToken, action: 'mute'|'remove', targetUid } → { ok }
+ *
+ * Security model
+ *   • Every call needs a Firebase ID token (verified with Google's public keys).
+ *   • LiveKit identity is always the verified uid. Publishing is only granted to the
+ *     host of `legends_{uid}` or to a guest seated in liveRooms/{host}.seats (read
+ *     through Firestore REST *as the caller*, so security rules still apply).
+ *   • Gifts run as one Firestore transaction with the Wave service account:
+ *     price re-read from the catalog, wallet debited, creator credited, immutable
+ *     transaction recorded, post/battle/room counters updated. Idempotent per
+ *     (sender, clientTxId).
+ *
+ * Required Worker secrets: LIVEKIT_API_KEY, LIVEKIT_API_SECRET (+ LIVEKIT_URL var),
+ * WAVE_SA_CLIENT_EMAIL, WAVE_SA_PRIVATE_KEY (gifts). See LEGENDS_PLAN.md.
+ *
+ * Local testing only: LEGENDS_EMULATOR="1" + FIRESTORE_EMULATOR_HOST makes the module
+ * talk to the Firestore emulator and accept the Auth emulator's unsigned tokens.
+ * Never set LEGENDS_EMULATOR on a deployed Worker.
+ */
+import { GIFTS, CREATOR_PCT } from '../shared/gift-catalog.js';
+
+const json = (c, status, body) => new Response(JSON.stringify(body), {
+  status, headers: { ...c.cors, ...c.sec, 'Content-Type': 'application/json' },
+});
+const isEmu = env => env.LEGENDS_EMULATOR === '1' && !!env.FIRESTORE_EMULATOR_HOST;
+const UID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const DOC_ID_RE = /^[A-Za-z0-9_-]{1,160}$/;
+
+/* ═══════════════ Auth ═══════════════ */
+function decodePart(p) {
+  return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(p.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((p.length + 3) % 4)), ch => ch.charCodeAt(0))));
+}
+async function verify(env, c, idToken) {
+  if (typeof idToken !== 'string' || idToken.length > 4096) return null;
+  if (isEmu(env)) {
+    // Auth emulator tokens are unsigned (alg "none"). Only accepted in emulator mode.
+    try {
+      const [, p] = idToken.split('.');
+      const claims = decodePart(p);
+      if (claims.aud !== c.projectId || !claims.sub) return null;
+      if (claims.firebase?.sign_in_provider === 'anonymous') return null;
+      if (claims.exp && claims.exp < Date.now() / 1000) return null;
+      return claims;
+    } catch { return null; }
+  }
+  return c.verifyIdToken(idToken, c.projectId);
+}
+
+/* ═══════════════ Firestore REST ═══════════════ */
+const dbRoot = (env, c) => `projects/${c.projectId}/databases/(default)/documents`;
+const apiBase = (env) => isEmu(env) ? `http://${env.FIRESTORE_EMULATOR_HOST}/v1/` : 'https://firestore.googleapis.com/v1/';
+
+let saToken = null; // { token, exp }
+async function serviceToken(env) {
+  if (isEmu(env)) return 'owner';
+  if (saToken && saToken.exp > Date.now() + 60000) return saToken.token;
+  const email = env.WAVE_SA_CLIENT_EMAIL, pem = env.WAVE_SA_PRIVATE_KEY;
+  if (!email || !pem) throw Object.assign(new Error('not_configured'), { status: 500 });
+  const now = Math.floor(Date.now() / 1000);
+  const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const enc = o => b64url(new TextEncoder().encode(JSON.stringify(o)));
+  const input = `${enc({ alg: 'RS256', typ: 'JWT' })}.${enc({
+    iss: email, sub: email, aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600,
+    scope: 'https://www.googleapis.com/auth/datastore',
+  })}`;
+  const der = Uint8Array.from(atob(pem.replace(/\\n/g, '\n').replace(/-----(BEGIN|END) PRIVATE KEY-----/g, '').replace(/\s+/g, '')), ch => ch.charCodeAt(0));
+  const key = await crypto.subtle.importKey('pkcs8', der.buffer, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(input));
+  const r = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${input}.${b64url(sig)}`,
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.access_token) throw Object.assign(new Error('service_auth_failed'), { status: 500 });
+  saToken = { token: d.access_token, exp: Date.now() + (d.expires_in || 3600) * 1000 };
+  return saToken.token;
+}
+
+function enc(v) {
+  if (v === null || v === undefined) return { nullValue: null };
+  if (typeof v === 'boolean') return { booleanValue: v };
+  if (typeof v === 'number') return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+  if (typeof v === 'string') return { stringValue: v };
+  if (v instanceof Date) return { timestampValue: v.toISOString() };
+  if (Array.isArray(v)) return { arrayValue: { values: v.map(enc) } };
+  return { mapValue: { fields: encFields(v) } };
+}
+const encFields = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, enc(v)]));
+function dec(v) {
+  if (!v) return null;
+  if ('nullValue' in v) return null;
+  if ('booleanValue' in v) return v.booleanValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return v.doubleValue;
+  if ('stringValue' in v) return v.stringValue;
+  if ('timestampValue' in v) return Date.parse(v.timestampValue);
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(dec);
+  if ('mapValue' in v) return decFields(v.mapValue.fields || {});
+  if ('referenceValue' in v) return v.referenceValue;
+  return null;
+}
+const decFields = f => Object.fromEntries(Object.entries(f || {}).map(([k, v]) => [k, dec(v)]));
+
+async function fs(env, c, method, path, body, bearer) {
+  const r = await fetch(`${apiBase(env)}${path}`, {
+    method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearer}` },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(d.error?.status || `firestore_${r.status}`), { status: r.status, fsStatus: d.error?.status, detail: d.error?.message });
+  return d;
+}
+/** Read one document with the caller's own ID token, so security rules apply. */
+async function getAsUser(env, c, path, idToken) {
+  try {
+    const d = await fs(env, c, 'GET', `${dbRoot(env, c)}/${path}`, null, idToken);
+    return decFields(d.fields);
+  } catch (e) { if (e.status === 404) return null; throw e; }
+}
+
+/** Write builders for :commit */
+function setDoc(env, c, path, data, { merge = false, mustNotExist = false, inc = {}, serverTime = [] } = {}) {
+  const w = { update: { name: `${dbRoot(env, c)}/${path}`, fields: encFields(data) } };
+  if (merge) w.updateMask = { fieldPaths: Object.keys(data) };
+  if (mustNotExist) w.currentDocument = { exists: false };
+  const t = [
+    ...Object.entries(inc).map(([f, n]) => ({ fieldPath: f, increment: enc(n) })),
+    ...serverTime.map(f => ({ fieldPath: f, setToServerValue: 'REQUEST_TIME' })),
+  ];
+  if (t.length) w.updateTransforms = t;
+  return w;
+}
+const autoId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 20);
+
+/* ═══════════════ LiveKit ═══════════════ */
+const lkHttp = env => (env.LIVEKIT_URL || '').replace('wss://', 'https://').replace('ws://', 'http://');
+
+export async function handleLiveKitToken(request, env, c) {
+  if (request.method !== 'POST') return json(c, 405, { error: 'method_not_allowed' });
+  if (!env.LIVEKIT_API_KEY || !env.LIVEKIT_API_SECRET || !env.LIVEKIT_URL) return json(c, 500, { error: 'LiveKit credentials not configured' });
+  const body = await request.json().catch(() => null);
+  if (!body) return json(c, 400, { error: 'invalid_json' });
+  const claims = await verify(env, c, body.idToken);
+  if (!claims) return json(c, 401, { error: 'unauthenticated' });
+  const uid = claims.sub;
+  const m = /^legends_([A-Za-z0-9_-]{1,128})$/.exec(body.roomName || '');
+  if (!m) return json(c, 400, { error: 'invalid_room' });
+  const hostUid = m[1];
+  let canPublish = false;
+  if (body.canPublish) {
+    if (hostUid === uid) canPublish = true;
+    else {
+      const room = await getAsUser(env, c, `liveRooms/${hostUid}`, body.idToken).catch(() => null);
+      canPublish = !!(room && room.status === 'live' && room.seats && room.seats[uid]);
+    }
+    if (!canPublish) return json(c, 403, { error: 'not_on_stage' });
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const token = await c.signLiveKitJwt(env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET, {
+    iss: env.LIVEKIT_API_KEY, sub: uid, iat: now, nbf: now, exp: now + 6 * 3600,
+    name: (claims.name || '').slice(0, 60) || uid,
+    video: { room: body.roomName, roomJoin: true, canSubscribe: true, canPublish, canPublishData: canPublish },
+  });
+  return json(c, 200, { token, url: env.LIVEKIT_URL, identity: uid, canPublish });
+}
+
+async function lkAdmin(env, c, room, method, payload) {
+  const now = Math.floor(Date.now() / 1000);
+  const jwt = await c.signLiveKitJwt(env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET, {
+    iss: env.LIVEKIT_API_KEY, sub: 'legends-server', iat: now, nbf: now, exp: now + 60,
+    video: { room, roomAdmin: true },
+  });
+  const r = await fetch(`${lkHttp(env)}/twirp/livekit.RoomService/${method}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt}` }, body: JSON.stringify(payload),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(d.msg || `livekit_${r.status}`), { status: r.status, code: d.code });
+  return d;
+}
+
+async function handleModerate(request, env, c) {
+  if (!env.LIVEKIT_API_KEY || !env.LIVEKIT_API_SECRET || !env.LIVEKIT_URL) return json(c, 500, { error: 'not_configured' });
+  const body = await request.json().catch(() => null);
+  if (!body) return json(c, 400, { error: 'invalid_json' });
+  const claims = await verify(env, c, body.idToken);
+  if (!claims) return json(c, 401, { error: 'unauthenticated' });
+  const { action, targetUid } = body;
+  if (!UID_RE.test(targetUid || '') || targetUid === claims.sub) return json(c, 400, { error: 'invalid_target' });
+  // The caller can only moderate their own room.
+  const room = `legends_${claims.sub}`;
+  try {
+    if (action === 'remove') {
+      await lkAdmin(env, c, room, 'RemoveParticipant', { room, identity: targetUid });
+    } else if (action === 'mute') {
+      const p = await lkAdmin(env, c, room, 'GetParticipant', { room, identity: targetUid });
+      const audio = (p.tracks || []).filter(t => t.type === 'AUDIO' || t.type === 0 || t.source === 'MICROPHONE');
+      for (const t of audio) await lkAdmin(env, c, room, 'MutePublishedTrack', { room, identity: targetUid, track_sid: t.sid, muted: true });
+    } else return json(c, 400, { error: 'invalid_action' });
+  } catch (e) {
+    if (e.code === 'not_found' || e.status === 404) return json(c, 404, { error: 'not_in_room' });
+    return json(c, 502, { error: 'livekit_error', message: e.message });
+  }
+  return json(c, 200, { ok: true });
+}
+
+/* ═══════════════ Gifts ═══════════════ */
+async function handleGift(request, env, c) {
+  const body = await request.json().catch(() => null);
+  if (!body) return json(c, 400, { error: 'invalid_json' });
+  const claims = await verify(env, c, body.idToken);
+  if (!claims) return json(c, 401, { error: 'unauthenticated' });
+  const uid = claims.sub;
+  const { giftId, recipientUid, context = {}, clientTxId } = body;
+  const base = GIFTS.find(g => g.id === giftId);
+  if (!base) return json(c, 400, { error: 'unknown_gift' });
+  if (!UID_RE.test(recipientUid || '')) return json(c, 400, { error: 'invalid_recipient' });
+  if (recipientUid === uid) return json(c, 400, { error: 'self_gift' });
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(clientTxId || '')) return json(c, 400, { error: 'invalid_tx' });
+  if (!['post', 'live', 'battle', 'profile'].includes(context.type) || !DOC_ID_RE.test(context.id || '')) return json(c, 400, { error: 'invalid_context' });
+  if (context.type === 'battle' && !DOC_ID_RE.test(context.battleId || '')) return json(c, 400, { error: 'invalid_context' });
+  if (!isEmu(env) && (!env.WAVE_SA_CLIENT_EMAIL || !env.WAVE_SA_PRIVATE_KEY)) return json(c, 500, { error: 'not_configured' });
+
+  let bearer;
+  try { bearer = await serviceToken(env); } catch (e) { return json(c, 500, { error: e.message }); }
+  const root = dbRoot(env, c);
+  const txId = `lg_${uid}_${clientTxId}`;
+  const paths = {
+    tx: `giftTransactions/${txId}`, cat: `giftCatalog/${giftId}`, wallet: `wallets/${uid}`,
+    sender: `users/${uid}`, recipient: `users/${recipientUid}`,
+    blockA: `waveBlocks/${recipientUid}_${uid}`, blockB: `waveBlocks/${uid}_${recipientUid}`,
+    settings: 'platformSettings/gifts',
+  };
+  if (context.type === 'post') paths.post = `videos/${context.id}`;
+  if (context.type === 'live' || context.type === 'battle') paths.room = `liveRooms/${context.id}`;
+  if (context.type === 'battle') paths.battle = `battles/${context.battleId}`;
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const { transaction } = await fs(env, c, 'POST', `${root}:beginTransaction`, {}, bearer);
+    const got = await fs(env, c, 'POST', `${root}:batchGet`, { documents: Object.values(paths).map(p => `${root}/${p}`), transaction }, bearer);
+    const byName = new Map(got.filter(x => x.found).map(x => [x.found.name, decFields(x.found.fields)]));
+    const D = Object.fromEntries(Object.entries(paths).map(([k, p]) => [k, byName.get(`${root}/${p}`) || null]));
+    const rollback = () => fs(env, c, 'POST', `${root}:rollback`, { transaction }, bearer).catch(() => {});
+    const fail = async (status, error, extra = {}) => { await rollback(); return json(c, status, { error, ...extra }); };
+
+    if (D.tx) { await rollback(); return json(c, 200, { ok: true, duplicate: true, txId, balance: D.wallet?.shadowCoins ?? null }); }
+    if (D.settings && D.settings.enabled === false) return fail(403, 'gifting_disabled');
+    if (D.cat && D.cat.enabled === false) return fail(400, 'gift_disabled');
+    const price = typeof D.cat?.coins === 'number' && D.cat.coins > 0 ? Math.floor(D.cat.coins) : base.coins;
+    if (!D.recipient) return fail(404, 'recipient_not_found');
+    if (D.blockA || D.blockB) return fail(403, 'blocked');
+    const balance = typeof D.wallet?.shadowCoins === 'number' ? D.wallet.shadowCoins : 0;
+    if (balance < price) return fail(402, 'insufficient_coins', { balance, price });
+
+    let side = null;
+    if (context.type === 'profile' && context.id !== recipientUid) return fail(400, 'bad_context');
+    if (context.type === 'post' && (!D.post || D.post.creatorId !== recipientUid)) return fail(400, 'bad_context');
+    if (context.type === 'live') {
+      const r = D.room;
+      if (!r || r.status !== 'live' || !(r.hostId === recipientUid || r.seats?.[recipientUid])) return fail(400, 'bad_context');
+    }
+    if (context.type === 'battle') {
+      const b = D.battle, now = Date.now();
+      if (!b || b.status !== 'active' || now < b.startsAt || now > b.endsAt + 2000) return fail(409, 'battle_not_running');
+      if (recipientUid !== b.a && recipientUid !== b.b) return fail(400, 'bad_context');
+      if (!D.room || (context.id !== b.a && context.id !== b.b)) return fail(400, 'bad_context');
+      side = recipientUid === b.a ? 'A' : 'B';
+    }
+
+    const creatorCoins = Math.floor(price * CREATOR_PCT / 100), platformCoins = price - creatorCoins;
+    const senderName = D.sender?.displayName || 'A Legend', senderAvatar = D.sender?.avatar || '';
+    const recipientName = D.recipient.displayName || 'Legend';
+    const newBalance = balance - price;
+    const writes = [
+      setDoc(env, c, paths.wallet, { uid, shadowCoins: newBalance }, { merge: true, inc: { totalSpent: price }, serverTime: ['lastGiftAt'] }),
+      setDoc(env, c, `creatorEarnings/${recipientUid}`, { uid: recipientUid }, { merge: true,
+        inc: { pendingCoins: creatorCoins, availableCoins: creatorCoins, lifetimeCoins: creatorCoins, platformCoins }, serverTime: ['lastGiftAt'] }),
+      setDoc(env, c, paths.tx, {
+        txId, senderId: uid, senderName, senderAvatar, recipientId: recipientUid, creatorId: recipientUid, recipientName,
+        giftId, giftName: base.name, coinAmount: price, creatorCoins, platformCoins, creatorPct: CREATOR_PCT, platformPct: 100 - CREATOR_PCT,
+        contentType: context.type, contentId: context.id, postId: context.type === 'post' ? context.id : null,
+        battleId: context.battleId || null, side, isLive: context.type === 'live' || context.type === 'battle',
+        source: 'legends', status: 'completed',
+      }, { mustNotExist: true, serverTime: ['createdAt'] }),
+      setDoc(env, c, paths.recipient, {}, { merge: true, inc: { giftCoinsReceived: price } }),
+      setDoc(env, c, `notifications/${recipientUid}/items/${autoId()}`, {
+        type: 'gift', fromUid: uid, fromName: senderName, fromAvatar: senderAvatar, read: false,
+        giftId, giftName: base.name, coins: price,
+        ...(context.type === 'post' ? { postId: context.id } : context.type === 'profile' ? {} : { hostUid: context.id }),
+        ...(context.battleId ? { battleId: context.battleId } : {}),
+      }, { serverTime: ['ts'] }),
+    ];
+    if (context.type === 'post') writes.push(setDoc(env, c, paths.post, {}, { merge: true, inc: { giftCoins: price } }));
+    const chatLine = { type: 'gift', userId: uid, name: senderName, avatar: senderAvatar, giftId, giftName: base.name, coins: price,
+      toUid: recipientUid, toName: recipientName, text: `sent ${base.name}`, ...(side ? { side } : {}) };
+    if (context.type === 'live') writes.push(setDoc(env, c, `liveRooms/${context.id}/liveMessages/${autoId()}`, chatLine, { serverTime: ['createdAt'] }));
+    if (context.type === 'battle') {
+      writes.push(setDoc(env, c, paths.battle, {}, { merge: true, inc: { [side === 'A' ? 'scoreA' : 'scoreB']: price } }));
+      // Both battling rooms see the gift line.
+      for (const host of [D.battle.a, D.battle.b]) writes.push(setDoc(env, c, `liveRooms/${host}/liveMessages/${autoId()}`, chatLine, { serverTime: ['createdAt'] }));
+    }
+    try {
+      await fs(env, c, 'POST', `${root}:commit`, { writes, transaction }, bearer);
+      return json(c, 200, { ok: true, txId, balance: newBalance, coins: price, side });
+    } catch (e) {
+      if (e.fsStatus === 'ABORTED' || e.status === 409) continue; // contention → retry
+      if (e.fsStatus === 'ALREADY_EXISTS') return json(c, 200, { ok: true, duplicate: true, txId });
+      console.error('[legends/gift] commit failed', e.message, e.detail);
+      return json(c, 500, { error: 'gift_failed' });
+    }
+  }
+  return json(c, 503, { error: 'busy', message: 'Too many gifts at once — try again.' });
+}
+
+/**
+ * Router for /legends/* paths. Returns null when the path is not ours.
+ * c = { cors, sec, projectId, verifyIdToken(idToken, projectId), signLiveKitJwt(key, secret, payload) }
+ */
+export async function handleLegends(request, env, c) {
+  const path = new URL(request.url).pathname;
+  if (!path.startsWith('/legends/')) return null;
+  if (request.method !== 'POST') return json(c, 405, { error: 'method_not_allowed' });
+  try {
+    if (path === '/legends/gift') return await handleGift(request, env, c);
+    if (path === '/legends/live/moderate') return await handleModerate(request, env, c);
+  } catch (e) {
+    console.error('[legends]', path, e.message, e.detail || '');
+    return json(c, e.status === 500 ? 500 : 502, { error: 'server_error', message: e.message });
+  }
+  return json(c, 404, { error: 'not_found' });
+}

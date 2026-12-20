@@ -1,0 +1,34 @@
+import { h, raw } from '../core/dom.js';
+import { logo } from '../ui/icons.js';
+import { store } from '../core/store.js';
+import { claimLegendName, validateUsername, normalizeUsername, isUsernameAvailable, logout } from '../services/auth.js';
+import { errMsg } from '../ui/toast.js';
+
+/** Shown to Google sign-ins and legacy Wave accounts that have no Legend name yet. */
+export function render(root) {
+  const { user, profile } = store.get();
+  const suggestion = normalizeUsername((profile?.username || user.email?.split('@')[0] || '').replace(/[^a-z0-9_.]/gi, '')).slice(0, 20);
+  const name = h('input.input', { id: 'obName', value: profile?.displayName || user.displayName || '', maxlength: 40 });
+  const uname = h('input.input', { id: 'obUsername', value: suggestion.length >= 3 ? suggestion : '', maxlength: 24 });
+  const hint = h('div.hint', 'This is your unique @handle.');
+  const err = h('div.error-text');
+  const btn = h('button.btn.btn-primary.btn-block', { type: 'submit' }, 'Claim my Legend name');
+  uname.addEventListener('input', async () => {
+    uname.value = normalizeUsername(uname.value);
+    const e = validateUsername(uname.value);
+    hint.className = e ? 'hint' : 'hint'; hint.textContent = e || 'Checking…';
+    if (!e) { const ok = await isUsernameAvailable(uname.value).catch(() => true); hint.className = ok ? 'ok-text' : 'error-text'; hint.textContent = ok ? `@${uname.value} is available` : `@${uname.value} is taken`; }
+  });
+  root.append(h('div.auth', h('form.auth-card.glass', { onsubmit: async e => {
+    e.preventDefault(); err.textContent = '';
+    if (!name.value.trim()) return (err.textContent = 'Enter a display name.');
+    btn.disabled = true;
+    try { await claimLegendName(user, { username: uname.value, displayName: name.value }); }
+    catch (x) { err.textContent = errMsg(x); btn.disabled = false; }
+  } },
+    h('div.auth-brand', raw(logo(48)), h('h2', 'Claim your Legend name'), h('div.auth-tag', 'One last step before you enter.')),
+    h('label.field', h('span', 'Display name'), name),
+    h('label.field', h('span', 'Legend name'), uname, hint),
+    err, btn,
+    h('button.btn.btn-ghost.btn-block', { type: 'button', style: { marginTop: '8px' }, onclick: () => logout() }, 'Sign out'))));
+}

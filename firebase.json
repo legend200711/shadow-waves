@@ -36,7 +36,11 @@
       "package.json",
       "package-lock.json",
       "WAVE_SETUP.md",
-      "_archive/**"
+      "_archive/**",
+      "firebase.test.json",
+      "LEGENDS_PLAN.md",
+      "legends/tests/**",
+      "legends/worker/**"
     ],
     "rewrites": [
       {
@@ -50,7 +54,10 @@
       {
         "source": "**/*.@(js|mjs|html|css|png|jpg|webp|svg|ico|json|woff2)",
         "headers": [
-          { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, no-store, must-revalidate"
+          }
         ]
       }
     ]

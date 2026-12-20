@@ -1,18 +1,26 @@
 {
   "id": "/",
-  "name": "Shadow Nexus Wave",
-  "short_name": "SNW",
-  "description": "Shadow Nexus Wave — Video and live streaming platform. Watch, stream, and connect with creators.",
-  "start_url": "/sfl-splash.html?utm_source=pwa",
+  "name": "LEGENDS",
+  "short_name": "LEGENDS",
+  "description": "LEGENDS \u2014 everyday video, live streams with up to six, live battles, gifts and your Legends.",
+  "start_url": "/?utm_source=pwa",
   "scope": "/",
   "display": "standalone",
-  "display_override": ["standalone", "minimal-ui", "browser"],
+  "display_override": [
+    "standalone",
+    "minimal-ui",
+    "browser"
+  ],
   "orientation": "any",
   "lang": "en-US",
   "dir": "ltr",
-  "theme_color": "#060d18",
-  "background_color": "#060d18",
-  "categories": ["social", "entertainment", "video"],
+  "theme_color": "#02040a",
+  "background_color": "#02040a",
+  "categories": [
+    "social",
+    "entertainment",
+    "video"
+  ],
   "icons": [
     {
       "src": "/favicon-16x16.png",
@@ -60,32 +68,48 @@
   "screenshots": [],
   "shortcuts": [
     {
-      "name": "Home Feed",
+      "name": "Home",
       "short_name": "Home",
-      "description": "Watch videos and live streams",
-      "url": "/sfl-home.html?utm_source=pwa_shortcut",
-      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+      "url": "/#/home",
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
     },
     {
-      "name": "Upload Video",
-      "short_name": "Upload",
-      "description": "Upload a video to Shadow Nexus Wave",
-      "url": "/sfl-upload.html?utm_source=pwa_shortcut",
-      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+      "name": "Create",
+      "short_name": "Create",
+      "url": "/#/create",
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
     },
     {
       "name": "Go Live",
       "short_name": "Live",
-      "description": "Start a live stream on Shadow Nexus Wave",
-      "url": "/live.html?utm_source=pwa_shortcut",
-      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+      "url": "/#/go-live",
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
     },
     {
-      "name": "My Profile",
-      "short_name": "Profile",
-      "description": "View your Shadow Nexus Wave profile",
-      "url": "/sfl-profile.html?utm_source=pwa_shortcut",
-      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+      "name": "Live Feed",
+      "short_name": "Live Feed",
+      "url": "/#/live-feed",
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
     }
   ],
   "prefer_related_applications": false

@@ -42,7 +42,6 @@ function buildDefaultProfile(user) {
     displayName:      fallbackName,
     displayNameLower: fallbackName.toLowerCase(),
     username:         '',
-    email:            user.email || '',
     avatar:           user.photoURL || '',
     bio:              '',
     role:             'member',
@@ -90,10 +89,8 @@ function computeRepairFields(uid, data, user) {
   }
 
   // email
-  if (!data.email && user.email) {
-    repairs.email = user.email;
-    LOG_REPAIR('email missing — adding from Auth');
-  }
+  // Email is private: it lives in users/{uid}/private/account (owner-only), never
+  // in the public profile document.
 
   // followers array
   if (!Array.isArray(data.followers)) {
@@ -171,6 +168,9 @@ export async function ensureUserProfile(user, db) {
       const profile = buildDefaultProfile(user);
       LOG_REPAIR('Firestore profile missing for uid:', uid, '— creating now');
       await setDoc(userRef, profile);
+      if (user.email) {
+        await setDoc(doc(db, 'users', uid, 'private', 'account'), { email: user.email }, { merge: true }).catch(() => {});
+      }
       LOG_REPAIR('Firestore profile created for uid:', uid);
       return profile;
     }

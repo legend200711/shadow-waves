@@ -27,6 +27,10 @@
     "ignore": [
       "firebase.json",
       "firebase-wave.json",
+      "firebase.test.json",
+      "LEGENDS_PLAN.md",
+      "legends/tests/**",
+      "legends/worker/**",
       "firestore-wave.rules",
       "firestore-wave.indexes.json",
       "database-wave.rules.json",

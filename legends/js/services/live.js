@@ -1,0 +1,172 @@
+/**
+ * live.js — live-room state in Firestore/RTDB (video itself is LiveKit, see media.js).
+ *
+ *  liveRooms/{hostUid}                 room doc (engine 'livekit'), seats{}, mutedUids[], battleId
+ *  liveRooms/{hostUid}/liveMessages    chat + system lines
+ *  liveRooms/{hostUid}/invites/{uid}   co-host invites (host→viewer) and requests (viewer→host)
+ *  RTDB livePresence/{hostUid}/{uid}   viewer presence (auto-removed on disconnect)
+ */
+import { db, rtdb } from '../core/firebase.js';
+import {
+  doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where, orderBy, limit, onSnapshot,
+  serverTimestamp, increment, addDoc, deleteField, arrayUnion, arrayRemove, getDocs,
+  dbRef, dbSet, onValue, onDisconnect, dbRemove, dbTimestamp,
+} from '../core/fb.js';
+import { COL, APP } from '../core/config.js';
+import { store } from '../core/store.js';
+import { notify } from './notifications.js';
+
+export const roomNameFor = hostUid => `legends_${hostUid}`;
+const roomRef = hostUid => doc(db, COL.liveRooms, hostUid);
+
+export function normalizeRoom(id, d = {}) {
+  return {
+    id, hostId: d.hostId || id,
+    hostName: d.hostName || 'Legend', hostAvatar: d.hostAvatar || '', hostUsername: d.hostUsername || '',
+    title: d.title || 'Live now', category: d.category || 'Just Chatting',
+    engine: d.engine || 'legacy',
+    status: d.status || (d.isLive ? 'live' : 'ended'),
+    viewers: Math.max(0, d.viewers || d.viewerCount || 0),
+    flames: Math.max(0, d.flames || d.likes || 0),
+    seats: d.seats || {},
+    mutedUids: d.mutedUids || [],
+    battleId: d.battleId || null,
+    startedAt: d.startedAt || d.createdAt || null,
+    thumbnail: d.thumbnail || '',
+    heartbeatAt: d.heartbeatAt || 0,
+  };
+}
+/** A LiveKit room whose host stopped sending heartbeats (crash / lost network). */
+export const isStale = r => r.engine === 'livekit' && r.heartbeatAt && Date.now() - r.heartbeatAt > 180000;
+export const heartbeat = hostUid => updateDoc(roomRef(hostUid), { heartbeatAt: Date.now() }).catch(() => {});
+/** URL to open a room: Legends rooms open in-app, legacy rooms in the classic player. */
+export const roomHref = r => r.engine === 'livekit' ? `#/live/${r.hostId}` : `live.html?room=${encodeURIComponent(r.id)}`;
+
+export function watchLiveRooms(cb, max = 60) {
+  return onSnapshot(query(collection(db, COL.liveRooms), where('status', '==', 'live'), orderBy('viewers', 'desc'), limit(max)),
+    s => cb(s.docs.map(d => normalizeRoom(d.id, d.data())).filter(r => !store.get().blocked.has(r.hostId) && !isStale(r))),
+    e => { console.error('[live] rooms', e); cb([], e); });
+}
+export function watchRoom(hostUid, cb) {
+  return onSnapshot(roomRef(hostUid), s => cb(s.exists() ? normalizeRoom(s.id, s.data()) : null),
+    e => { console.error('[live] room', e); cb(null, e); });
+}
+
+export async function startRoom({ title, category }) {
+  const { user, profile } = store.get();
+  const t = (title || '').trim().slice(0, 80) || `${profile.displayName} is live`;
+  await setDoc(roomRef(user.uid), {
+    hostId: user.uid, hostName: profile.displayName, hostAvatar: profile.avatar || '', hostUsername: profile.username || '',
+    title: t, titleLower: t.toLowerCase(), category: category || 'Just Chatting',
+    engine: 'livekit', roomName: roomNameFor(user.uid),
+    status: 'live', isLive: true, viewers: 0, flames: 0, likes: 0, heartbeatAt: Date.now(),
+    seats: {}, mutedUids: [], battleId: null,
+    startedAt: serverTimestamp(), createdAt: serverTimestamp(),
+  });
+  await updateDoc(doc(db, COL.users, user.uid), { isLive: true }).catch(() => {});
+  await systemLine(user.uid, `${profile.displayName} started the live`);
+  return user.uid;
+}
+export async function endRoom(hostUid) {
+  await updateDoc(roomRef(hostUid), { status: 'ended', isLive: false, endedAt: serverTimestamp(), seats: {}, battleId: null }).catch(() => {});
+  await updateDoc(doc(db, COL.users, hostUid), { isLive: false }).catch(() => {});
+}
+
+/* ── Chat ── */
+export function watchChat(hostUid, cb, max = 80) {
+  return onSnapshot(query(collection(db, COL.liveRooms, hostUid, 'liveMessages'), orderBy('createdAt', 'desc'), limit(max)),
+    s => cb(s.docs.map(d => ({ id: d.id, ...d.data() })).reverse().filter(m => !store.get().blocked.has(m.userId))),
+    e => { console.warn('[live] chat', e.code); cb([], e); });
+}
+export async function sendChat(hostUid, text) {
+  const { user, profile } = store.get();
+  const t = text.trim().slice(0, 200); if (!t) return;
+  await addDoc(collection(db, COL.liveRooms, hostUid, 'liveMessages'), {
+    type: 'chat', userId: user.uid, name: profile.displayName, avatar: profile.avatar || '', text: t, createdAt: serverTimestamp(),
+  });
+}
+export async function systemLine(hostUid, text) {
+  const { user } = store.get();
+  await addDoc(collection(db, COL.liveRooms, hostUid, 'liveMessages'), { type: 'system', userId: user.uid, text, createdAt: serverTimestamp() }).catch(() => {});
+}
+export const deleteChat = (hostUid, id) => deleteDoc(doc(db, COL.liveRooms, hostUid, 'liveMessages', id));
+
+/* ── Moderation (host) ── */
+export const muteInChat = (hostUid, uid) => updateDoc(roomRef(hostUid), { mutedUids: arrayUnion(uid) });
+export const unmuteInChat = (hostUid, uid) => updateDoc(roomRef(hostUid), { mutedUids: arrayRemove(uid) });
+
+/* ── Flames in live (batched to keep writes low) ── */
+let pending = 0, timer = null, pendingHost = null;
+export function liveFlame(hostUid) {
+  pendingHost = hostUid; pending++;
+  if (!timer) timer = setTimeout(flush, 1200);
+}
+function flush() {
+  const n = Math.min(pending, 25), host = pendingHost;
+  pending = 0; timer = null;
+  if (n > 0) updateDoc(roomRef(host), { flames: increment(n) }).catch(e => console.warn('[live] flame', e.code));
+}
+
+/* ── Presence / viewer count ── */
+export function joinPresence(hostUid) {
+  const { user, profile } = store.get();
+  const r = dbRef(rtdb, `livePresence/${hostUid}/${user.uid}`);
+  dbSet(r, { name: profile.displayName, avatar: profile.avatar || '', at: dbTimestamp() }).catch(e => console.warn('[presence]', e.code));
+  onDisconnect(r).remove().catch(() => {});
+  return () => { dbRemove(r).catch(() => {}); onDisconnect(r).cancel().catch(() => {}); };
+}
+export function watchPresence(hostUid, cb) {
+  return onValue(dbRef(rtdb, `livePresence/${hostUid}`), s => {
+    const v = s.val() || {};
+    cb(Object.entries(v).map(([uid, x]) => ({ uid, ...x })));
+  }, () => cb([]));
+}
+export const publishViewerCount = (hostUid, n) => updateDoc(roomRef(hostUid), { viewers: n }).catch(() => {});
+
+/* ── Co-host seats (host + up to 5) ── */
+export function freeSlot(seats) {
+  const used = new Set(Object.values(seats).map(s => s.slot));
+  for (let i = 1; i < APP.maxSeats; i++) if (!used.has(i)) return i;
+  return null;
+}
+export async function inviteToSeat(hostUid, target, room) {
+  if (Object.keys(room.seats).length >= APP.maxSeats - 1) throw Object.assign(new Error('full'), { userMessage: 'All 6 positions are filled.' });
+  await deleteDoc(doc(db, COL.liveRooms, hostUid, 'invites', target.uid)).catch(() => {});
+  await setDoc(doc(db, COL.liveRooms, hostUid, 'invites', target.uid), {
+    uid: target.uid, name: target.name || target.displayName || 'Legend', avatar: target.avatar || '',
+    kind: 'invite', status: 'pending', createdAt: serverTimestamp(),
+  });
+  notify(target.uid, 'live_invite', { hostUid, title: room.title });
+}
+export async function requestSeat(hostUid) {
+  const { user, profile } = store.get();
+  await deleteDoc(doc(db, COL.liveRooms, hostUid, 'invites', user.uid)).catch(() => {});
+  await setDoc(doc(db, COL.liveRooms, hostUid, 'invites', user.uid), {
+    uid: user.uid, name: profile.displayName, avatar: profile.avatar || '',
+    kind: 'request', status: 'pending', createdAt: serverTimestamp(),
+  });
+  notify(hostUid, 'cohost_request', { hostUid });
+}
+export const respondInvite = (hostUid, uid, status) =>
+  updateDoc(doc(db, COL.liveRooms, hostUid, 'invites', uid), { status, respondedAt: serverTimestamp() });
+export const cancelInvite = (hostUid, uid) => deleteDoc(doc(db, COL.liveRooms, hostUid, 'invites', uid)).catch(() => {});
+export function watchInvites(hostUid, cb) {
+  return onSnapshot(query(collection(db, COL.liveRooms, hostUid, 'invites'), where('status', 'in', ['pending', 'accepted']), limit(50)),
+    s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), e => { console.warn('[live] invites', e.code); cb([]); });
+}
+export function watchMyInvite(hostUid, uid, cb) {
+  return onSnapshot(doc(db, COL.liveRooms, hostUid, 'invites', uid),
+    s => cb(s.exists() ? { id: s.id, ...s.data() } : null), () => cb(null));
+}
+/** Host seats a Legend (after accepting their request or seeing their accepted invite). */
+export async function seatGuest(hostUid, guest, room) {
+  const slot = freeSlot(room.seats);
+  if (slot == null) throw Object.assign(new Error('full'), { userMessage: 'All 6 positions are filled.' });
+  await updateDoc(roomRef(hostUid), { [`seats.${guest.uid}`]: { name: guest.name, avatar: guest.avatar || '', slot, joinedAt: Date.now(), forceMuted: false } });
+  await deleteDoc(doc(db, COL.liveRooms, hostUid, 'invites', guest.uid)).catch(() => {});
+  await systemLine(hostUid, `${guest.name} joined the stage`);
+}
+export const unseatGuest = (hostUid, uid) => updateDoc(roomRef(hostUid), { [`seats.${uid}`]: deleteField() });
+export const setGuestForceMute = (hostUid, uid, v) => updateDoc(roomRef(hostUid), { [`seats.${uid}.forceMuted`]: v });
+/** A guest leaves the stage voluntarily. */
+export const leaveSeat = (hostUid) => updateDoc(roomRef(hostUid), { [`seats.${store.get().user.uid}`]: deleteField() });

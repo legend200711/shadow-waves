@@ -627,6 +627,11 @@ function showNotFound() {
 }
 
 function renderVideo(data) {
+  // LEGENDS photo / text posts live in the same collection; open them in the Legends post view.
+  if (data.mediaType === 'photo' || data.mediaType === 'text') {
+    location.replace('./#/post/' + encodeURIComponent(videoId));
+    return;
+  }
   $('pageLoader').classList.add('sfl-hidden');
   $('playerGrid').classList.remove('sfl-hidden');
 

@@ -24,8 +24,9 @@
  *   POST /r2/delete — secure authenticated R2 file delete
  *   POST /upload-music — music file upload
  *   GET  /upload-health — health check
- *   POST /livekit-room  — LiveKit room management
- *   POST /livekit-token — LiveKit JWT token
+ *   POST /livekit-room  — LiveKit room management (ID token required, own room only)
+ *   POST /livekit-token — LiveKit JWT token (legends/worker/legends-api.js)
+ *   POST /legends/gift, /legends/live/moderate — LEGENDS endpoints (legends-api.js)
  *
  * Security:
  *   - Origin whitelist (ALLOWED_ORIGINS — Wave domains only)
@@ -34,6 +35,8 @@
  *   - Firebase token verification on destructive operations
  *   - Security response headers on every response
  */
+
+import { handleLegends, handleLiveKitToken as handleLegendsLiveKitToken } from './legends/worker/legends-api.js';
 
 const MAX_SIZE_IMAGE = 10   * 1024 * 1024;        // 10 MB  — images
 const MAX_SIZE_VIDEO = 2048 * 1024 * 1024;        // 2 GB   — video (matches UI limit)
@@ -69,14 +72,20 @@ function isAllowedType(mime) {
 }
 
 // ── CORS headers ──────────────────────────────────────────────────────────────
+// Exact origin match. (A prefix match let e.g. https://shadowfirelive.com.evil.example
+// or http://localhost.evil.example through.) Local dev may use any port.
+const LOCAL_ORIGIN_RE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/;
+function isAllowedOrigin(origin) {
+  return !!origin && (ALLOWED_ORIGINS.includes(origin) || LOCAL_ORIGIN_RE.test(origin));
+}
 function corsHeaders(origin) {
-  const allowed = ALLOWED_ORIGINS.some(o => origin && origin.startsWith(o))
-    ? origin : ALLOWED_ORIGINS[0];
+  const allowed = isAllowedOrigin(origin) ? origin : ALLOWED_ORIGINS[0];
   return {
     'Access-Control-Allow-Origin':  allowed,
     'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, X-User-UID, Upload-Offset, Upload-Length, Tus-Resumable',
     'Access-Control-Max-Age':       '86400',
+    'Vary':                         'Origin',
   };
 }
 
@@ -241,7 +250,19 @@ async function handleLiveKitRoom(request, env, cors, sec) {
     });
   }
 
-  const { roomName } = body;
+  const { roomName, idToken } = body;
+  // Only a signed-in user may create their own LEGENDS room.
+  const claims = await verifyFirebaseIdToken(idToken, WAVE_PROJECT_ID);
+  if (!claims) {
+    return new Response(JSON.stringify({ error: 'unauthenticated' }), {
+      status: 401, headers: mergeHeaders(cors, sec, { 'Content-Type': 'application/json' })
+    });
+  }
+  if (roomName !== `legends_${claims.sub}`) {
+    return new Response(JSON.stringify({ error: 'forbidden_room' }), {
+      status: 403, headers: mergeHeaders(cors, sec, { 'Content-Type': 'application/json' })
+    });
+  }
   if (!roomName) {
     return new Response(JSON.stringify({ error: 'roomName is required' }), {
       status: 400, headers: mergeHeaders(cors, sec, { 'Content-Type': 'application/json' })
@@ -289,64 +310,9 @@ async function handleLiveKitRoom(request, env, cors, sec) {
   });
 }
 
-// ── LiveKit JWT token generator ───────────────────────────────────────────────
-// Signs an access token using the LiveKit API key + secret stored as Worker secrets.
-// POST /livekit-token   body: { roomName, participantName, canPublish }
-async function handleLiveKitToken(request, env, cors, sec) {
-  if (request.method !== 'POST') {
-    return new Response('Method not allowed', { status: 405, headers: mergeHeaders(cors, sec) });
-  }
-
-  const apiKey    = env.LIVEKIT_API_KEY;
-  const apiSecret = env.LIVEKIT_API_SECRET;
-
-  if (!apiKey || !apiSecret) {
-    return new Response(JSON.stringify({ error: 'LiveKit credentials not configured' }), {
-      status: 500,
-      headers: mergeHeaders(cors, sec, { 'Content-Type': 'application/json' })
-    });
-  }
-
-  let body;
-  try { body = await request.json(); }
-  catch {
-    return new Response(JSON.stringify({ error: 'Invalid JSON body' }), {
-      status: 400,
-      headers: mergeHeaders(cors, sec, { 'Content-Type': 'application/json' })
-    });
-  }
-
-  const { roomName, participantName, canPublish = false } = body;
-  if (!roomName || !participantName) {
-    return new Response(JSON.stringify({ error: 'roomName and participantName are required' }), {
-      status: 400,
-      headers: mergeHeaders(cors, sec, { 'Content-Type': 'application/json' })
-    });
-  }
-
-  // Build LiveKit access token using shared JWT signer
-  const now = Math.floor(Date.now() / 1000);
-  const token = await signLiveKitJwt(apiKey, apiSecret, {
-    iss:  apiKey,
-    sub:  participantName,
-    iat:  now,
-    exp:  now + 6 * 3600,
-    nbf:  now,
-    name: participantName,
-    video: {
-      room:           roomName,
-      roomJoin:       true,
-      canPublish,
-      canSubscribe:   true,
-      canPublishData: true,
-    },
-  });
-
-  return new Response(JSON.stringify({ token, url: env.LIVEKIT_URL }), {
-    status: 200,
-    headers: mergeHeaders(cors, sec, { 'Content-Type': 'application/json' })
-  });
-}
+// ── LiveKit JWT token generator ──────────────────────────────────────────────
+// Moved to legends/worker/legends-api.js (handleLiveKitToken): it now verifies the
+// caller's Firebase ID token and only grants publish rights to hosts / seated guests.
 
 // ── Resumable / chunked upload ────────────────────────────────────────────────
 //
@@ -1752,6 +1718,11 @@ async function _mintFirebaseCustomToken(serviceAccountEmail, privateKeyPem, uid,
   return `${sigInput}.${b64url(sigBuffer)}`;
 }
 
+// Context handed to the LEGENDS endpoints (legends/worker/legends-api.js).
+function legendsCtx(cors, sec) {
+  return { cors, sec, projectId: WAVE_PROJECT_ID, verifyIdToken: verifyFirebaseIdToken, signLiveKitJwt };
+}
+
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin') || '';
@@ -1800,7 +1771,10 @@ export default {
 
     // ── LiveKit endpoints ──
     if (url.pathname === '/livekit-room')  return handleLiveKitRoom(request, env, cors, sec);
-    if (url.pathname === '/livekit-token') return handleLiveKitToken(request, env, cors, sec);
+    // LEGENDS: token now requires a Firebase ID token; identity = verified uid and
+    // publishing is limited to the room's host or seated co-hosts.
+    if (url.pathname === '/livekit-token') return handleLegendsLiveKitToken(request, env, legendsCtx(cors, sec));
+    if (url.pathname.startsWith('/legends/')) return handleLegends(request, env, legendsCtx(cors, sec));
 
     // ── Cloudflare Stream endpoints ──
     if (url.pathname === '/stream/upload-url') return handleStreamUploadUrl(request, env, cors, sec);

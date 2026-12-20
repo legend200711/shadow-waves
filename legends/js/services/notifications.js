@@ -1,0 +1,45 @@
+/**
+ * notifications.js — notifications/{uid}/items
+ * types: flame, daily_flame, follow, message, comment, mention, live_invite,
+ *        battle_invite, gift, cohost_request, live
+ */
+import { db } from '../core/firebase.js';
+import {
+  addDoc, collection, serverTimestamp, query, orderBy, limit, onSnapshot, where,
+  updateDoc, doc, writeBatch, getDocs, deleteDoc,
+} from '../core/fb.js';
+import { COL } from '../core/config.js';
+import { store } from '../core/store.js';
+
+export async function notify(toUid, type, payload = {}) {
+  const { user, profile } = store.get();
+  if (!user || !toUid || toUid === user.uid) return;
+  try {
+    await addDoc(collection(db, COL.notifications, toUid, 'items'), {
+      type, fromUid: user.uid,
+      fromName: profile?.displayName || user.displayName || 'A Legend',
+      fromAvatar: profile?.avatar || '',
+      read: false, ts: serverTimestamp(), ...payload,
+    });
+  } catch (e) { console.warn('[notify] failed', type, e.code || e.message); }
+}
+
+export function watchNotifications(uid, cb, max = 60) {
+  return onSnapshot(query(collection(db, COL.notifications, uid, 'items'), orderBy('ts', 'desc'), limit(max)),
+    s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))),
+    e => { console.error('[notifications]', e); cb([], e); });
+}
+export function watchUnreadCount(uid, cb) {
+  return onSnapshot(query(collection(db, COL.notifications, uid, 'items'), where('read', '==', false), limit(100)),
+    s => cb(s.size), () => cb(0));
+}
+export const markRead = (uid, id) => updateDoc(doc(db, COL.notifications, uid, 'items', id), { read: true });
+export async function markAllRead(uid) {
+  const s = await getDocs(query(collection(db, COL.notifications, uid, 'items'), where('read', '==', false), limit(400)));
+  const b = writeBatch(db); s.docs.forEach(d => b.update(d.ref, { read: true })); await b.commit();
+}
+export const deleteNotification = (uid, id) => deleteDoc(doc(db, COL.notifications, uid, 'items', id));
+export async function clearAll(uid) {
+  const s = await getDocs(query(collection(db, COL.notifications, uid, 'items'), limit(400)));
+  const b = writeBatch(db); s.docs.forEach(d => b.delete(d.ref)); await b.commit();
+}

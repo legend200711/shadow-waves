@@ -54,15 +54,20 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
+    // Caller's role; '' when the profile doc does not exist yet (just after sign-up).
+    function myRole() {
+      let p = /databases/$(database)/documents/users/$(request.auth.uid);
+      return exists(p) ? get(p).data.get('role', '') : '';
+    }
+
     function isFounder() {
       return isSignedIn()
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'founder';
+        && myRole() == 'founder';
     }
 
     function isModerator() {
       return isSignedIn()
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
-             in ['founder', 'moderator', 'admin'];
+        && myRole() in ['founder', 'moderator', 'admin'];
     }
 
     // Fields a signed-in user is allowed to write into ANOTHER user's doc
@@ -82,7 +87,10 @@ service cloud.firestore {
         'following',
         'followingCount'
       ];
-      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(allowed);
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(allowed)
+        && onlySelfInArray('followers')
+        && onlySelfInArray('following')
+        && onlySelfInArray('friends');
     }
 
     // Theme fields may only be written by the profile owner.
@@ -96,9 +104,58 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys().hasAny(themeFields);
     }
 
-    // Role field may only be changed by a Founder.
+    // Role field may only be changed by a Founder (legacy pages may set the
+    // default 'member' role on a profile that has none).
     function touchesRoleField() {
-      return request.resource.data.diff(resource.data).affectedKeys().hasAny(['role']);
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny(['role'])
+        && !(!('role' in resource.data) && request.resource.data.role == 'member');
+    }
+
+    // ── LEGENDS helpers ──────────────────────────────────────────────────
+    function nonAnon() {
+      return isSignedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+    function numDelta(field) {
+      return request.resource.data.get(field, 0) - resource.data.get(field, 0);
+    }
+    function changed() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+    function followPath(a, b) {
+      return /databases/$(database)/documents/follows/$(a + '_' + b);
+    }
+    // An array may only gain or lose the caller's own uid.
+    function onlySelfInArray(field) {
+      let before = resource.data.get(field, []).toSet();
+      let after = request.resource.data.get(field, []).toSet();
+      return after.difference(before).hasOnly([request.auth.uid])
+        && before.difference(after).hasOnly([request.auth.uid]);
+    }
+    // Profile counters the OWNER may not inflate.
+    function ownerCountersOk() {
+      let fc = numDelta('followerCount');
+      let legacyInit = !('followerCount' in resource.data)
+        && request.resource.data.get('followerCount', 0) == resource.data.get('followers', []).size();
+      return (fc == 0 || fc == -1 || legacyInit)
+        && numDelta('followingCount') >= -1 && (numDelta('followingCount') <= 1 || !('followingCount' in resource.data))
+        && numDelta('postCount') >= -1 && numDelta('postCount') <= 1
+        && numDelta('giftCoinsReceived') == 0
+        && !('email' in changed());
+    }
+    // Another signed-in user changing my follower/following counters must be
+    // backed by a matching follows/{a}_{b} doc created/deleted in the same write
+    // (Legends), or by a matching legacy followers-array change.
+    function othersCountersOk(uid) {
+      let fc = numDelta('followerCount');
+      let gc = numDelta('followingCount');
+      let fwd = followPath(request.auth.uid, uid);
+      let rev = followPath(uid, request.auth.uid);
+      let arr = request.resource.data.get('followers', []).size() - resource.data.get('followers', []).size();
+      return (fc == 0
+          || (fc == 1 && !exists(fwd) && existsAfter(fwd))
+          || (fc == -1 && exists(fwd) && !existsAfter(fwd))
+          || ((fc == 1 || fc == -1) && fc == arr))
+        && (gc == 0 || (gc == -1 && exists(rev) && !existsAfter(rev)));
     }
 
     // ── Users ──────────────────────────────────────────────────────────────
@@ -108,17 +165,28 @@ service cloud.firestore {
 
     match /users/{uid} {
       allow read: if true;
-      allow create: if isOwner(uid);
+      // New profiles start with zeroed counters, no privileged role, and no
+      // email (email is private — see users/{uid}/private/account).
+      allow create: if isOwner(uid)
+        && request.resource.data.get('followerCount', 0) == 0
+        && request.resource.data.get('giftCoinsReceived', 0) == 0
+        && request.resource.data.get('role', 'member') == 'member'
+        && !('email' in request.resource.data);
       allow delete: if isOwner(uid);
       allow update: if
-        (isOwner(uid) && !touchesRoleField())
-        || (isSignedIn() && isDeliveryUpdate() && !touchesThemeFields())
+        (isOwner(uid) && !touchesRoleField() && ownerCountersOk())
+        || (isSignedIn() && !isOwner(uid) && isDeliveryUpdate() && !touchesThemeFields() && othersCountersOk(uid))
         || isModerator();
+
+      // Private account data (email, settings) — owner only.
+      match /private/{docId} {
+        allow read, write: if isOwner(uid);
+      }
 
       // Per-user notifications subcollection
       match /items/{notifId} {
         allow read:   if isOwner(uid);
-        allow create: if isSignedIn();
+        allow create: if isSignedIn() && request.resource.data.get('fromUid', request.auth.uid) == request.auth.uid;
         allow update, delete: if isOwner(uid) || isFounder();
       }
     }
@@ -131,7 +199,9 @@ service cloud.firestore {
 
       match /items/{notifId} {
         allow read:   if isOwner(uid) || isFounder();
-        allow create: if isSignedIn();
+        allow create: if isSignedIn()
+          && request.resource.data.get('fromUid', request.auth.uid) == request.auth.uid
+          && !exists(/databases/$(database)/documents/waveBlocks/$(uid + '_' + request.auth.uid));
         allow update, delete: if isOwner(uid) || isFounder();
       }
     }
@@ -145,24 +215,48 @@ service cloud.firestore {
     //   /waveDMs/{convId}/msgs/{msgId}
     //     senderUid, receiverUid, text, createdAt, read, deleted
 
+    function dmParticipants(convId) {
+      return get(/databases/$(database)/documents/waveDMs/$(convId)).data.participants;
+    }
+    // Receiver's "who can message me" setting + blocks.
+    function mayMessage(receiver) {
+      let policy = get(/databases/$(database)/documents/users/$(receiver)).data.get('dmPolicy', 'everyone');
+      return !exists(/databases/$(database)/documents/waveBlocks/$(receiver + '_' + request.auth.uid))
+        && !exists(/databases/$(database)/documents/waveBlocks/$(request.auth.uid + '_' + receiver))
+        && (policy == 'everyone'
+            || (policy == 'legends' && exists(followPath(receiver, request.auth.uid))));
+    }
+
     match /waveDMs/{convId} {
+      // resource == null lets a client check whether a conversation exists.
       allow read: if isSignedIn()
-        && (request.auth.uid in resource.data.participants || isFounder());
-      allow create: if isSignedIn();
+        && (resource == null || request.auth.uid in resource.data.participants || isFounder());
+      // convId must be the sorted participant pair and include the caller.
+      allow create: if isSignedIn()
+        && request.auth.uid in request.resource.data.participants
+        && request.resource.data.participants.size() == 2
+        && convId == request.resource.data.participants[0] + '_' + request.resource.data.participants[1];
       allow update: if isSignedIn()
-        && (request.auth.uid in resource.data.participants || isModerator());
+        && (request.auth.uid in resource.data.participants || isModerator())
+        && request.resource.data.participants == resource.data.participants;
       allow delete: if isSignedIn()
         && (request.auth.uid in resource.data.participants || isFounder());
 
       match /msgs/{msgId} {
         allow read: if isSignedIn()
-          && (request.auth.uid in get(/databases/$(database)/documents/waveDMs/$(convId)).data.participants
-              || isFounder());
+          && (request.auth.uid in dmParticipants(convId) || isFounder());
         allow create: if isSignedIn()
-          && request.resource.data.senderUid == request.auth.uid;
+          && request.resource.data.senderUid == request.auth.uid
+          && request.auth.uid in dmParticipants(convId)
+          && request.resource.data.receiverUid in dmParticipants(convId)
+          && request.resource.data.receiverUid != request.auth.uid
+          && mayMessage(request.resource.data.receiverUid);
+        // Sender may unsend; receiver may only mark read.
         allow update: if isSignedIn()
-          && (request.auth.uid == resource.data.senderUid
-              || request.auth.uid == resource.data.receiverUid
+          && ((request.auth.uid == resource.data.senderUid
+                && changed().hasOnly(['deleted', 'text', 'mediaUrl']))
+              || (request.auth.uid == resource.data.receiverUid
+                && changed().hasOnly(['read', 'readAt']))
               || isModerator());
         allow delete: if isSignedIn()
           && (request.auth.uid == resource.data.senderUid || isFounder());
@@ -179,10 +273,12 @@ service cloud.firestore {
       allow read: if isSignedIn()
         && (resource == null
             || request.auth.uid == resource.data.blockerId
+            || request.auth.uid == resource.data.blockedId
             || isFounder());
       allow create: if isSignedIn()
         && request.resource.data.blockerId == request.auth.uid
-        && request.resource.data.blockedId != request.auth.uid;
+        && request.resource.data.blockedId != request.auth.uid
+        && blockId == request.auth.uid + '_' + request.resource.data.blockedId;
       allow update: if false;
       allow delete: if isSignedIn()
         && (resource.data.blockerId == request.auth.uid || isFounder());
@@ -200,17 +296,18 @@ service cloud.firestore {
             && (resource.data.visibility == 'public'
                 || (resource.data.visibility == 'followers'
                     && isSignedIn()
-                    && request.auth.uid in get(/databases/$(database)/documents/users/$(resource.data.creatorId)).data.followers)));
+                    && (exists(followPath(request.auth.uid, resource.data.creatorId))
+                        || request.auth.uid in get(/databases/$(database)/documents/users/$(resource.data.creatorId)).data.get('followers', [])))));
 
       allow create: if isSignedIn()
         && request.resource.data.creatorId == request.auth.uid;
 
-      allow update: if isOwner(resource.data.creatorId)
+      // Owners edit their post (but not its engagement counters); everyone
+      // else may only move counters in lock-step with the matching docs.
+      allow update: if (isOwner(resource.data.creatorId)
+          && numDelta('flames') == 0 && numDelta('dailyFlames') == 0 && numDelta('giftCoins') == 0)
         || isModerator()
-        || (isSignedIn()
-            && resource.data.status == 'published'
-            && request.resource.data.diff(resource.data).affectedKeys()
-                .hasOnly(['views', 'likes', 'likedBy', 'comments']));
+        || (isSignedIn() && resource.data.status == 'published' && engagementOk(videoId));
 
       allow delete: if isOwner(resource.data.creatorId) || isFounder();
 
@@ -220,9 +317,30 @@ service cloud.firestore {
         allow create: if isSignedIn()
           && request.resource.data.authorId == request.auth.uid;
         allow update: if false;
+        // Author, the post's creator, or a moderator may remove a comment.
         allow delete: if isSignedIn()
-          && (resource.data.authorId == request.auth.uid || isModerator());
+          && (resource.data.authorId == request.auth.uid
+              || get(/databases/$(database)/documents/videos/$(videoId)).data.creatorId == request.auth.uid
+              || isModerator());
       }
+    }
+
+    // Engagement counter rules for posts (LEGENDS).
+    function engagementOk(videoId) {
+      let keys = changed();
+      let flame = /databases/$(database)/documents/flames/$(request.auth.uid + '_' + videoId);
+      let daily = /databases/$(database)/documents/dailyFlames/$(request.auth.uid + '_' + string(request.time.date().toMillis()));
+      return keys.hasOnly(['views', 'likes', 'likedBy', 'comments', 'flames', 'dailyFlames', 'shares'])
+        && (!('views' in keys) || numDelta('views') == 1)
+        && (!('shares' in keys) || numDelta('shares') == 1)
+        && (!('comments' in keys) || numDelta('comments') == 1 || numDelta('comments') == -1)
+        && (!('likes' in keys) || numDelta('likes') == 1 || numDelta('likes') == -1)
+        && (!('flames' in keys)
+            || (numDelta('flames') == 1 && !exists(flame) && existsAfter(flame))
+            || (numDelta('flames') == -1 && exists(flame) && !existsAfter(flame)))
+        && (!('dailyFlames' in keys)
+            || (numDelta('dailyFlames') == 1 && !exists(daily) && existsAfter(daily)
+                && getAfter(daily).data.postId == videoId));
     }
 
     // /videoLikes/{uid_videoId} — flat like index
@@ -289,16 +407,24 @@ service cloud.firestore {
 
       allow create: if isSignedIn()
         && request.auth.token.firebase.sign_in_provider != 'anonymous'
-        && request.resource.data.hostId == request.auth.uid;
+        && request.resource.data.hostId == request.auth.uid
+        && (uid == request.auth.uid || request.resource.data.get('engine', 'legacy') != 'livekit');
 
       allow update: if isSignedIn()
         && (
-          resource.data.hostId == request.auth.uid
-          || request.resource.data.diff(resource.data)
-               .affectedKeys().hasOnly(['viewers', 'likes'])
-          || (resource.data.hostId == request.auth.uid
-              && request.resource.data.diff(resource.data)
-                   .affectedKeys().hasOnly(['guestLayout', 'guestBoxSize']))
+          (resource.data.hostId == request.auth.uid
+            && request.resource.data.get('seats', {}).size() <= 5)
+          // legacy viewers counter + likes
+          || (resource.data.get('engine', 'legacy') != 'livekit'
+              && changed().hasOnly(['viewers', 'likes']))
+          // LEGENDS: viewers send batched flames (1–25 per write)
+          || (changed().hasOnly(['flames'])
+              && numDelta('flames') >= 1 && numDelta('flames') <= 25)
+          // LEGENDS: a seated co-host leaves the stage
+          || (changed().hasOnly(['seats'])
+              && request.auth.uid in resource.data.seats
+              && !(request.auth.uid in request.resource.data.seats)
+              && resource.data.seats.diff(request.resource.data.seats).affectedKeys().hasOnly([request.auth.uid]))
         );
 
       allow delete: if isSignedIn()
@@ -306,7 +432,12 @@ service cloud.firestore {
 
       match /liveMessages/{msgId} {
         allow read:   if isSignedIn();
-        allow create: if isSignedIn();
+        // Chat lines are attributed to the caller; muted Legends can't post.
+        allow create: if isSignedIn()
+          && request.resource.data.get('userId', request.auth.uid) == request.auth.uid
+          && request.resource.data.get('type', 'chat') in ['chat', 'system', 'join']
+          && request.resource.data.get('text', '').size() <= 300
+          && !(request.auth.uid in get(/databases/$(database)/documents/liveRooms/$(uid)).data.get('mutedUids', []));
         allow delete: if isSignedIn()
           && (
             resource.data.userId == request.auth.uid
@@ -315,6 +446,124 @@ service cloud.firestore {
           );
         allow update: if false;
       }
+
+      // LEGENDS co-host invites (host → viewer) and requests (viewer → host).
+      match /invites/{guestUid} {
+        allow read: if isSignedIn()
+          && (request.auth.uid == guestUid || request.auth.uid == uid);
+        allow create: if nonAnon()
+          && request.resource.data.uid == guestUid
+          && request.resource.data.status == 'pending'
+          && ((request.auth.uid == uid && request.resource.data.kind == 'invite')
+              || (request.auth.uid == guestUid && request.resource.data.kind == 'request'));
+        allow update: if isSignedIn()
+          && (request.auth.uid == uid || request.auth.uid == guestUid)
+          && changed().hasOnly(['status', 'respondedAt'])
+          && request.resource.data.status in ['accepted', 'declined', 'cancelled'];
+        allow delete: if isSignedIn() && (request.auth.uid == uid || request.auth.uid == guestUid);
+      }
+    }
+
+    // ── LEGENDS collections ─────────────────────────────────────────────────
+
+    // usernames/{lower} → { uid }  (unique Legend names)
+    match /usernames/{name} {
+      allow read: if true;
+      allow create: if nonAnon()
+        && request.resource.data.uid == request.auth.uid
+        && name.matches('^[a-z0-9_.]{3,24}$');
+      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow update: if false;
+    }
+
+    // follows/{follower}_{followee}
+    match /follows/{edgeId} {
+      allow read: if isSignedIn();
+      allow create: if nonAnon()
+        && request.resource.data.follower == request.auth.uid
+        && request.resource.data.followee != request.auth.uid
+        && edgeId == request.auth.uid + '_' + request.resource.data.followee
+        && exists(/databases/$(database)/documents/users/$(request.resource.data.followee))
+        && !exists(/databases/$(database)/documents/waveBlocks/$(request.resource.data.followee + '_' + request.auth.uid));
+      // Either side can end the connection (unfollow / remove follower).
+      allow delete: if isSignedIn()
+        && (resource.data.follower == request.auth.uid || resource.data.followee == request.auth.uid);
+      allow update: if false;
+    }
+
+    // flames/{uid}_{postId} — Flame of Shadows
+    match /flames/{flameId} {
+      allow read: if isSignedIn();
+      allow create: if nonAnon()
+        && request.resource.data.uid == request.auth.uid
+        && flameId == request.auth.uid + '_' + request.resource.data.postId
+        && request.resource.data.creatorId == get(/databases/$(database)/documents/videos/$(request.resource.data.postId)).data.creatorId
+        && request.resource.data.day == request.time.date().toMillis();
+      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow update: if false;
+    }
+
+    // dailyFlames/{uid}_{utcDayMillis} — the once-per-day Daily Flame of Shadows
+    match /dailyFlames/{dfId} {
+      allow read: if isSignedIn();
+      allow create: if nonAnon()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.day == request.time.date().toMillis()
+        && dfId == request.auth.uid + '_' + string(request.time.date().toMillis())
+        && request.resource.data.creatorId != request.auth.uid
+        && request.resource.data.creatorId == get(/databases/$(database)/documents/videos/$(request.resource.data.postId)).data.creatorId;
+      allow update, delete: if false;
+    }
+
+    // battles/{id} — Live Battles
+    function battleScoreOk() {
+      let a = numDelta('scoreA');
+      let b = numDelta('scoreB');
+      return changed().hasOnly(['scoreA', 'scoreB'])
+        && resource.data.status == 'active'
+        && request.time.toMillis() >= resource.data.startsAt - 2000
+        && request.time.toMillis() <= resource.data.endsAt + 2000
+        && a >= 0 && a <= 25 && b >= 0 && b <= 25 && a + b > 0;
+    }
+    function battleWinnerOk() {
+      let d = request.resource.data;
+      return d.winner == (d.scoreA == d.scoreB ? 'draw' : (d.scoreA > d.scoreB ? d.a : d.b));
+    }
+    match /battles/{battleId} {
+      allow read: if isSignedIn();
+      allow create: if nonAnon()
+        && request.resource.data.a == request.auth.uid
+        && request.resource.data.b != request.auth.uid
+        && request.resource.data.participants == [request.auth.uid, request.resource.data.b]
+        && request.resource.data.status == 'invited'
+        && request.resource.data.scoreA == 0 && request.resource.data.scoreB == 0
+        && request.resource.data.durationSec >= 30 && request.resource.data.durationSec <= 600;
+      allow update: if isSignedIn() && (
+        // opponent accepts: timed window must match the configured duration
+        (request.auth.uid == resource.data.b && resource.data.status == 'invited'
+          && request.resource.data.status == 'active'
+          && changed().hasOnly(['status', 'acceptedAt', 'startsAt', 'endsAt'])
+          && request.resource.data.startsAt >= request.time.toMillis() - 30000
+          && request.resource.data.startsAt <= request.time.toMillis() + 30000
+          && request.resource.data.endsAt == request.resource.data.startsAt + resource.data.durationSec * 1000)
+        // opponent declines
+        || (request.auth.uid == resource.data.b && resource.data.status == 'invited'
+          && request.resource.data.status == 'declined' && changed().hasOnly(['status']))
+        // either host cancels before it starts, or ends early
+        || (request.auth.uid in resource.data.participants
+          && resource.data.status in ['invited', 'active']
+          && request.resource.data.status == 'cancelled' && changed().hasOnly(['status']))
+        // either host finalises: winner must match the scores
+        || (request.auth.uid in resource.data.participants
+          && resource.data.status == 'active'
+          && request.time.toMillis() >= resource.data.endsAt - 2000
+          && request.resource.data.status == 'ended'
+          && changed().hasOnly(['status', 'winner', 'endedAt'])
+          && battleWinnerOk())
+        // viewers add flame points while the battle is running
+        || battleScoreOk()
+      );
+      allow delete: if isFounder();
     }
 
     // ── Live Users (presence) ───────────────────────────────────────────────
@@ -441,7 +690,8 @@ service cloud.firestore {
     // ── Reports ─────────────────────────────────────────────────────────────
 
     match /reports/{docId} {
-      allow create: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.get('reporterUid', request.auth.uid) == request.auth.uid;
       allow read, update, delete: if isModerator();
     }
 
@@ -464,8 +714,12 @@ service cloud.firestore {
     //   /paypalAccounts/{uid}    — creator PayPal connection status
 
     match /giftTransactions/{txId} {
-      // live.html listens to this collection to show incoming gift toasts.
-      allow read: if isSignedIn();
+      // Only the sender and recipient may read a transaction. Public live/battle
+      // gift events are broadcast through liveMessages instead.
+      allow read: if isSignedIn()
+        && (request.auth.uid == resource.data.senderId
+            || request.auth.uid == resource.data.recipientId
+            || isFounder());
       // Gifts are written by the backend only — clients never write directly.
       allow write: if false;
     }
