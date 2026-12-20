@@ -511,6 +511,10 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 @media (min-width: 960px) { .room { left: 92px; } }
 .stage { position: relative; flex: 1; display: grid; gap: 3px; background: #02040a; overflow: hidden; }
 .stage.n1 { grid-template: 1fr / 1fr; }
+/* One full-screen tile: the host chip already names the host, and the tag would sit under the chat bar. */
+.stage.n1 .tile-live .tl-name { display: none; }
+/* Several tiles: end the grid above the bottom bar so name tags stay visible. */
+.room .stage:not(.n1) { padding-bottom: calc(64px + var(--safe-b)); }
 .stage.n2 { grid-template: 1fr 1fr / 1fr; }
 .stage.n3 { grid-template: 1.4fr 1fr / 1fr 1fr; } .stage.n3 .tile-live:first-child { grid-column: 1 / -1; }
 .stage.n4 { grid-template: 1fr 1fr / 1fr 1fr; }

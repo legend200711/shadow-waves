@@ -43,10 +43,21 @@ export async function render(root, { params }) {
     chatEl, tools, bar, overlay);
   root.append(wrap);
 
+  let seenGift = new Set(), firstChat = true, lastMsgs = [], chatSince = null;
+  // The chat collection is per host and outlives a broadcast: only show this live's lines.
+  const ms = t => (t && typeof t.toMillis === 'function' ? t.toMillis() : null);
+  function paintChat() {
+    const since = chatSince;
+    const msgs = since == null ? lastMsgs : lastMsgs.filter(m => ms(m.createdAt) == null || ms(m.createdAt) >= since - 5000);
+    mount(chatEl, ...msgs.slice(-60).map(chatLine));
+    chatEl.scrollTop = chatEl.scrollHeight;
+  }
   /* ── Room doc ── */
   cleanups.push(L.watchRoom(hostUid, r => {
     const prev = room; room = r;
     if (!r || r.status !== 'live' || r.engine !== 'livekit' || (!isHost && L.isStale(r))) return showEnded(r);
+    const since = ms(r.startedAt);
+    if (since !== chatSince) { chatSince = since; paintChat(); }
     paintHost();
     if (prev && lastFlames != null && r.flames > lastFlames) floatFlames(Math.min(8, r.flames - lastFlames));
     lastFlames = r.flames;
@@ -76,10 +87,8 @@ export async function render(root, { params }) {
   }));
 
   /* ── Chat ── */
-  let seenGift = new Set(), firstChat = true;
   cleanups.push(L.watchChat(hostUid, msgs => {
-    mount(chatEl, ...msgs.slice(-60).map(chatLine));
-    chatEl.scrollTop = chatEl.scrollHeight;
+    lastMsgs = msgs; paintChat();
     msgs.filter(m => m.type === 'gift').forEach(m => {
       if (seenGift.has(m.id)) return; seenGift.add(m.id);
       if (!firstChat && m.userId !== me) playGiftFx(m.giftId, m.name);
@@ -184,8 +193,8 @@ export async function render(root, { params }) {
       else tile.appendChild(h('div.tl-ph', h('div.col.gap-sm', { style: { alignItems: 'center' } }, avatar({ displayName: person.name, avatar: person.avatar }, people.length > 2 ? 'lg' : 'xl', { ring: true }),
         h('span.tiny.muted', !p ? (videoNote && person.uid === hostUid ? videoNote : (person.host ? 'Connecting…' : 'Joining stage…')) : p.camOn ? 'Loading video…' : 'Camera off'))));
       const q = p?.quality === 'poor' ? 'poor' : p?.quality === 'lost' ? 'lost' : '';
+      if (!person.host) tile.append(h('span.tl-slot', `P${person.slot + 1}`));
       tile.append(
-        person.host ? null : h('span.tl-slot', `P${person.slot + 1}`),
         h('div.tl-status', p && !p.micOn ? h('span.warn', { title: 'Microphone off' }, raw(icon('micOff', 14))) : null,
           p && !p.camOn ? h('span.warn', { title: 'Camera off' }, raw(icon('camOff', 14))) : null,
           h('span', { title: `Connection: ${p?.quality || 'connecting'}` }, h(`i.q-dot${q ? '.' + q : ''}${p ? '' : '.poor'}`))),
@@ -193,7 +202,7 @@ export async function render(root, { params }) {
       if (isHost && !person.host) tile.appendChild(h('button.tl-manage', { 'aria-label': `Manage ${person.name}`, 'data-manage': person.uid, onclick: () => manageGuest(person) }, raw(icon('more', 18))));
       return tile;
     }));
-    if (videoNote && !participants.length) {
+    if (videoNote && !participants.length && !people.length) {
       stageEl.appendChild(h('div', { style: { position: 'absolute', left: '12px', right: '12px', top: '45%', display: 'flex', justifyContent: 'center', pointerEvents: 'none' } },
         h('div.notice.info', { 'data-video-note': '1' }, videoNote)));
     }
