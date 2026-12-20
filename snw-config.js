@@ -23,7 +23,7 @@
 
 // ── Application version ────────────────────────────────────────────────────────
 // Must match sw.js CACHE_VERSION (snw-v{version}) and GitHub Actions deploy checks.
-export const SHADOW_WAVE_VERSION = '2026.09.23-global-repair';
+export const SHADOW_WAVE_VERSION = '2026.12.20-legends';
 
 // ── Cloudflare Worker URL ──────────────────────────────────────────────────────
 // Wave-only worker (shadow-nexus-wave). DO NOT use yellow-term-11e6 (Social worker).

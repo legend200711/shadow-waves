@@ -745,7 +745,6 @@ $('formSocialBridge').addEventListener('submit', async e => {
         linkedToShadowNexusSocial: true,
         linkedAt:                  serverTimestamp(),
         updatedAt:                 serverTimestamp(),
-        ...(bridgeData.email ? { email: bridgeData.email } : {}),
       });
     } else {
       // No Wave profile yet — create the full profile with Social data as the seed.
@@ -756,7 +755,6 @@ $('formSocialBridge').addEventListener('submit', async e => {
         displayName:      socialDisplayName,
         displayNameLower: socialDisplayName.toLowerCase(),
         username:         socialUsername,
-        email:            bridgeData.email || '',
         avatar:           socialAvatar,
         bio:              socialBio,
         // ── Wave-specific defaults ──

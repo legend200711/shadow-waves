@@ -1,0 +1,70 @@
+/** Settings — account, privacy, security, blocked Legends, sign out. */
+import { h, raw } from '../core/dom.js';
+import { icon } from '../ui/icons.js';
+import { store } from '../core/store.js';
+import { navigate } from '../core/router.js';
+import { updateMyProfile } from '../services/users.js';
+import { logout, changePassword, resetPassword, getPrivateAccount, savePrivateAccount } from '../services/auth.js';
+import { listBlocked, unblock } from '../services/social.js';
+import { pageHeader, toggle, userRow, loader, empty } from '../ui/components.js';
+import { openSheet, confirmSheet } from '../ui/sheet.js';
+import { toast, errMsg } from '../ui/toast.js';
+
+export async function render(root) {
+  const p = store.get().profile, user = store.get().user;
+  const priv = await getPrivateAccount(user.uid).catch(() => ({}));
+  const row = (ic, title, sub, right, onclick) => h('div.set-row', { onclick, role: onclick ? 'button' : null },
+    raw(icon(ic, 20)), h('div.grow', h('div', title), sub ? h('div', sub) : null), right || (onclick ? raw(icon('back', 16, 'flip-x')) : null));
+  const dmSel = h('select.select', { style: { width: 'auto' }, onclick: e => e.stopPropagation(), onchange: async e => {
+    try { await updateMyProfile(user.uid, { dmPolicy: e.target.value }); toast('Message settings saved.'); } catch (x) { toast(errMsg(x), { type: 'error' }); }
+  } }, [['everyone', 'Everyone'], ['legends', 'Legends I follow'], ['nobody', 'Nobody']].map(([v, l]) => h('option', { value: v, selected: (p.dmPolicy || 'everyone') === v }, l)));
+
+  const isPasswordUser = user.providerData.some(x => x.providerId === 'password');
+  root.append(h('div.page',
+    pageHeader('Settings', { back: true }),
+    h('div.label', 'Account'),
+    h('div.set-group',
+      row('legend', 'Edit Legend File', 'Name, picture, cover, bio', null, () => navigate('/edit-profile')),
+      row('message', 'Email', user.email || priv.email || 'Not set'),
+      isPasswordUser ? row('lock', 'Change password', 'Requires your current password', null, passwordSheet) : null,
+      row('shield', 'Send password reset email', user.email, null, async () => {
+        try { await resetPassword(user.email); toast('Reset email sent.'); } catch (x) { toast(errMsg(x), { type: 'error' }); }
+      })),
+    h('div.label', 'Privacy'),
+    h('div.set-group',
+      row('lock', 'Private Legend File', 'Only approved Legends who follow you see your posts and lists', toggle(!!p.isPrivate, async v => {
+        try { await updateMyProfile(user.uid, { isPrivate: v }); toast(v ? 'Your Legend File is now private. New posts default to Legends only.' : 'Your Legend File is now public.'); }
+        catch (x) { toast(errMsg(x), { type: 'error' }); }
+      }, 'Private account')),
+      row('message', 'Who can message you', null, dmSel),
+      row('eye', 'Show activity status', 'Let Legends see when you\'re live or active', toggle(priv.showActivity !== false, v => savePrivateAccount(user.uid, { showActivity: v }).then(() => toast('Saved.')), 'Show activity')),
+      row('block', 'Blocked Legends', 'Manage who you\'ve blocked', null, blockedSheet)),
+    h('div.label', 'Creator'),
+    h('div.set-group',
+      row('chart', 'Insights', 'Flames, Daily Flames and gifts', null, () => navigate('/insights')),
+      row('coin', 'Gifts & coins', 'Wallet and gift history', null, () => navigate('/insights?tab=gifts'))),
+    h('div.label', 'Session'),
+    h('div.set-group',
+      row('logout', 'Sign out', 'You can sign back in anytime', null, async () => {
+        if (await confirmSheet({ title: 'Sign out of LEGENDS?', message: 'You\'ll need your email and password (or Google) to sign back in.', confirm: 'Sign out' })) await logout();
+      })),
+    h('p.tiny.muted', { style: { textAlign: 'center' } }, 'LEGENDS · built on the Shadow Nexus Wave platform')));
+
+  function passwordSheet() {
+    const cur = h('input.input', { type: 'password', autocomplete: 'current-password' });
+    const nw = h('input.input', { type: 'password', autocomplete: 'new-password' });
+    const err = h('div.error-text');
+    const s = openSheet({ title: 'Change password', content: [h('label.field', h('span', 'Current password'), cur), h('label.field', h('span', 'New password'), nw, h('div.hint', 'At least 8 characters with a letter and a number.')), err,
+      h('button.btn.btn-primary.btn-block', { onclick: async e => {
+        e.target.disabled = true; err.textContent = '';
+        try { await changePassword(cur.value, nw.value); toast('Password changed.', { type: 'success' }); s.close(); }
+        catch (x) { err.textContent = errMsg(x); e.target.disabled = false; }
+      } }, 'Update password')] });
+  }
+  async function blockedSheet() {
+    const list = h('div.list', loader());
+    openSheet({ title: 'Blocked Legends', content: list });
+    const users = await listBlocked(user.uid).catch(() => []);
+    list.replaceChildren(...(users.length ? users.map(u => userRow(u, { onClick: () => {}, action: h('button.btn.btn-xs', { onclick: async e => { await unblock(u.uid); e.target.closest('.list-item').remove(); toast('Unblocked.'); } }, 'Unblock') })) : [empty({ icon: 'block', title: 'No one blocked' })]));
+  }
+}

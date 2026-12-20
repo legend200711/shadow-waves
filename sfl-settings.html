@@ -1270,7 +1270,7 @@ $('emailSaveBtn').addEventListener('click', async () => {
     closeOverlay('emailOverlay');
     await requireReAuth('To change your email, please confirm your current password.');
     await verifyBeforeUpdateEmail(user, newEmail);
-    try { await updateDoc(doc(db, 'users', user.uid), { email: newEmail }); } catch {}
+    try { await setDoc(doc(db, 'users', user.uid, 'private', 'account'), { email: newEmail }, { merge: true }); } catch {}
     $('settingsUserEmail').textContent = `${newEmail} (verify email sent)`;
     toast('✉️ Verification email sent — check your inbox.', 6000);
   } catch(e) {

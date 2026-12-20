@@ -390,7 +390,6 @@ async function _loadUserData() {
         displayName:      fallbackName,
         displayNameLower: fallbackName.toLowerCase(),
         username:         '',
-        email:            _user.email || '',
         avatar:           _user.photoURL || '',
         bio:              '',
         role:             'member',

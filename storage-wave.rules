@@ -145,5 +145,20 @@ service firebase.storage {
       allow delete: if isOwner(uid) && isNonAnonymous();
     }
 
+  
+    // ── LEGENDS private message media ──
+    // dmMedia/{uid}/{convId}/{file}: only the two conversation participants
+    // may read; only the sender (uid) may write, images/video up to 200 MB.
+    function dmParticipant(convId) {
+      return request.auth != null
+        && request.auth.uid in firestore.get(/databases/(default)/documents/waveDMs/$(convId)).data.participants;
+    }
+    match /dmMedia/{uid}/{convId}/{fileName} {
+      allow read: if dmParticipant(convId);
+      allow create: if isOwner(uid) && isNonAnonymous() && dmParticipant(convId)
+        && (isValidImageType() || isValidVideoType())
+        && request.resource.size <= 200 * 1024 * 1024;
+      allow delete: if isOwner(uid);
+    }
   }
 }
