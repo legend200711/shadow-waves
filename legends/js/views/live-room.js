@@ -1,6 +1,7 @@
 /**
  * LIVE ROOM — phone-to-phone video stage (host + up to 5 co-hosts), chat, flames,
- * gifts, moderation, co-host invites/requests, and Live Battles.
+ * gifts, moderation, co-host invites/requests, Live Battles, and THE DAILY FLAME
+ * (viewers' once-a-day loyalty flame for the host, with 60 levels per creator).
  */
 import { h, raw, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
@@ -18,6 +19,9 @@ import { searchUsers } from '../services/users.js';
 import { toast, errMsg } from '../ui/toast.js';
 import { fmtNum, fmtTimer } from '../core/format.js';
 import { mountBattle } from '../ui/battle-ui.js';
+import * as DFS from '../services/daily-flame.js';
+import * as DF from '../../shared/daily-flame.js';
+import { dailyFlameButton, openDailyFlamePanel, openCommunitySheet, levelChip, styleName, dfChatLine, flameArrival, levelUpBanner, flameSvg } from '../ui/daily-flame-ui.js';
 
 export async function render(root, { params }) {
   const hostUid = params.hostUid;
@@ -26,6 +30,7 @@ export async function render(root, { params }) {
   const cleanups = [];
   let room = null, role = null, stage = null, connecting = false, participants = [], videoNote = '', ended = false;
   let lastFlames = null, presence = [], battleCtl = null, myInvite = null, invites = [], incomingBattles = [];
+  let dfMember = null, dfCfg = DFS.config(), dfToday = 0, dfError = null, dfSheet = null;
 
   /* ── DOM ── */
   const stageEl = h('div.stage.n1', { 'aria-label': 'Live stage' });
@@ -43,7 +48,7 @@ export async function render(root, { params }) {
     chatEl, tools, bar, overlay);
   root.append(wrap);
 
-  let seenGift = new Set(), firstChat = true, lastMsgs = [], chatSince = null;
+  let seenGift = new Set(), seenDf = new Set(), firstChat = true, lastMsgs = [], chatSince = null;
   // The chat collection is per host and outlives a broadcast: only show this live's lines.
   const ms = t => (t && typeof t.toMillis === 'function' ? t.toMillis() : null);
   function paintChat() {
@@ -94,13 +99,49 @@ export async function render(root, { params }) {
       if (seenGift.has(m.id)) return; seenGift.add(m.id);
       if (!firstChat && m.userId !== me) playGiftFx(m.giftId, m.name);
     });
+    // Daily Flames landing in this live (the sender sees their own celebration in the panel).
+    let freshDf = false;
+    msgs.filter(m => m.type === 'dailyFlame').forEach(m => {
+      if (seenDf.has(m.id)) return; seenDf.add(m.id);
+      if (firstChat) return;
+      freshDf = true;
+      if (m.userId === me) return;
+      flameArrival(wrap, m, dfCfg);
+      if (m.level > m.fromLevel) levelUpBanner(wrap, m);
+    });
+    if (isHost && freshDf) refreshDfCount();
     firstChat = false;
   }));
   function chatLine(m) {
     if (m.type === 'system') return h('div.chat-line.system', m.text);
     if (m.type === 'gift') return h('div.chat-line.gift', h('b', m.name), `sent ${m.giftName || 'a gift'} `, h('span.coin', `${m.coins || ''}`));
-    const line = h('div.chat-line', { 'data-chat': m.id }, h('b', { onclick: () => chatUserMenu(m) }, m.name), m.text);
-    return line;
+    if (m.type === 'dailyFlame') return dfChatLine(m, dfCfg, () => chatUserMenu(m));
+    // A Daily Flame level (checked by the rules) unlocks a chat badge and name colours with this host.
+    const perks = m.dfLevel ? DF.perksFor(m.dfLevel, dfCfg) : null;
+    return h('div.chat-line', { 'data-chat': m.id }, perks?.chatBadge ? levelChip(m.dfLevel) : null,
+      styleName(h('b', { onclick: () => chatUserMenu(m) }, m.name), perks?.nameColor), m.text);
+  }
+
+  /* ── THE DAILY FLAME ── viewers and co-hosts send the host one free Daily Flame a day;
+     the host sees their community. Not a battle: nothing here touches scores or gifts. */
+  const dfBtn = isHost ? null : dailyFlameButton({ onOpen: openDf });
+  const paintDf = () => dfBtn?.update({ member: dfMember, cfg: dfCfg, today: DFS.today(), enabled: dfCfg.enabled && !dfError });
+  paintDf();
+  DFS.loadConfig().then(c => { dfCfg = c; paintDf(); paintBar(); paintChat(); });
+  if (!isHost) {
+    cleanups.push(DFS.watchMember(hostUid, me, (m, err) => { dfMember = m; dfError = err || null; paintDf(); }));
+    const dfTick = setInterval(paintDf, 30000); // flips to "ready" at the 00:00 UTC reset
+    cleanups.push(() => clearInterval(dfTick));
+  } else refreshDfCount();
+  function openDf() {
+    dfSheet?.close();
+    dfSheet = openDailyFlamePanel({
+      creator: { uid: hostUid, name: room?.hostName || 'this creator', username: room?.hostUsername || '', avatar: room?.hostAvatar || '' },
+      getState: () => ({ live: !!room && room.status === 'live' && !ended, muted: !!room?.mutedUids.includes(me) }),
+    });
+  }
+  async function refreshDfCount() {
+    try { dfToday = await DFS.todayCount(me); paintBar(); } catch (e) { console.warn('[daily-flame] count', e.code || e.message); }
   }
 
   /* ── Host: co-host invites/requests ── */
@@ -228,7 +269,7 @@ export async function render(root, { params }) {
   const chatInput = h('input.input', { placeholder: 'Say something…', maxlength: 200, 'aria-label': 'Chat message', id: 'liveChatInput' });
   const chatForm = h('form.grow', { onsubmit: async e => {
     e.preventDefault(); const t = chatInput.value; if (!t.trim()) return; chatInput.value = '';
-    try { await L.sendChat(hostUid, t); } catch (x) { chatInput.value = t; toast(x.code === 'permission-denied' ? 'You\'ve been muted in this chat.' : errMsg(x), { type: 'error' }); }
+    try { await L.sendChat(hostUid, t, { dfLevel: dfMember?.level }); } catch (x) { chatInput.value = t; toast(x.code === 'permission-denied' ? 'You\'ve been muted in this chat.' : errMsg(x), { type: 'error' }); }
   } }, chatInput);
   function paintBar() {
     if (!room || ended) return;
@@ -244,8 +285,10 @@ export async function render(root, { params }) {
         } }, raw(icon(stage?.camOn ? 'cam' : 'camOff', 20))));
       rail.push(h('button.round-btn', { 'aria-label': 'Flip camera', onclick: () => stage?.flipCamera().catch(() => {}) }, raw(icon('flip', 20))));
     }
+    if (dfBtn && dfCfg.enabled) rail.unshift(dfBtn);
     if (role === 'host') {
       rail.push(
+        h('button.round-btn.df-host-btn', { 'aria-label': `Daily Flame community${dfToday ? ` (${dfToday} today)` : ''}`, 'data-df-community': '1', onclick: () => { dfSheet?.close(); dfSheet = openCommunitySheet(me); } }, raw(flameSvg(22)), dfToday ? h('span.badge.df-badge', String(dfToday)) : null),
         h('button.round-btn', { 'aria-label': 'Invite co-hosts', 'data-invite': '1', onclick: inviteSheet }, raw(icon('userPlus', 20)), pending ? h('span.badge', String(pending)) : null),
         h('button.round-btn', { 'aria-label': 'Battle', 'data-battle-btn': '1', onclick: battleSheet }, raw(icon('battle', 20)), incomingBattles.length ? h('span.badge', '!') : null),
         h('button.round-btn.off', { 'aria-label': 'End live', 'data-end-live': '1', onclick: endLive }, raw(icon('logout', 20))));
@@ -472,6 +515,7 @@ export async function render(root, { params }) {
     // A host leaving the room screen ends the broadcast.
     if (isHost && room?.status === 'live' && !ended) { if (room.battleId) B.cancelBattle(room.battleId).catch(() => {}); L.endRoom(hostUid); }
     cleanups.forEach(f => { try { f(); } catch {} });
+    dfSheet?.close();
     battleCtl?.destroy();
     if (role === 'guest') L.leaveSeat(hostUid).catch(() => {});
     if (myInvite?.status === 'pending' && myInvite.kind === 'request') L.cancelInvite(hostUid, me);

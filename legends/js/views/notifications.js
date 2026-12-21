@@ -22,6 +22,9 @@ const TYPES = {
   battle_invite:  { ico: 'battle', cls: 'battle', text: () => 'challenged you to a Live Battle', go: () => `/live/${store.get().user.uid}`, cat: 'live' },
   gift:           { ico: 'gift', cls: 'gift', text: n => `sent you ${giftById(n.giftId)?.name || 'a gift'} (${n.coins || ''} coins)`, go: n => n.postId ? `/post/${n.postId}` : '/insights?tab=gifts', cat: 'gifts' },
   live:           { ico: 'live', cls: 'live', text: () => 'is live now', go: n => `/live/${n.fromUid}`, cat: 'live' },
+  // THE DAILY FLAME: my own level-up with a creator (shown under the creator), and milestones in my community.
+  df_level:       { ico: 'flame', cls: 'flame', who: n => ({ name: n.creatorName, avatar: n.creatorAvatar }), text: n => `· you reached Daily Flame Level ${n.level} (${n.tier || 'Daily Flame'})`, go: n => `/legend/${n.creatorId}`, cat: 'live' },
+  df_milestone:   { ico: 'flame', cls: 'flame', text: n => `reached Daily Flame Level ${n.level} (${n.tier || 'Daily Flame'}) in your community`, go: () => '/insights?tab=dailyflame', cat: 'live' },
 };
 const FILTERS = [['all', 'All'], ['flames', 'Flames'], ['legends', 'Legends'], ['comments', 'Comments'], ['messages', 'Messages'], ['live', 'Live & Battles'], ['gifts', 'Gifts']];
 
@@ -46,9 +49,10 @@ export function render(root) {
     if (!shown.length) return mount(list, empty({ icon: 'bell', title: 'You\'re all caught up', text: 'Flames, new Legends, comments, gifts and invites will show up here.' }));
     mount(list, ...shown.map(n => {
       const T = TYPES[n.type];
+      const who = T.who ? T.who(n) : { name: n.fromName, avatar: n.fromAvatar };
       return h(`div.notif${n.read ? '' : '.unread'}`, { 'data-notif': n.type, onclick: () => { if (!n.read) markRead(uid, n.id).catch(() => {}); navigate(T.go(n)); } },
-        h('div.n-ico', avatar({ displayName: n.fromName, avatar: n.fromAvatar }, 'md'), h(`span.n-type.${T.cls}`, raw(icon(T.ico, 12)))),
-        h('div.n-body', h('b', n.fromName || 'A Legend'), ' ', T.text(n), h('div.n-time', timeAgo(n.ts))),
+        h('div.n-ico', avatar({ displayName: who.name, avatar: who.avatar }, 'md'), h(`span.n-type.${T.cls}`, raw(icon(T.ico, 12)))),
+        h('div.n-body', h('b', who.name || 'A Legend'), ' ', T.text(n), h('div.n-time', timeAgo(n.ts))),
         n.type === 'follow' ? followButton(n.fromUid, { size: 'xs' }) : n.thumb ? h('img.n-thumb', { src: safeUrl(n.thumb), alt: '' }) : null,
         h('button.icon-btn', { 'aria-label': 'Remove notification', style: { width: '30px', height: '30px' }, onclick: e => { e.stopPropagation(); deleteNotification(uid, n.id).catch(() => {}); } }, raw(icon('close', 14))));
     }));

@@ -1,7 +1,8 @@
 /**
  * notifications.js — notifications/{uid}/items
  * types: flame, daily_flame, follow, message, comment, mention, live_invite,
- *        battle_invite, gift, cohost_request, live
+ *        battle_invite, gift, cohost_request, live,
+ *        df_level (my own Daily Flame level-up), df_milestone (a viewer hit a milestone in my community)
  */
 import { db } from '../core/firebase.js';
 import {
@@ -22,6 +23,18 @@ export async function notify(toUid, type, payload = {}) {
       read: false, ts: serverTimestamp(), ...payload,
     });
   } catch (e) { console.warn('[notify] failed', type, e.code || e.message); }
+}
+
+/** A notification to myself, e.g. my own Daily Flame level-up (kept in my notification history). */
+export async function notifySelf(type, payload = {}) {
+  const { user, profile } = store.get();
+  if (!user) return;
+  try {
+    await addDoc(collection(db, COL.notifications, user.uid, 'items'), {
+      type, fromUid: user.uid, fromName: profile?.displayName || 'You', fromAvatar: profile?.avatar || '',
+      read: false, ts: serverTimestamp(), ...payload,
+    });
+  } catch (e) { console.warn('[notify] self failed', type, e.code || e.message); }
 }
 
 export function watchNotifications(uid, cb, max = 60) {

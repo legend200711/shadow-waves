@@ -42,6 +42,8 @@ export const COL = {
   giftCatalog: 'giftCatalog',
   giftTx: 'giftTransactions',
   wallets: 'wallets',
+  dfCommunities: 'dailyFlameCommunities', // THE DAILY FLAME (live loyalty levels per creator)
+  siteSettings: 'siteSettings',
 };
 
 export const APP = {

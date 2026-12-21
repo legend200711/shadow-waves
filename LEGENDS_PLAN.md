@@ -74,6 +74,11 @@ Search, Messages and Notifications sit in the top bar.
 | `battles/{id}` | two hosts, status, startsAt/endsAt, scoreA/B, winner | hosts; flame points by viewers (bounded); gift points by backend |
 | `giftCatalog`, `wallets`, `giftTransactions`, `creatorEarnings` | existing monetisation collections | backend only |
 | `reports` | user, post, live, message reports | any signed-in user |
+| `dailyFlameCommunities/{creatorId}/members/{viewerId}` | THE DAILY FLAME: one viewer's progression with one creator (xp, level, streak, bestStreak, lastDay, total …) | that viewer, one Daily Flame per UTC day, validated by the rules (section 6) |
+| `…/members/{viewerId}/claims/{day}` | XP history: one record per Daily Flame (award, streak, XP and level before/after) | that viewer, in the same transaction |
+| `…/members/{viewerId}/rewards/{rewardId}` | unlocked rewards with the time they were earned | that viewer, only when earned |
+| `dailyFlameCommunities/{creatorId}/levelUps/{viewerId}_{level}` | level history | that viewer, in the same transaction |
+| `siteSettings/dailyFlame` | optional Daily Flame configuration (XP table, awards, rewards, pause switch) | founder only |
 
 ## 4. Daily Flame of Shadows (signature reaction)
 * **Flame**: tap to ignite or extinguish a blue shadow flame on any post. One per user per post. Counts toward `flames`.
@@ -89,13 +94,117 @@ Search, Messages and Notifications sit in the top bar.
 * Six seats: host plus up to 5 guests. The host invites; the viewer accepts or rejects. Viewers can also request a seat and the host approves. The host can remove a guest or force-mute their mic. Hosts can mute viewers in chat and delete messages. The layout adapts to 1–6 tiles.
 * Battles: a host challenges another live host. The opponent accepts, then a 5-second countdown starts a timed battle (default 3 min, rules allow 30 s–10 min). Both rooms show a split screen of the two hosts. Score = flame taps (1 pt each, rate-bounded) + gift coin value (written by the backend). The winner is announced and the result is kept in battle history on both Legend Files.
 
-## 6. What requires backend configuration (cannot be done from code)
+## 6. THE DAILY FLAME (60-level LIVE loyalty system)
+
+THE DAILY FLAME is a loyalty system that belongs to each creator. It runs inside the creator's live. It is not a battle,
+competition or leaderboard: it never touches battle scores, gifts, coins or wallets. It is also
+separate from the post reaction "Daily Flame of Shadows" (section 4), which is unchanged.
+
+**How it works**
+* In every live, viewers and co-hosts have a Daily Flame button. It is an animated electric-blue flame with a progress ring and their level with this creator. A dot means today's Daily Flame is ready; a check means it is sent.
+* The button opens the Daily Flame panel, which shows:
+  * the creator's name, username and picture;
+  * the viewer's level crest, title, XP and a progress bar;
+  * whether today's Daily Flame is sent, and if so, the countdown to the next one (in local time and 00:00 UTC);
+  * the current and best streak, total Daily Flames and the first day;
+  * the unlocked badge, the next reward and the Level 60 goal;
+  * a Rewards tab (every reward, locked or unlocked) and a History tab (level-ups and XP received).
+* Each viewer can send **one free Daily Flame per creator per day**, while the creator is live. The viewer sees a confirmation animation and, on a new level, a level-up celebration. Levels 10, 20, 30, 40 and 50 get milestone animations; Level 60 has its own legend celebration.
+* Everyone in the live sees:
+  * a chat line ("X sent their Daily Flame" or "X reached Level N · title");
+  * the flame arriving (with the sender's unlocked effect);
+  * a "reached Level N" banner.
+* Viewers with the chat badge show their level next to their name in that creator's chat, and their unlocked name colour.
+* The creator has a community button in the live (with today's count) and **Insights → Daily Flame**. Both show members, Daily Flames today, highest level and longest active streak, with four lists:
+  * Activity;
+  * Top levels;
+  * Streaks;
+  * recent Level-ups.
+* Notifications:
+  * `df_level` to the viewer on every level-up;
+  * `df_milestone` to the creator when a viewer reaches 10/20/30/40/50/60.
+
+**Daily reset policy.** Every Legend's day is the UTC calendar day: `day = floor(server time / 86,400,000 ms)`, so everyone resets at
+00:00 UTC (shown in each viewer's local time). The rules use the server clock (`request.time`) and the app uses the
+Realtime Database server-clock offset, so device clocks and time zones can't change the day.
+
+**XP and the 60 levels.** A Daily Flame is worth 10 XP, plus 1 XP for each day of streak beyond the first. The bonus is capped at +10, so a Daily Flame is worth at most 20 XP.
+The XP needed from level L to L+1 is `round(10 + 2(L−1) + 0.05(L−1)²)`. That gives a curve that gets steeper at higher levels
+(`LEVEL_XP` in `legends/shared/daily-flame.js`, mirrored in the rules). With a perfect streak:
+
+| Levels | Title | Total XP | XP per level | Reached on (perfect streak) |
+|---|---|---|---|---|
+| 1–10 | Flame Starter | 0 → 171 | 10–29 | day 0 – day 12 |
+| 11–20 | Rising Flame | 203 → 635 | 32–62 | day 13 – day 35 |
+| 21–30 | Flame Keeper | 701 → 1,484 | 66–105 | day 38 – day 77 |
+| 31–40 | Shadow Flame | 1,594 → 2,818 | 110–158 | day 83 – day 144 |
+| 41–50 | Legendary Flame | 2,982 → 4,737 | 164–221 | day 152 – day 240 |
+| 51–59 | Eternal Flame | 4,965 → 7,047 | 228–286 | day 251 – day 356 |
+| 60 | LEGEND OF THE FLAME | 7,341 | 294 | day 370 |
+
+Level 60 is the maximum: XP keeps counting, but the level stays 60 and the rules refuse 61. A level is never taken away,
+even if the table is changed later.
+
+**Streaks.** A streak continues when a viewer sends on the next UTC day after their last one. If they miss a day, the next Daily Flame starts a new
+streak of 1. `bestStreak` keeps the historical best. A day is counted once (the claim id is the day number). Streaks, like
+levels, are separate for every creator.
+
+**Rewards (cosmetic, recognition only).**
+
+| Level | Rewards |
+|---|---|
+| 1 | Flame Starter badge |
+| 3 | LIVE chat badge (level chip in that creator's chat) |
+| 6 / 18 / 28 / 38 / 48 / 58 | name colours: electric, cyan glow, neon, shadow violet, legendary gold, holographic |
+| 10 / 20 / 30 / 40 / 50 | milestone celebrations seen by the whole live |
+| 11 / 21 / 31 / 41 / 51 | Rising, Keeper, Shadow, Legendary and Eternal Flame badges |
+| 15 / 35 / 55 | animated Daily Flame effects: Ember Burst, Shadow Blaze, Eternal Inferno |
+| 25 / 45 | Keeper frame, Legendary frame (profile picture frames) |
+| 60 | LEGEND OF THE FLAME badge, Legend crown frame, Legend of the Flame celebration |
+
+Streak achievements: Spark (3 days), Week of Flame (7), Unbroken (14), Month of Flame (30), Devoted (60), Hundred Flames (100), Year of Flame (365).
+
+**Configuration (no code change needed).** You can create `siteSettings/dailyFlame` in the Firebase console. It is optional; without it the defaults above apply. It accepts these fields:
+* `enabled` (false pauses sending)
+* `baseXp`, `streakBonusXp`, `streakBonusCap`
+* `levelXp`: exactly 60 increasing numbers starting at 0
+* `rewards`: a list of `{ id, type, name, desc, color | fx | frame, enabled }`
+
+The rules read the same document, so the server enforces the new values at once. A reward's id says what unlocks it:
+`L25-…` means level 25 and `S7-…` means a 7-day best streak. That is why new rewards need no rules change. `enabled: false` hides a built-in reward.
+Reward types the UI draws: `badge`, `chat-badge`, `name-color` (`color` or `"holo"`), `effect` (`fx`: ember, shadow, eternal),
+`frame` (`frame`: keeper, legendary, legend), `milestone`, `streak`.
+
+**Server-side validation.** Firestore security rules check every claim. One transaction writes:
+* the member doc;
+* `claims/{today}`;
+* any level-up record;
+* any new reward records (up to 6);
+* the optional chat line.
+
+The rules require all of the following:
+* The writer is the viewer: signed in, not anonymous, and not the creator.
+* The creator's room is `live`, and the creator hasn't blocked the viewer.
+* The new `lastDay` is today's server day and the previous one was earlier.
+* `streak`, `bestStreak`, `total`, `xp` and `level` are exactly what the formula gives.
+* `lastAt` is the request time, and `claims/{today}` exists once the write completes.
+
+Level-up, reward and chat-line records are accepted only if they match the member doc written in the same request.
+Two requests at the same moment can't both succeed: the second transaction sees today's claim and is refused. This was tested with 5 simultaneous
+requests: exactly one succeeded. Chat messages may carry `dfLevel` only if it equals the sender's real level with that host.
+
+**Privacy.** A member's progression, claims and rewards can be read only by that viewer and that creator. A level-up can be read by the creator and that viewer.
+No one else can list a creator's community. Member records hold only public profile fields (name, username, picture), never email.
+No composite indexes are needed (all queries use one field).
+
+## 7. What requires backend configuration (cannot be done from code)
 | Feature | Needs |
 |---|---|
 | Live video | Deploy the Realtime Database rules (`database-wave.rules.json`, adds `legendsMesh`). Optional: Cloudflare TURN secrets `TURN_KEY_ID` / `TURN_KEY_API_TOKEN` on the Worker so phones on strict networks can connect |
 | Gifts | Worker secrets `WAVE_SA_CLIENT_EMAIL`/`WAVE_SA_PRIVATE_KEY` (already used by the social bridge) and a Worker redeploy. Coins are bought through the existing external PayPal worker |
 | Video upload | Existing R2 multipart path in the Worker (already deployed); DM videos use it too. Photos (posts, avatars, covers, thumbnails, DM images) go to R2 via the Worker's authenticated `POST /legends/upload` (images only, 10 MB, stored under `legends/{folder}/{uid}/`) and are served by the Worker's GET route. Needs the Worker's `BUCKET` R2 binding; Firebase Storage is not used in production |
 | Gift kill switch (optional) | Create `platformSettings/gifts` with `enabled: false` to pause gifting; per-gift price/enable overrides go in `giftCatalog/{giftId}` |
+| THE DAILY FLAME | Publish the updated `firestore-wave.rules` (Firebase console → Firestore → Rules). Until then the app says the Daily Flame isn't set up yet instead of pretending to work. Optional: `siteSettings/dailyFlame` (section 6). No Worker change, no new indexes |
 | Rules | `firebase deploy --only firestore:rules,storage,database --project shadow-nexus-wave` |
 | Indexes | `firebase deploy --only firestore:indexes --project shadow-nexus-wave` |
 
@@ -107,7 +216,7 @@ The new Worker code is in `legends/worker/legends-api.js` and is bundled into
 `LEGENDS_EMULATOR` must **never** be set on the deployed Worker: it switches token
 verification to the emulator's unsigned tokens.
 
-## 7. Testing
+## 8. Testing
 
 Everything below runs locally against emulators. No production data is touched.
 
@@ -124,8 +233,37 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
 * `legends/tests/e2e-live.cjs`: 7 browsers, phone-to-phone video: go live, viewers, signaling rules, rogue-publisher rejection, viewer capacity, chat, flames, gifts, 6-person stage (request + invites), moderation (force-mute stops audio on other phones), layout changes, battle with flames + gifts, winner, history, end live
 * `legends/tests/e2e-r2-upload.cjs`: image uploads to R2, generic upload/delete auth
 * `legends/tests/e2e-routes.cjs`: connections, insights, settings, DM policy, private account, block/unblock, search, notification filters, logout/login, auth guard
+* `legends/tests/daily-flame-rules.cjs`: THE DAILY FLAME against the real rules (84 checks). It covers:
+  * the XP table and award maths (and that the rules copy matches the app);
+  * once per creator per day;
+  * 5 simultaneous duplicates (exactly one succeeds);
+  * 6 viewers at once;
+  * independent creators;
+  * live / blocked / self checks;
+  * streaks (continue, reset, best, cap);
+  * every level 1→60;
+  * Level 60 cap;
+  * rewards;
+  * 14 tampering attempts;
+  * privacy;
+  * persistence after sign-out;
+  * configuration overrides.
+* `legends/tests/e2e-daily-flame.cjs`: THE DAILY FLAME in browsers (53 checks). It covers:
+  * the button and panel in a live;
+  * send, confirmation and level-up;
+  * the host's chat line, arrival, banner and community;
+  * a Level 10 milestone;
+  * chat badge and name colour;
+  * Rewards / History tabs;
+  * refusal of a second send;
+  * logout/login;
+  * notifications;
+  * Insights tab;
+  * privacy;
+  * live ended;
+  * chat, flames, gifts and battles still working.
 
-## 8. Known limitations
+## 9. Known limitations
 
 * Notifications are in-app (real-time badges and list); device push notifications are not wired up.
 * Buying coins goes through the existing external PayPal worker, which can't be run locally, so it was not exercised in tests. Gifting itself was tested with wallets seeded in the emulator.
@@ -134,5 +272,7 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
 * Live video is phone-to-phone: every co-host's phone uploads one stream per viewer. That is why video is capped at 12 viewers, and a full 6-person stage is heavy on phones. Tests run 7 browsers on one 4-core machine; with that much encoding at once a run occasionally misses a video.
 * Cloudflare TURN (`/legends/ice`) was not exercised: the test environment can't reach Cloudflare. Without TURN, phones on some strict networks can't connect.
 * The Worker's `/livekit-token` and `/legends/live/moderate` endpoints are no longer used by the app.
+* THE DAILY FLAME lives inside the LIVE room: the button and panel are in the live, and the rules check that the creator is live when a Daily Flame is sent. Outside a live, creators see their community in Insights → Daily Flame. Viewers see their progress the next time they join that creator's live.
+* Up to 6 reward records are written per Daily Flame (enough for any single level-up). If a configuration change unlocks more at once, the rest are recorded the next time the viewer opens the panel.
 * Private accounts hide the post grid and lists from non-followers and make new posts followers-only; there is no follow-request approval step.
 
