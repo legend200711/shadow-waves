@@ -577,45 +577,54 @@ async function verifyUploaderToken(env, idToken) {
   }
   return verifyFirebaseIdToken(idToken, WAVE_PROJECT_ID);
 }
+var FIREBASE_JWKS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
+var firebaseJwks = null;
+async function firebaseKey(kid) {
+  if (!firebaseJwks || firebaseJwks.exp < Date.now() || !firebaseJwks.keys.has(kid)) {
+    const r = await fetch(FIREBASE_JWKS_URL, { cf: { cacheTtl: 3600, cacheEverything: true } });
+    if (!r.ok) return null;
+    const { keys = [] } = await r.json();
+    const map = /* @__PURE__ */ new Map();
+    for (const k of keys) {
+      if (k.kty !== "RSA" || !k.kid) continue;
+      map.set(k.kid, await crypto.subtle.importKey(
+        "jwk",
+        { kty: "RSA", n: k.n, e: k.e, alg: "RS256", ext: true },
+        { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+        false,
+        ["verify"]
+      ));
+    }
+    firebaseJwks = { keys: map, exp: Date.now() + 3600 * 1e3 };
+  }
+  return firebaseJwks.keys.get(kid) || null;
+}
+var b64urlBytes = (s) => {
+  const b = s.replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(b + "===".slice((b.length + 3) % 4)), (c) => c.charCodeAt(0));
+};
+var b64urlJson = (s) => JSON.parse(new TextDecoder().decode(b64urlBytes(s)));
 async function verifyFirebaseIdToken(idToken, projectId) {
   try {
     const parts = (idToken || "").split(".");
     if (parts.length !== 3) return null;
-    const header = JSON.parse(atob(parts[0].replace(/-/g, "+").replace(/_/g, "/")));
-    const kid = header.kid;
-    if (!kid || header.alg !== "RS256") return null;
-    const keysResp = await fetch(
-      "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com",
-      { cf: { cacheTtl: 3600, cacheEverything: true } }
-    );
-    if (!keysResp.ok) return null;
-    const keys = await keysResp.json();
-    const certPem = keys[kid];
-    if (!certPem) return null;
-    const pemBody = certPem.replace(/-----BEGIN CERTIFICATE-----/, "").replace(/-----END CERTIFICATE-----/, "").replace(/\s+/g, "");
-    const certDer = Uint8Array.from(atob(pemBody), (c) => c.charCodeAt(0));
-    const cryptoKey = await crypto.subtle.importKey(
-      "spki",
-      certDer.buffer,
-      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-      false,
-      ["verify"]
-    );
-    const sigInput = `${parts[0]}.${parts[1]}`;
-    const sigB64 = parts[2].replace(/-/g, "+").replace(/_/g, "/");
-    const sigBuf = Uint8Array.from(atob(sigB64), (c) => c.charCodeAt(0));
+    const header = b64urlJson(parts[0]);
+    if (!header.kid || header.alg !== "RS256") return null;
+    const key = await firebaseKey(header.kid);
+    if (!key) return null;
     const valid = await crypto.subtle.verify(
       "RSASSA-PKCS1-v1_5",
-      cryptoKey,
-      sigBuf.buffer,
-      new TextEncoder().encode(sigInput)
+      key,
+      b64urlBytes(parts[2]),
+      new TextEncoder().encode(`${parts[0]}.${parts[1]}`)
     );
     if (!valid) return null;
-    const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
+    const payload = b64urlJson(parts[1]);
     const now = Math.floor(Date.now() / 1e3);
-    if (payload.exp < now) return null;
+    if (!(payload.exp > now)) return null;
     if (payload.iat > now + 300) return null;
     if (payload.aud !== projectId) return null;
+    if (payload.iss !== `https://securetoken.google.com/${projectId}`) return null;
     if (!payload.sub) return null;
     if (payload.firebase?.sign_in_provider === "anonymous") return null;
     return payload;
