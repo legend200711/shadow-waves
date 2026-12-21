@@ -22,12 +22,14 @@ import { fmtNum, fmtTimer } from '../core/format.js';
 import { mountBattle } from '../ui/battle-ui.js';
 import { mountStageBattle } from '../ui/stage-battle-ui.js';
 import * as SB from '../services/battle-session.js';
-import { layoutStage } from '../ui/stage-layout.js';
+import { layoutStage, arrange, LAYOUTS, layoutKey } from '../ui/stage-layout.js';
 import * as DFS from '../services/daily-flame.js';
 import * as DF from '../../shared/daily-flame.js';
 import { dailyFlameButton, openDailyFlamePanel, openCommunitySheet, levelChip, styleName, dfChatLine, flameArrival, levelUpBanner, flameSvg } from '../ui/daily-flame-ui.js';
 import { liveRecorder } from '../ui/replay-live.js';
 import { recBadge } from '../ui/replay-ui.js';
+
+const LAYOUT_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="11" height="18" rx="2"/><rect x="16" y="3" width="5" height="8" rx="1.5"/><rect x="16" y="13" width="5" height="8" rx="1.5"/></svg>';
 
 export async function render(root, { params }) {
   const hostUid = params.hostUid;
@@ -54,6 +56,10 @@ export async function render(root, { params }) {
     h('div.room-top', hostChip, viewersChip, giftsChip, h('div.grow'), topRight,
       h('button.round-btn', { 'aria-label': 'Leave live', 'data-leave': '1', onclick: leave }, raw(icon('close', 20)))),
     chatEl, tools, bar, overlay);
+  // Host only: the camera layout picker (preview on this phone, Apply syncs it to everyone).
+  const layoutTray = h('div.layout-tray', { 'data-layout-tray': '1', hidden: true });
+  wrap.insertBefore(layoutTray, overlay);
+  let previewLayout = null, trayOpen = false, prevSeats = 0, lastBox = null, trayKey = '';
   root.append(wrap);
 
   /* ── Live replay (host): records the stage on this phone, see ui/replay-live.js ── */
@@ -91,7 +97,14 @@ export async function render(root, { params }) {
     if ((r.battleId || null) !== (battleCtl?.id || null)) syncBattle(r.battleId, r.battleKind);
     stopBattleIfSideLeft();
     stage?.reconcile?.(); // seats changed → who may send video changed
-    paintStage(); paintBar();
+    if (isHost) {
+      // Co-hosting starts → offer the layouts; back to a solo live → put them away.
+      const n = Object.keys(r.seats).length;
+      if (!prevSeats && n) trayOpen = true;
+      if (!n) { trayOpen = false; previewLayout = null; }
+      prevSeats = n;
+    }
+    paintTray(); paintStage(); paintBar();
     recorder?.sync(r);
   }));
 
@@ -263,7 +276,12 @@ export async function render(root, { params }) {
     // A stage battle only re-orders and decorates the tiles (teams side by side); nobody's
     // connection changes. People on stage who aren't battling sit on the bench.
     const sb = battleCtl?.kind === 'stage' && battleCtl.active ? battleCtl : null;
-    const { main: people, bench, team } = sb ? sb.arrange(everyone) : { main: everyone, bench: [] };
+    // The host's layout (or their preview of one) when no battle is running; a battle keeps its
+    // team columns and the layout comes back when it ends. Changing it only moves tiles.
+    const lay = currentLayout();
+    let main = everyone;
+    if (!sb && lay.key === 'spotlight') { const spot = everyone.find(p => p.uid === lay.spot) || everyone[0]; main = [spot, ...everyone.filter(p => p !== spot)]; }
+    const { main: people, bench, team } = sb ? sb.arrange(everyone) : { main, bench: [] };
     const ordered = [...people, ...bench];
     stageEl.className = `stage n${ordered.length}${ordered.length > 1 ? ' fit' : ''}${sb ? ' battling' : ''}`;
     const pmap = new Map(participants.map(p => [p.identity, p]));
@@ -290,7 +308,8 @@ export async function render(root, { params }) {
       return tile;
     });
     mount(stageEl, ...tiles);
-    lastLayout = { tiles: tiles.slice(0, people.length), bench: tiles.slice(people.length), team };
+    stageEl.dataset.layout = sb ? 'battle' : lay.key;
+    lastLayout = { tiles: tiles.slice(0, people.length), bench: tiles.slice(people.length), team, layout: sb ? 'auto' : lay.key };
     relayout();
     if (videoNote && !participants.length && !people.length) {
       stageEl.appendChild(h('div', { style: { position: 'absolute', left: '12px', right: '12px', top: '45%', display: 'flex', justifyContent: 'center', pointerEvents: 'none' } },
@@ -305,10 +324,14 @@ export async function render(root, { params }) {
     layoutRaf = requestAnimationFrame(() => {
       if (!lastLayout || ended || !stageEl.classList.contains('fit')) { wrap.style.removeProperty('--chat-max'); wrap.style.removeProperty('--chat-w'); return; }
       const sbHud = battleCtl?.kind === 'stage' && battleCtl.active ? battleCtl.hud : null;
-      const { free, chatW, freeTop, right, left } = layoutStage(stageEl, lastLayout.tiles, {
-        bench: lastLayout.bench, team: lastLayout.team,
-        reserve: { top: [wrap.querySelector('.room-top'), sbHud], bottom: [bar], right: [tools], chat: chatEl },
+      const trayOn = !layoutTray.hidden;
+      wrap.style.setProperty('--tray-h', trayOn ? `${layoutTray.offsetHeight - 6}px` : '0px');
+      const { free, chatW, freeTop, right, left, box, aspect } = layoutStage(stageEl, lastLayout.tiles, {
+        bench: lastLayout.bench, team: lastLayout.team, layout: lastLayout.layout,
+        reserve: { top: [wrap.querySelector('.room-top'), sbHud], bottom: [bar, trayOn ? layoutTray : null], right: [tools], chat: chatEl },
       });
+      // The picker's thumbnails are drawn for this screen's real free area.
+      if (box) { const k = `${Math.round(box.w)}x${Math.round(box.h)}:${aspect}`; if (lastBox?.k !== k) { lastBox = { k, box, aspect }; if (trayOn) paintTray(); } }
       // Tall screens: the chat sits in the space left below the cameras.
       // Wide screens: it has its own column on the left, beside them.
       wrap.style.setProperty('--chat-max', chatW ? '62%' : `${Math.max(110, Math.round(free - 8))}px`);
@@ -359,6 +382,7 @@ export async function render(root, { params }) {
       rail.push(
         h('button.round-btn.df-host-btn', { 'aria-label': `Daily Flame community${dfToday ? ` (${dfToday} today)` : ''}`, 'data-df-community': '1', onclick: () => { dfSheet?.close(); dfSheet = openCommunitySheet(me); } }, raw(flameSvg(22)), dfToday ? h('span.badge.df-badge', String(dfToday)) : null),
         h('button.round-btn', { 'aria-label': 'Invite co-hosts', 'data-invite': '1', onclick: inviteSheet }, raw(icon('userPlus', 20)), pending ? h('span.badge', String(pending)) : null),
+        Object.keys(room?.seats || {}).length ? h(`button.round-btn${trayOpen ? '.lit' : ''}`, { 'aria-label': 'Camera layout', 'data-layout-btn': '1', onclick: () => { trayOpen = !trayOpen; if (!trayOpen) previewLayout = null; paintTray(); paintStage(); paintBar(); } }, raw(LAYOUT_ICON)) : null,
         h('button.round-btn', { 'aria-label': 'Battle', 'data-battle-btn': '1', onclick: battleSheet }, raw(icon('battle', 20)), incomingBattles.length ? h('span.badge', '!') : null),
         h('button.round-btn.off', { 'aria-label': 'End live', 'data-end-live': '1', onclick: endLive }, raw(icon('logout', 20))));
     } else if (role === 'guest') {
@@ -589,7 +613,7 @@ export async function render(root, { params }) {
     battleBanner?.remove();
     if (kind === 'stage') {
       battleCtl = mountStageBattle(battleLayer, { battleId: id, me, isHost,
-        onChange: () => { stopBattleIfSideLeft(); paintStage(); paintBar(); },
+        onChange: () => { stopBattleIfSideLeft(); paintTray(); paintStage(); paintBar(); },
         onGift: person => openGiftPanel({ uid: person.uid, name: person.name, displayName: person.name, avatar: person.avatar }, { type: 'battle', id: hostUid, battleId: id }),
         onRematch: b => SB.rematch(b, stagePeople()),
       });
@@ -619,6 +643,54 @@ export async function render(root, { params }) {
     sb.stopping = true;
     SB.cancelStageBattle(b.id).then(() => toast('Battle ended: not enough people left on stage. Co-hosting carries on.'))
       .catch(e => { sb.stopping = false; toast(errMsg(e), { type: 'error' }); });
+  }
+  /* ── Camera layouts (host) ── */
+  const currentLayout = () => ({ key: layoutKey(previewLayout ? previewLayout.key : room?.layout), spot: previewLayout ? previewLayout.spot : room?.spotlight || null });
+  const layoutLabel = k => LAYOUTS.find(l => l.key === k)?.label || 'Auto';
+  /** A small drawing of a layout for the people on stage now, on this screen's shape. */
+  function layoutThumb(key, n) {
+    const b = lastBox?.box || { w: 360, h: 480 }, aspect = lastBox?.aspect || 3 / 4;
+    const { tiles } = arrange(n, { x: 0, y: 0, w: b.w, h: b.h, centerY: !!b.centerY }, aspect, { layout: key });
+    return `<svg viewBox="0 0 ${Math.round(b.w)} ${Math.round(b.h)}" width="46" height="46" preserveAspectRatio="xMidYMid meet" aria-hidden="true">`
+      + `<rect x="0" y="0" width="${Math.round(b.w)}" height="${Math.round(b.h)}" rx="18" class="lt-bg"/>`
+      + tiles.map((t, i) => `<rect x="${t.left}" y="${t.top}" width="${t.width}" height="${t.height}" rx="10" class="${i === 0 && key === 'spotlight' ? 'lt-big' : 'lt-cam'}"/>`).join('') + '</svg>';
+  }
+  function paintTray() {
+    const n = room ? Math.min(APP.maxSeats, 1 + Object.keys(room.seats).length) : 1;
+    const duel = battleCtl?.kind === 'duel' && battleCtl.active;
+    const show = isHost && trayOpen && n >= 2 && room?.status === 'live' && !duel;
+    const wasHidden = layoutTray.hidden;
+    layoutTray.hidden = !show;
+    if (!show) { trayKey = ''; mount(layoutTray); if (!wasHidden) relayout(); return; }
+    const battling = battleCtl?.kind === 'stage' && battleCtl.active;
+    const applied = layoutKey(room.layout), cur = currentLayout(), spotNow = cur.spot || hostUid;
+    // Redraw only when something it shows changed (not on every flame / viewer count), so a
+    // tap never lands on a button that is being replaced.
+    const key = JSON.stringify([n, battling, applied, room.spotlight, previewLayout, lastBox?.k, stagePeople().map(p => p.uid + p.name)]);
+    if (key === trayKey) return;
+    trayKey = key;
+    const repaint = () => { paintTray(); paintStage(); };
+    const same = p => p.key === applied && (p.key !== 'spotlight' || (p.spot || hostUid) === (room.spotlight || hostUid));
+    const preview = p => { previewLayout = same(p) ? null : p; repaint(); };
+    mount(layoutTray,
+      h('div.lt-head', h('b', 'Camera layout'),
+        h('span.tiny.muted.truncate', { 'data-layout-note': '1' }, battling ? 'Battle on: teams stay side by side until it ends.' : previewLayout ? 'Preview: only you see this until you apply it.' : `${n} on stage · everyone sees the layout you apply`),
+        h('div.grow'),
+        h('button.lt-x', { 'aria-label': 'Close layouts', 'data-layout-close': '1', onclick: () => { trayOpen = false; previewLayout = null; repaint(); paintBar(); } }, raw(icon('close', 16)))),
+      h('div.lt-row', LAYOUTS.map(l => h(`button.lt-opt${l.key === applied ? '.on' : ''}${previewLayout?.key === l.key ? '.preview' : ''}`,
+        { type: 'button', 'data-layout-pick': l.key, title: l.hint, disabled: battling, onclick: () => preview({ key: l.key, spot: l.key === 'spotlight' ? spotNow : null }) },
+        raw(layoutThumb(l.key, n)), h('span', l.label)))),
+      cur.key === 'spotlight' && !battling ? h('div.lt-spot', h('span.tiny.muted', 'Big camera:'),
+        stagePeople().map(p => h(`button.chip${spotNow === p.uid ? '.on' : ''}`, { type: 'button', 'data-spot-pick': p.uid, onclick: () => preview({ key: 'spotlight', spot: p.uid }) }, p.name))) : null,
+      previewLayout ? h('div.lt-actions',
+        h('button.btn.btn-sm', { 'data-layout-cancel': '1', onclick: () => { previewLayout = null; repaint(); } }, 'Cancel'),
+        h('button.btn.btn-sm.btn-primary', { 'data-layout-apply': '1', onclick: async e => {
+          const p = previewLayout; e.currentTarget.disabled = true;
+          try { await L.setLayout(hostUid, p.key, p.key === 'spotlight' ? p.spot || hostUid : null); previewLayout = null; toast(`Layout: ${layoutLabel(p.key)}`); }
+          catch (x) { toast(errMsg(x), { type: 'error' }); }
+          repaint();
+        } }, `Apply ${layoutLabel(previewLayout.key)}`)) : null);
+    relayout();
   }
   const endCurrentBattle = () => (room?.battleKind === 'stage' ? SB.cancelStageBattle(room.battleId) : B.cancelBattle(room.battleId));
   /** Gifts to someone battling on this stage count for them while the battle runs. */

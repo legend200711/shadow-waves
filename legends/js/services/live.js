@@ -34,6 +34,10 @@ export function normalizeRoom(id, d = {}) {
     mutedUids: d.mutedUids || [],
     battleId: d.battleId || null,
     battleKind: d.battleId ? (d.battleKind || 'duel') : null, // 'stage' (people on this stage) | 'duel' (another live)
+    // Camera layout picked by the host (ui/stage-layout.js LAYOUTS), the same on every screen;
+    // spotlight: who is big in the Spotlight layout (null = the host).
+    layout: typeof d.layout === 'string' ? d.layout : 'auto',
+    spotlight: typeof d.spotlight === 'string' ? d.spotlight : null,
     startedAt: d.startedAt || d.createdAt || null,
     thumbnail: d.thumbnail || '',
     heartbeatAt: d.heartbeatAt || 0,
@@ -77,7 +81,7 @@ export async function startRoom({ title, category, recordReplay = false }) {
     title: t, titleLower: t.toLowerCase(), category: category || 'Just Chatting',
     engine: 'livekit', roomName: roomNameFor(user.uid),
     status: 'live', isLive: true, viewers: 0, flames: 0, likes: 0, heartbeatAt: Date.now(),
-    seats: {}, mutedUids: [], battleId: null, battleKind: null, recordReplay: !!recordReplay, recording: null,
+    seats: {}, mutedUids: [], battleId: null, battleKind: null, layout: 'auto', spotlight: null, recordReplay: !!recordReplay, recording: null,
     startedAt: serverTimestamp(), createdAt: serverTimestamp(),
   });
   await updateDoc(doc(db, COL.users, user.uid), { isLive: true }).catch(() => {});
@@ -194,6 +198,8 @@ export async function seatGuest(hostUid, guest, room) {
   await deleteDoc(doc(db, COL.liveRooms, hostUid, 'invites', guest.uid)).catch(() => {});
   await systemLine(hostUid, `${guest.name} joined the stage`);
 }
+/** Host picks the camera layout; only the room doc changes, so no connection is touched. */
+export const setLayout = (hostUid, layout, spotlight = null) => updateDoc(roomRef(hostUid), { layout, spotlight });
 export const unseatGuest = (hostUid, uid) => updateDoc(roomRef(hostUid), { [`seats.${uid}`]: deleteField() });
 export const setGuestForceMute = (hostUid, uid, v) => updateDoc(roomRef(hostUid), { [`seats.${uid}.forceMuted`]: v });
 /** A guest leaves the stage voluntarily. */
