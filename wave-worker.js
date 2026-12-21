@@ -27,6 +27,8 @@
  *   POST /livekit-room  — LiveKit room management (ID token required, own room only)
  *   POST /livekit-token — LiveKit JWT token (legends/worker/legends-api.js)
  *   POST /legends/gift, /legends/live/moderate — LEGENDS endpoints (legends-api.js)
+ *   POST /legends/media/* — LEGENDS live replays and clips (legends/worker/media-api.js); their files
+ *        (legends/replays/…, legends/clips/…) are served only to those allowed to watch them
  *
  * Security:
  *   - Origin whitelist (ALLOWED_ORIGINS — Wave domains only)
@@ -36,7 +38,7 @@
  *   - Security response headers on every response
  */
 
-import { handleLegends, handleLiveKitToken as handleLegendsLiveKitToken } from './legends/worker/legends-api.js';
+import { handleLegends, handleLiveKitToken as handleLegendsLiveKitToken, checkMediaAccess, isProtectedMediaKey } from './legends/worker/legends-api.js';
 
 const MAX_SIZE_IMAGE = 10   * 1024 * 1024;        // 10 MB  — images
 const MAX_SIZE_VIDEO = 2048 * 1024 * 1024;        // 2 GB   — video (matches UI limit)
@@ -83,7 +85,9 @@ function corsHeaders(origin) {
   return {
     'Access-Control-Allow-Origin':  allowed,
     'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-User-UID, Upload-Offset, Upload-Length, Tus-Resumable',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-User-UID, Upload-Offset, Upload-Length, Tus-Resumable, Range',
+    // Content-Range lets the app read a byte range of a video (clip cutting, seeking).
+    'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges, ETag',
     'Access-Control-Max-Age':       '86400',
     'Vary':                         'Origin',
   };
@@ -475,6 +479,7 @@ async function handleMpuPresign(request, env, cors, sec) {
   const key        = (body.key        || '').replace(/\.\./g, '');
   const r2UploadId =  body.r2UploadId || '';
   const partNumber = parseInt(body.partNumber || '0', 10);
+  if (isLegendsMediaKey(key)) return legendsMediaOnly(cors, sec);
 
   if (!key || !r2UploadId || partNumber < 1 || partNumber > 10000) {
     return new Response(JSON.stringify({ error: 'key, r2UploadId, and partNumber (1–10000) are required' }), {
@@ -565,6 +570,15 @@ async function handleMpuPresign(request, env, cors, sec) {
   });
 }
 
+// LEGENDS replay/clip uploads go through /legends/media/* (which checks the uploader's ID token);
+// these older routes take no token, so they must never touch those files.
+const isLegendsMediaKey = key => /^legends\//.test(key || '');
+function legendsMediaOnly(cors, sec) {
+  return new Response(JSON.stringify({ error: 'Use /legends/media/* for LEGENDS uploads' }), {
+    status: 403, headers: mergeHeaders(cors, sec, { 'Content-Type': 'application/json' })
+  });
+}
+
 async function handleMpuPart(request, env, cors, sec) {
   if (request.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Method not allowed' }), {
@@ -576,6 +590,7 @@ async function handleMpuPart(request, env, cors, sec) {
   const key        = decodeURIComponent(url.searchParams.get('key')        || '').replace(/\.\./g, '');
   const r2UploadId = url.searchParams.get('r2UploadId') || '';
   const partNumber = parseInt(url.searchParams.get('partNumber') || '0', 10);
+  if (isLegendsMediaKey(key)) return legendsMediaOnly(cors, sec);
 
   if (!key || !r2UploadId || partNumber < 1 || partNumber > 10000) {
     return new Response(JSON.stringify({ error: 'key, r2UploadId, and partNumber (1-10000) are required' }), {
@@ -622,6 +637,7 @@ async function handleMpuComplete(request, env, cors, sec) {
   const key        = (body.key        || '').replace(/\.\./g, '');
   const r2UploadId =  body.r2UploadId || '';
   const parts      =  body.parts;     // [{ partNumber, etag }, ...]
+  if (isLegendsMediaKey(key)) return legendsMediaOnly(cors, sec);
 
   if (!key || !r2UploadId || !Array.isArray(parts) || parts.length === 0) {
     return new Response(JSON.stringify({ error: 'key, r2UploadId, and parts[] are required' }), {
@@ -662,6 +678,7 @@ async function handleMpuAbort(request, env, cors, sec) {
 
   const key        = (body.key        || '').replace(/\.\./g, '');
   const r2UploadId =  body.r2UploadId || '';
+  if (isLegendsMediaKey(key)) return legendsMediaOnly(cors, sec);
   if (!key || !r2UploadId) {
     return new Response(JSON.stringify({ error: 'key and r2UploadId are required' }), {
       status: 400, headers: mergeHeaders(cors, sec, { 'Content-Type': 'application/json' })
@@ -768,6 +785,7 @@ async function handleUploadComplete(request, env, cors, sec) {
   let   fileType    = fd.get('fileType')    || 'application/octet-stream';
   const fileSize    = parseInt(fd.get('fileSize') || '0', 10);
 
+  if (isLegendsMediaKey(finalKey)) return legendsMediaOnly(cors, sec);
   if (!uploadId || !finalKey || !userUid || totalChunks < 1) {
     return new Response(JSON.stringify({ error: 'uploadId, key, uid, and totalChunks are required' }), {
       status: 400, headers: mergeHeaders(cors, sec, { 'Content-Type': 'application/json' })
@@ -1734,6 +1752,34 @@ async function _mintFirebaseCustomToken(serviceAccountEmail, privateKeyPem, uid,
   return `${sigInput}.${b64url(sigBuffer)}`;
 }
 
+// ── Byte ranges ────────────────────────────────────────────────────────────────
+// One range per request (bytes=a-b, bytes=a-, bytes=-n); anything else is answered with the
+// whole file, which HTTP allows.
+function parseRange(header) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec((header || '').trim());
+  if (!m || (m[1] === '' && m[2] === '')) return null;
+  if (m[1] === '') return { suffix: Number(m[2]) };
+  const offset = Number(m[1]);
+  if (m[2] === '') return { offset };
+  const last = Number(m[2]);
+  return last < offset ? null : { offset, length: last - offset + 1 };
+}
+/** The bytes a range covers in an object of `size` bytes: { start, end } (inclusive), or null. */
+function rangeSpan(range, size) {
+  if (range.suffix != null) return range.suffix > 0 && size > 0 ? { start: Math.max(0, size - range.suffix), end: size - 1 } : null;
+  if (range.offset >= size) return null;
+  return { start: range.offset, end: range.length != null ? Math.min(size - 1, range.offset + range.length - 1) : size - 1 };
+}
+/** R2 get, for a range clamped to the object (R2 refuses ranges that start past the end). */
+async function getObject(env, key, range) {
+  if (!range) return env.BUCKET.get(key);
+  const head = await env.BUCKET.head(key);
+  if (!head) return null;
+  const span = rangeSpan(range, head.size);
+  if (!span) return head; // answered with 416 by the caller
+  return env.BUCKET.get(key, { range: { offset: span.start, length: span.end - span.start + 1 } });
+}
+
 // Context handed to the LEGENDS endpoints (legends/worker/legends-api.js).
 function legendsCtx(cors, sec) {
   return { cors, sec, projectId: WAVE_PROJECT_ID, verifyIdToken: verifyFirebaseIdToken, signLiveKitJwt };
@@ -1948,8 +1994,8 @@ export default {
       }
     }
 
-    // ── GET: serve a file from R2 (CDN delivery) ──────────────────────────────
-    if (request.method === 'GET') {
+    // ── GET / HEAD: serve a file from R2 (CDN delivery), with byte ranges ───────
+    if (request.method === 'GET' || request.method === 'HEAD') {
       const key = url.pathname.slice(1);
       if (!key) {
         return new Response('Shadow Nexus Wave Worker — OK ⚡', {
@@ -1959,24 +2005,42 @@ export default {
       }
 
       try {
-        const obj = await env.BUCKET.get(key);
+        // LEGENDS replays and clips: only for those allowed to watch them (signed link, or public).
+        const isProtected = isProtectedMediaKey(key);
+        if (isProtected) {
+          const refused = await checkMediaAccess(request, env, key, legendsCtx(cors, sec));
+          if (refused) return refused;
+        }
+        // Range: bytes=… lets players seek without downloading the whole file.
+        const range = request.method === 'GET' ? parseRange(request.headers.get('Range')) : null;
+        const obj = request.method === 'HEAD' ? await env.BUCKET.head(key) : await getObject(env, key, range);
         if (!obj) {
           return new Response('Not found', {
             status: 404,
             headers: mergeHeaders(cors, sec)
           });
         }
+        const span = range ? rangeSpan(range, obj.size) : null;
+        if (range && !span) {
+          return new Response(null, { status: 416, headers: mergeHeaders(cors, sec, { 'Content-Range': `bytes */${obj.size}` }) });
+        }
 
         const headers = new Headers(mergeHeaders(cors, sec));
         headers.set('Content-Type', obj.httpMetadata?.contentType || 'application/octet-stream');
-        // Long-lived immutable cache for media files (files are content-addressed)
-        headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+        // Long-lived immutable cache for media files (files are content-addressed). Replays and
+        // clips can turn private or be deleted, so they are only cached by the viewer's browser.
+        headers.set('Cache-Control', isProtected ? 'private, max-age=600' : 'public, max-age=31536000, immutable');
         headers.set('Accept-Ranges', 'bytes');
         if (obj.httpEtag) headers.set('ETag', obj.httpEtag);
         // Bot protection hint (actual blocking via Cloudflare Bot Management)
         headers.set('X-Robots-Tag', 'noindex, nofollow');
-
-        return new Response(obj.body, { status: 200, headers });
+        if (span) {
+          headers.set('Content-Range', `bytes ${span.start}-${span.end}/${obj.size}`);
+          headers.set('Content-Length', String(span.end - span.start + 1));
+          return new Response(obj.body, { status: 206, headers });
+        }
+        if (Number.isFinite(obj.size)) headers.set('Content-Length', String(obj.size));
+        return new Response(request.method === 'HEAD' ? null : obj.body, { status: 200, headers });
       } catch (e) {
         return new Response(JSON.stringify({ error: 'Fetch error: ' + e.message }), {
           status: 500,

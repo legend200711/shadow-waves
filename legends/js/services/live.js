@@ -36,6 +36,10 @@ export function normalizeRoom(id, d = {}) {
     startedAt: d.startedAt || d.createdAt || null,
     thumbnail: d.thumbnail || '',
     heartbeatAt: d.heartbeatAt || 0,
+    // Live replays: whether the host chose to record, and the recording's state right now
+    // ({ state: 'on' | 'paused' } while recording, else null) for the REC badge everyone sees.
+    recordReplay: !!d.recordReplay,
+    recording: d.recording && (d.recording.state === 'on' || d.recording.state === 'paused') ? { state: d.recording.state } : null,
   };
 }
 /** A Legends room (engine "livekit" is the historical marker for in-app rooms) whose host stopped sending heartbeats (crash / lost network). */
@@ -55,7 +59,7 @@ export function watchRoom(hostUid, cb) {
     e => { console.error('[live] room', e); cb(null, e); });
 }
 
-export async function startRoom({ title, category }) {
+export async function startRoom({ title, category, recordReplay = false }) {
   const { user, profile } = store.get();
   const t = (title || '').trim().slice(0, 80) || `${profile.displayName} is live`;
   await setDoc(roomRef(user.uid), {
@@ -63,15 +67,21 @@ export async function startRoom({ title, category }) {
     title: t, titleLower: t.toLowerCase(), category: category || 'Just Chatting',
     engine: 'livekit', roomName: roomNameFor(user.uid),
     status: 'live', isLive: true, viewers: 0, flames: 0, likes: 0, heartbeatAt: Date.now(),
-    seats: {}, mutedUids: [], battleId: null,
+    seats: {}, mutedUids: [], battleId: null, recordReplay: !!recordReplay, recording: null,
     startedAt: serverTimestamp(), createdAt: serverTimestamp(),
   });
   await updateDoc(doc(db, COL.users, user.uid), { isLive: true }).catch(() => {});
   await systemLine(user.uid, `${profile.displayName} started the live`);
   return user.uid;
 }
+/**
+ * The host shows everyone whether this live is being recorded (state 'on' | 'paused' | null).
+ * record (optional) changes whether the live records itself (e.g. when the room screen reopens).
+ */
+export const setRecordingState = (hostUid, state, { record } = {}) =>
+  updateDoc(roomRef(hostUid), { recording: state ? { state, at: Date.now() } : null, ...(record === undefined ? {} : { recordReplay: !!record }) }).catch(() => {});
 export async function endRoom(hostUid) {
-  await updateDoc(roomRef(hostUid), { status: 'ended', isLive: false, endedAt: serverTimestamp(), seats: {}, battleId: null }).catch(() => {});
+  await updateDoc(roomRef(hostUid), { status: 'ended', isLive: false, endedAt: serverTimestamp(), seats: {}, battleId: null, recording: null }).catch(() => {});
   await updateDoc(doc(db, COL.users, hostUid), { isLive: false }).catch(() => {});
 }
 

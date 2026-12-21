@@ -5,6 +5,9 @@ import { navigate } from '../core/router.js';
 import { startRoom } from '../services/live.js';
 import { LIVE_CATEGORIES } from '../core/config.js';
 import { toast, errMsg } from '../ui/toast.js';
+import { toggle } from '../ui/components.js';
+import { replaySettings, saveReplaySettings } from '../services/replays.js';
+import { recordingSupported } from '../media/stage-recorder.js';
 
 export async function render(root) {
   let stream = null, cat = LIVE_CATEGORIES[0];
@@ -15,9 +18,16 @@ export async function render(root) {
   const paintChips = () => mount(chips, ...LIVE_CATEGORIES.map(c => h(`button.chip${c === cat ? '.active' : ''}`, { onclick: () => { cat = c; paintChips(); } }, c)));
   paintChips();
   const goBtn = h('button.btn.btn-live.btn-block', { 'data-start-live': '1' }, raw(icon('live', 18)), 'Go Live');
+  // Live replay: recorded on this phone and saved to the Legend File when the live ends.
+  const canRecord = recordingSupported();
+  let record = canRecord && replaySettings().record !== false;
+  const recordRow = h('div.ls-record', { 'data-record-row': '1' }, raw(icon('record', 18)),
+    h('div.grow', h('div.small', { style: { fontWeight: 700 } }, 'Record a replay'),
+      h('div.tiny.muted', canRecord ? 'Saved when the live ends — you choose who can watch it.' : 'This browser can\'t record lives.')),
+    canRecord ? toggle(record, v => { record = v; saveReplaySettings({ record: v }).catch(() => {}); }, 'Record a replay') : null);
   root.append(h('div.live-setup', video,
     h('div.room-top', h('button.round-btn', { 'aria-label': 'Close', onclick: () => navigate('/create') }, raw(icon('close', 20))), h('div.grow'), h('span.pill.pill-dark', 'PREVIEW')),
-    h('div.ls-panel', h('div', h('h2.display', { style: { fontSize: '18px', marginBottom: '10px' } }, 'Go Live'), title, chips, status, h('div', { style: { height: '10px' } }), goBtn,
+    h('div.ls-panel', h('div', h('h2.display', { style: { fontSize: '18px', marginBottom: '10px' } }, 'Go Live'), title, chips, recordRow, status, h('div', { style: { height: '10px' } }), goBtn,
       h('p.tiny.muted', { style: { textAlign: 'center', marginTop: '10px' } }, 'Once live, invite up to five co-hosts or challenge another live Legend to a battle.')))));
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: true });
@@ -29,7 +39,7 @@ export async function render(root) {
     goBtn.disabled = true; goBtn.textContent = 'Starting…';
     try {
       stream?.getTracks().forEach(t => t.stop()); stream = null;
-      const id = await startRoom({ title: title.value, category: cat });
+      const id = await startRoom({ title: title.value, category: cat, recordReplay: record });
       navigate(`/live/${id}`, { replace: true });
     } catch (e) { toast(errMsg(e), { type: 'error' }); goBtn.disabled = false; goBtn.textContent = 'Go Live'; }
   });

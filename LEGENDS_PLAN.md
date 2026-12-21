@@ -257,7 +257,88 @@ Each TEST ledger record holds:
 The tester sees these records in Insights → Gifts → "TEST gifts". They are listed apart from real
 gifts and are never counted in any coin total.
 
-## 8. What requires backend configuration (cannot be done from code)
+## 8. Live replays and clips (Funny moments)
+
+**What the existing infrastructure could do.** Lives are phone-to-phone WebRTC (no media
+server), so nothing in the cloud ever sees the video and nothing records it. The only
+video storage is the Worker's R2 bucket (the existing multipart upload path). Recording is
+therefore done on the host's phone and uploaded to R2 through the Worker:
+
+* **Recording** (`legends/js/media/stage-recorder.js`, `legends/js/services/replay-recorder.js`).
+  A canvas draws the live stage as viewers see it: the host, the co-host tiles, the battle bar
+  and names, with avatars for cameras that are off. A Web Audio mixer mixes the host's mic,
+  the co-hosts and a battle opponent. MediaRecorder encodes VP8/Opus WebM in 2 s chunks with
+  a key frame every 2 s. Chunks go to IndexedDB first (`legends-replays`), so a crash, a reload
+  or a dead battery doesn't lose the recording. Finished 8 MiB parts upload to R2 *during*
+  the live, so only the last part is left when it ends.
+* **Seekable file** (`legends/js/media/webm.js`). MediaRecorder WebM has no duration and no
+  index, so it can't be seeked. When the live ends, the phone rebuilds the header (Duration,
+  SeekHead) and appends a Cues index; space for the header is reserved up front, so parts
+  already uploaded never change. The result was checked with ffprobe/ffmpeg: it decodes and
+  seeks.
+* **Saving.** When the live ends the host chooses a title, who can watch (everyone, Legends
+  only, only me) and whether viewers may clip. If they close the app instead, the replay is
+  kept **private**. Unfinished uploads resume the next time LEGENDS opens on that device. A
+  "Saving replay" chip shows progress and offers retry after a failure.
+* **Clips** (`legends/js/media/clipper.js`, `#/clip/:id`). The editor reads the replay's index
+  with byte ranges and cuts the chosen range by copying frames, with no re-encode; a clip
+  starts at the key frame at or before the chosen start. Clips are up to 60 s and highlights
+  up to 10 min. If a file can't be copied (for example an MP4), the editor re-encodes that part
+  in the browser instead.
+* **Storage and access** (`legends/worker/media-api.js`). Files live at
+  `legends/replays/{uid}/{id}.webm` and `legends/clips/{uid}/{id}.webm`; only their owner can
+  upload there. The Worker serves them with byte ranges (for seeking) only when:
+  * the video is published and public right now (it checks Firestore as an anonymous visitor
+    and remembers the answer for 5 s); or
+  * the link carries an HMAC signature from `POST /legends/media/url`. That endpoint reads the
+    video with the caller's own ID token, so the Firestore rules decide who gets a link: the
+    creator, followers for "Legends only", the host for a clip of their live, and moderators.
+  Links last 2 hours, and the app asks for a new one when a link expires mid-playback. Deleting
+  goes through `POST /legends/media/delete`, which removes the file and the post.
+
+**Data.** Replays and clips are documents in the existing `videos` collection, so comments,
+flames, shares, views, reports and Legend Files work on them as on any post:
+* `kind: 'replay'`, with `status` recording | processing | published | failed and
+  `replay: { clipPolicy: off | approval | open, liveStartedAt, liveEndedAt, cohosts, upload }`.
+* `kind: 'clip'`, with `status` published | pending | rejected,
+  `moment` funny | gaming | unexpected | music | community, and
+  `clip: { replayId, hostId, hostName, hostUsername, start, end, highlight, by }`, which drives
+  the credit ("Clipped from @host's live") and the link back to the replay at that moment.
+* The room document gains `recordReplay` and `recording` (on or paused; viewers see a REC badge).
+* `users.replaySettings` holds `{ record, visibility, viewerClips }`.
+
+**Rules.**
+* A viewer can only clip a published, public replay whose host allows it and hasn't blocked them.
+* Under "approval" the clip is created `pending`, and only the host can approve or reject it.
+* The host can always remove clips of their live.
+* Replays never enter the Home feed. Published public clips do, and they also appear in
+  LIVE FEED → Moments.
+
+**Where it shows.**
+* Go Live: a "Record this live" switch.
+* Live room: REC badge, and Record / Pause / Stop & save in the host's menu.
+* `#/replay/:id`: player, flames, comments, gifts, share, Clip, and settings for the owner.
+* `#/clip/:id`: the clip editor.
+* LIVE FEED: tabs Live / Moments (Popular, Funny, Gaming, Unexpected, Music, Community) /
+  Replays.
+* `#/moments`: the full-screen clip reel.
+* Legend File: Replays tab.
+* `#/replays`: replays, clip requests, clips of my lives, my clips.
+* Settings → Live replays & clips.
+* Notifications: clip requests, new clips, approved, rejected.
+
+**Deploy.**
+1. Publish `firestore-wave.rules`.
+2. Create the new `videos` indexes in `firestore-wave.indexes.json`. Until they exist, the lists
+   load through the on-device fallback.
+3. Redeploy the Worker (push to `main` with Workers Builds, or paste
+   `legends/worker/dist/wave-worker.bundle.js`).
+
+Optional: a `MEDIA_URL_SECRET` Worker secret for the link signatures. Without it, a key derived
+from `WAVE_SA_PRIVATE_KEY` is used. With neither, public videos still play and private ones
+can't be watched (the app says so).
+
+## 9. What requires backend configuration (cannot be done from code)
 | Feature | Needs |
 |---|---|
 | Live video | Deploy the Realtime Database rules (`database-wave.rules.json`, adds `legendsMesh`). Optional: Cloudflare TURN secrets `TURN_KEY_ID` / `TURN_KEY_API_TOKEN` on the Worker so phones on strict networks can connect |
@@ -265,6 +346,7 @@ gifts and are never counted in any coin total.
 | Video upload | Existing R2 multipart path in the Worker (already deployed); DM videos use it too. Photos (posts, avatars, covers, thumbnails, DM images) go to R2 via the Worker's authenticated `POST /legends/upload` (images only, 10 MB, stored under `legends/{folder}/{uid}/`) and are served by the Worker's GET route. Needs the Worker's `BUCKET` R2 binding; Firebase Storage is not used in production |
 | Gift kill switch (optional) | Create `platformSettings/gifts` with `enabled: false` to pause gifting; per-gift price/enable overrides go in `giftCatalog/{giftId}` |
 | TEST coins | Publish the updated `firestore-wave.rules` and redeploy the Worker. Then grant an account in the Firebase console (section 7). `platformSettings/gifts.testCoinsEnabled: false` switches TEST coins off |
+| Live replays & clips | Publish `firestore-wave.rules`, create the new `videos` indexes, redeploy the Worker (it needs its `BUCKET` R2 binding). Optional `MEDIA_URL_SECRET` (section 8) |
 | THE DAILY FLAME | Publish the updated `firestore-wave.rules` (Firebase console → Firestore → Rules). Until then the app says the Daily Flame isn't set up yet instead of pretending to work. Optional: `siteSettings/dailyFlame` (section 6). No Worker change, no new indexes |
 | Rules | `firebase deploy --only firestore:rules,storage,database --project shadow-nexus-wave` |
 | Indexes | `firebase deploy --only firestore:indexes --project shadow-nexus-wave`. Without a command line: Firebase console → Firestore → Indexes → Composite → Create index, one per entry in `firestore-wave.indexes.json`. Until an index exists, the screens that need it still work: the app reads the same data without the server ordering and sorts it on the device (`legends/js/core/index-fallback.js`), and the browser console names the missing index with a link that creates it. Only very long lists (hundreds of conversations, followers, gifts or battles) need the index to be complete and fully in order |
@@ -290,7 +372,7 @@ reached, keys already trusted keep working. (Google's
 X.509 certificate list can't be used: Cloudflare's Web Crypto rejects a certificate as an
 SPKI key, which once made every signed-in call answer 401.)
 
-## 9. Testing
+## 10. Testing
 
 Everything below runs locally against emulators. No production data is touched.
 
@@ -324,6 +406,36 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
   * a normal viewer's paid gift unchanged;
   * the TEST history in Insights, kept apart from real gifts;
   * the host's "TEST gift (no coins)" notifications.
+* `legends/tests/webm-engine.cjs`: the replay file engine with real Chrome recordings (57 checks). It covers:
+  * stream indexing;
+  * the seekable rebuild (ffprobe duration, Cues, decode, seek);
+  * equal-size parts;
+  * crash recovery from stored chunks;
+  * clip cutting (key frame start, range, own index, decode).
+* `legends/tests/api-replays.cjs`: the Worker media API and the `videos` rules (89 checks). It covers:
+  * uploads into one's own folder only;
+  * equal parts;
+  * signed links (tampering, expiry, other files);
+  * byte ranges and CORS;
+  * public, followers-only and private serving;
+  * a replay made private closing within seconds;
+  * clip permissions, approval and deletes.
+* `legends/tests/e2e-replays.cjs`: live replays and clips in browsers (92 checks). It covers:
+  * recording a live with a co-host, with parts uploading during the live;
+  * an upload failure and its retries;
+  * pause and resume;
+  * the save sheet;
+  * a stored file that ffmpeg decodes and seeks;
+  * replay playback, flames and views;
+  * a viewer clip sent for approval, approved and notified;
+  * Moments sections and the reel credit;
+  * the host's own highlight;
+  * clips off, and open clipping;
+  * private replays refused to others;
+  * deleting;
+  * a live without recording;
+  * crash recovery;
+  * a failed save retried from the chip.
 * `legends/tests/verify-id-token.cjs`: the Worker's ID token check on its own, in Node, with locally signed tokens (13 checks; no emulator)
 * `legends/tests/worker-prod-auth.cjs`: the Worker as deployed: production mode, inside workerd, with RS256-signed ID tokens and a local stand-in for Google's keys and OAuth (42 checks, about 2 minutes). It covers:
   * a correctly signed token sending TEST and paid gifts, getting ICE servers, uploading through both photo routes and deleting its own file;
@@ -366,7 +478,7 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
   * live ended;
   * chat, flames, gifts and battles still working.
 
-## 10. Known limitations
+## 11. Known limitations
 
 * Notifications are in-app (real-time badges and list); device push notifications are not wired up.
 * Buying coins goes through the existing external PayPal worker, which can't be run locally, so it was not exercised in tests. Gifting itself was tested with wallets seeded in the emulator.
@@ -379,4 +491,13 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
 * Up to 6 reward records are written per Daily Flame (enough for any single level-up). If a configuration change unlocks more at once, the rest are recorded the next time the viewer opens the panel.
 * Private accounts hide the post grid and lists from non-followers and make new posts followers-only; there is no follow-request approval step.
 * Without the LEGENDS composite indexes, lists are sorted on the device from what one read returns (up to 300 conversations, gifts or battles; one page of followers or posts). Longer lists need the indexes to be complete and in order across pages.
-
+* Live replays are recorded on the host's phone, so their quality follows that phone: one 540p
+  (portrait) video of the stage at about 1 Mbit/s plus 64 kbit/s audio. A recording is capped at 6 hours. A
+  replay's upload must finish within 7 days, or R2 drops the unfinished upload and the app marks the replay as not saved.
+* Safari records MP4, which can't be indexed on the phone: its replays play and download, but
+  clips of them are re-encoded in the browser (slower) and seeking depends on the browser.
+* A replay or clip made private stops playing from its plain link within about 5 seconds. A
+  signed link (given only to people allowed to watch it) works until it expires, at most 2 hours
+  later. Thumbnails of replays and clips are ordinary public images.
+* Each play of a public replay or clip costs the Worker one anonymous Firestore read every
+  5 seconds at most per Worker instance.

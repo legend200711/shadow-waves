@@ -14,6 +14,8 @@ import { reportSheet } from '../ui/post-actions.js';
 import { openGiftPanel } from '../ui/gifts-ui.js';
 import { fmtNum, timeAgo } from '../core/format.js';
 import { toast, errMsg } from '../ui/toast.js';
+import { userReplays } from '../services/replays.js';
+import { replayCard } from '../ui/replay-ui.js';
 
 export async function render(root, { params, query }) {
   const me = store.get().user.uid;
@@ -85,7 +87,7 @@ export async function render(root, { params, query }) {
   }
 
   function paintTabs() {
-    mount(tabsEl, ...[['videos', 'Videos'], ['photos', 'Photos'], ['notes', 'Notes'], ['battles', 'Battles']].map(([t, l]) =>
+    mount(tabsEl, ...[['videos', 'Videos'], ['photos', 'Photos'], ['notes', 'Notes'], ['replays', 'Replays'], ['battles', 'Battles']].map(([t, l]) =>
       h(`button.tab${t === tab ? '.active' : ''}`, { role: 'tab', 'data-tab': t, onclick: () => { tab = t; history.replaceState(null, '', `#/legend/${uid}?tab=${t}`); paintTabs(); loadTab(); } }, l)));
   }
 
@@ -97,6 +99,7 @@ export async function render(root, { params, query }) {
     if (!canSeeContent()) return mount(content, empty({ icon: 'lock', title: 'This Legend File is private', text: `Follow ${user.displayName} to see their posts.` }));
     mount(content, loader());
     if (tab === 'battles') return loadBattles(myGen);
+    if (tab === 'replays') return loadReplays(myGen);
     const type = { videos: 'video', photos: 'photo', notes: 'text' }[tab];
     const grid = h('div.grid3'), sentinel = h('div', { style: { height: '1px' } });
     let cursor = null, done = false, busy = false, shown = 0;
@@ -106,7 +109,8 @@ export async function render(root, { params, query }) {
         const r = await userPosts(uid, { cursor, max: 30 });
         if (myGen !== loadGen) return;
         cursor = r.cursor; done = r.done;
-        const items = r.posts.filter(p => p.mediaType === type);
+        // Live replays have their own tab; clips waiting for approval (or not approved) aren't shown.
+        const items = r.posts.filter(p => p.mediaType === type && p.kind !== 'replay' && (p.kind !== 'clip' || p.status === 'published'));
         items.forEach(p => grid.appendChild(postTile(p))); shown += items.length;
         if (!shown && done) mount(content, empty({ icon: type === 'video' ? 'video' : type === 'photo' ? 'image' : 'edit', title: mine ? `Share your first ${type === 'text' ? 'note' : type}` : `No ${tab} yet`, action: mine ? h('button.btn.btn-primary', { onclick: () => navigate(`/create/${type}`) }, 'Create') : null }));
         else if (shown < 9 && !done) { busy = false; return more(); }
@@ -116,6 +120,27 @@ export async function render(root, { params, query }) {
     await more();
     if (myGen !== loadGen) return;
     if (shown) { mount(content, grid, sentinel); stopScroll = infiniteScroll(sentinel, more); }
+  }
+
+  async function loadReplays(myGen) {
+    const grid = h('div.live-grid'), sentinel = h('div', { style: { height: '1px' } });
+    let cursor = null, done = false, busy = false, shown = 0;
+    const head = mine ? h('div.row.between', { style: { marginBottom: '10px' } }, h('span.small.muted', 'Only you see replays that are private or still saving.'),
+      h('button.btn.btn-xs', { 'data-manage-replays': '1', onclick: () => navigate('/replays') }, raw(icon('film', 14)), 'Replays & clips')) : null;
+    const more = async () => {
+      if (busy || done) return; busy = true;
+      try {
+        const r = await userReplays(uid, { cursor });
+        if (myGen !== loadGen) return;
+        cursor = r.cursor; done = r.done;
+        r.items.forEach(x => grid.appendChild(replayCard(x))); shown += r.items.length;
+        if (!shown && done) mount(content, head, empty({ icon: 'replay', title: mine ? 'No replays yet' : 'No replays yet', text: mine ? 'Go live with "Record a replay" on, and your live is saved here when it ends.' : `${user.displayName}'s saved lives will show up here.`, action: mine ? h('button.btn.btn-live', { onclick: () => navigate('/go-live') }, 'Go Live') : null }));
+      } catch (e) { console.error(e); mount(content, empty({ icon: 'shield', title: 'Couldn\'t load replays', text: errMsg(e) })); done = true; }
+      busy = false;
+    };
+    await more();
+    if (myGen !== loadGen) return;
+    if (shown) { mount(content, head, grid, sentinel); if (!done) stopScroll = infiniteScroll(sentinel, more); }
   }
 
   async function loadBattles(myGen) {

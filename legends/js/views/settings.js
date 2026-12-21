@@ -9,6 +9,7 @@ import { listBlocked, unblock } from '../services/social.js';
 import { pageHeader, toggle, userRow, loader, empty } from '../ui/components.js';
 import { openSheet, confirmSheet } from '../ui/sheet.js';
 import { toast, errMsg } from '../ui/toast.js';
+import { replaySettingsRows } from '../ui/replay-ui.js';
 
 export async function render(root) {
   const p = store.get().profile, user = store.get().user;
@@ -42,6 +43,10 @@ export async function render(root) {
     h('div.set-group',
       row('chart', 'Insights', 'Flames, Daily Flames and gifts', null, () => navigate('/insights')),
       row('coin', 'Gifts & coins', 'Wallet and gift history', null, () => navigate('/insights?tab=gifts'))),
+    h('div.label', 'Live replays & clips'),
+    h('div.set-group', { 'data-replay-settings': '1' },
+      ...replaySettingsRows(),
+      row('film', 'Replays & clips', 'Your replays, clip requests to approve, clips of your lives', null, () => navigate('/replays'))),
     h('div.label', 'Session'),
     h('div.set-group',
       row('logout', 'Sign out', 'You can sign back in anytime', null, async () => {

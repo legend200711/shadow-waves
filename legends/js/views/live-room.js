@@ -22,6 +22,8 @@ import { mountBattle } from '../ui/battle-ui.js';
 import * as DFS from '../services/daily-flame.js';
 import * as DF from '../../shared/daily-flame.js';
 import { dailyFlameButton, openDailyFlamePanel, openCommunitySheet, levelChip, styleName, dfChatLine, flameArrival, levelUpBanner, flameSvg } from '../ui/daily-flame-ui.js';
+import { liveRecorder } from '../ui/replay-live.js';
+import { recBadge } from '../ui/replay-ui.js';
 
 export async function render(root, { params }) {
   const hostUid = params.hostUid;
@@ -50,6 +52,14 @@ export async function render(root, { params }) {
     chatEl, tools, bar, overlay);
   root.append(wrap);
 
+  /* ── Live replay (host): records the stage on this phone, see ui/replay-live.js ── */
+  const recorder = isHost ? liveRecorder({
+    root: wrap, hostUid, getRoom: () => room,
+    // My microphone, every co-host who can be heard, and a battle opponent.
+    getAudioTracks: () => [stage?.local?.audio, ...participants.filter(p => !p.isLocal && p.audio).map(p => p.audio.mediaStreamTrack), ...(battleCtl?.audioTracks?.() || [])].filter(Boolean),
+    onChange: () => { if (room && !ended) paintHost(); },
+  }) : null;
+
   let seenGift = new Set(), seenDf = new Set(), firstChat = true, lastMsgs = [], chatSince = null;
   // The chat collection is per host and outlives a broadcast: only show this live's lines.
   const ms = t => (t && typeof t.toMillis === 'function' ? t.toMillis() : null);
@@ -76,6 +86,7 @@ export async function render(root, { params }) {
     if ((r.battleId || null) !== (battleCtl?.id || null)) syncBattle(r.battleId);
     stage?.reconcile?.(); // seats changed → who may send video changed
     paintStage(); paintBar();
+    recorder?.sync(r);
   }));
 
   /* ── Host heartbeat: rooms without one for 3 min are treated as ended ── */
@@ -242,17 +253,22 @@ export async function render(root, { params }) {
     const pmap = new Map(participants.map(p => [p.identity, p]));
     mount(stageEl, ...people.map((person, i) => {
       const p = pmap.get(person.uid);
-      const tile = h(`div.tile-live${p?.speaking ? '.speaking' : ''}`, { 'data-seat': person.uid, 'data-slot': String(person.host ? 0 : person.slot) });
+      // data-rec*: what the host's live replay recording draws (media/stage-recorder.js).
+      const tile = h(`div.tile-live${p?.speaking ? '.speaking' : ''}`, { 'data-seat': person.uid, 'data-slot': String(person.host ? 0 : person.slot), 'data-rec': 'bg', 'data-rec-fill': '#081329' });
       if (p?.video) attachVideo(tile, p.video, p.isLocal);
-      else tile.appendChild(h('div.tl-ph', h('div.col.gap-sm', { style: { alignItems: 'center' } }, avatar({ displayName: person.name, avatar: person.avatar }, people.length > 2 ? 'lg' : 'xl', { ring: true }),
-        h('span.tiny.muted', !p ? (videoNote && person.uid === hostUid ? videoNote : (person.host ? 'Connecting…' : 'Joining stage…')) : p.camOn ? 'Loading video…' : 'Camera off'))));
+      else {
+        const av = avatar({ displayName: person.name, avatar: person.avatar }, people.length > 2 ? 'lg' : 'xl', { ring: true });
+        Object.assign((av.querySelector('.av') || av).dataset, { rec: '', recFill: '#1a3a6e' });
+        tile.appendChild(h('div.tl-ph', h('div.col.gap-sm', { style: { alignItems: 'center' } }, av,
+          h('span.tiny.muted', { 'data-rec': '' }, !p ? (videoNote && person.uid === hostUid ? videoNote : (person.host ? 'Connecting…' : 'Joining stage…')) : p.camOn ? 'Loading video…' : 'Camera off'))));
+      }
       const q = p?.quality === 'poor' ? 'poor' : p?.quality === 'lost' ? 'lost' : '';
       if (!person.host) tile.append(h('span.tl-slot', `P${person.slot + 1}`));
       tile.append(
         h('div.tl-status', p && !p.micOn ? h('span.warn', { title: 'Microphone off' }, raw(icon('micOff', 14))) : null,
           p && !p.camOn ? h('span.warn', { title: 'Camera off' }, raw(icon('camOff', 14))) : null,
           h('span', { title: `Connection: ${p?.quality || 'connecting'}` }, h(`i.q-dot${q ? '.' + q : ''}${p ? '' : '.poor'}`))),
-        h('div.tl-name', person.host ? h('span.tl-host', raw(icon('crown', 13))) : null, h('span.truncate', person.name), person.uid === me ? h('span.muted', ' (you)') : null));
+        h('div.tl-name', { 'data-rec': '' }, person.host ? h('span.tl-host', raw(icon('crown', 13))) : null, h('span.truncate', person.name), person.uid === me ? h('span.muted', ' (you)') : null));
       if (isHost && !person.host) tile.appendChild(h('button.tl-manage', { 'aria-label': `Manage ${person.name}`, 'data-manage': person.uid, onclick: () => manageGuest(person) }, raw(icon('more', 18))));
       return tile;
     }));
@@ -268,7 +284,8 @@ export async function render(root, { params }) {
       h('div', { style: { minWidth: 0, cursor: 'pointer' }, onclick: () => isHost || navigate(`/legend/${hostUid}`) },
         h('div.hc-name.truncate', room.hostName), h('div.hc-sub.truncate', room.title)),
       !isHost ? followButton(hostUid, { size: 'xs' }) : null);
-    mount(topRight, h('span.pill.pill-live', 'LIVE'), h('span.pill.pill-dark', { 'data-room-flames': '1' }, raw(icon('flame', 12)), fmtNum(room.flames)));
+    const rec = isHost ? (recorder?.recording ? (recorder.session.state === 'paused' ? 'paused' : 'on') : null) : room.recording?.state || null;
+    mount(topRight, recBadge(rec), h('span.pill.pill-live', 'LIVE'), h('span.pill.pill-dark', { 'data-room-flames': '1' }, raw(icon('flame', 12)), fmtNum(room.flames)));
   }
 
   /* ── Bottom bar per role ── */
@@ -434,6 +451,7 @@ export async function render(root, { params }) {
   function moreMenu() {
     actionSheet('Live', [
       { label: 'Share live', icon: 'share', onClick: async () => { const url = `${location.origin}${location.pathname}#/live/${hostUid}`; try { navigator.share ? await navigator.share({ title: room.title, url }) : (await navigator.clipboard.writeText(url), toast('Link copied.')); } catch {} } },
+      ...(recorder ? recorder.menuItems() : []),
       !isHost && { label: `View ${room.hostName}'s Legend File`, icon: 'legend', onClick: () => navigate(`/legend/${hostUid}`) },
       !isHost && { label: 'Report live', icon: 'flag', danger: true, onClick: () => reportSheet({ type: 'live', targetId: hostUid, targetUid: hostUid, title: 'Report live' }) },
     ]);
@@ -497,6 +515,7 @@ export async function render(root, { params }) {
   /* ── End / leave ── */
   function showEnded(r) {
     if (ended) return; ended = true;
+    recorder?.close({ sheet: true });
     stage?.disconnect(); battleCtl?.destroy();
     mount(overlay, h('div.room-ended', h('div.col.gap', { style: { alignItems: 'center' } },
       r && r.engine && r.engine !== 'livekit' ? null : avatar({ displayName: r?.hostName || 'Legend', avatar: r?.hostAvatar }, 'xl', { ring: true }),
@@ -506,6 +525,7 @@ export async function render(root, { params }) {
   }
   async function endLive() {
     if (!(await confirmSheet({ title: 'End your live?', message: 'Everyone on stage and watching will be disconnected.', confirm: 'End live', danger: true }))) return;
+    recorder?.close({ sheet: true }); // the save sheet stays open on the next screen
     if (room?.battleId) await B.cancelBattle(room.battleId).catch(() => {});
     await L.endRoom(hostUid);
     navigate(`/legend/${me}`, { replace: true });
@@ -518,7 +538,8 @@ export async function render(root, { params }) {
 
   paintBar();
   return () => {
-    // A host leaving the room screen ends the broadcast.
+    // A host leaving the room screen ends the broadcast (and its recording, offering to save it).
+    recorder?.close({ sheet: true });
     if (isHost && room?.status === 'live' && !ended) { if (room.battleId) B.cancelBattle(room.battleId).catch(() => {}); L.endRoom(hostUid); }
     cleanups.forEach(f => { try { f(); } catch {} });
     dfSheet?.close();

@@ -6,6 +6,7 @@
  *   POST /legends/live/moderate{ idToken, action: 'mute'|'remove', targetUid } → { ok }
  *   POST /legends/upload       multipart { file, folder, idToken } → { url, key }   (images → R2)
  *   POST /legends/ice          { idToken } → { iceServers, turn }  (STUN, + Cloudflare TURN if configured)
+ *   POST /legends/media/*      live replays and clips: uploads, signed links, delete (media-api.js)
  *
  * Security model
  *   • Every call needs a Firebase ID token (verified with Google's public keys).
@@ -32,6 +33,7 @@
  * Never set LEGENDS_EMULATOR on a deployed Worker.
  */
 import { GIFTS, CREATOR_PCT } from '../shared/gift-catalog.js';
+import { handleMedia, checkMediaAccess as mediaAccess, isProtectedMediaKey } from './media-api.js';
 
 const json = (c, status, body) => new Response(JSON.stringify(body), {
   status, headers: { ...c.cors, ...c.sec, 'Content-Type': 'application/json' },
@@ -435,6 +437,12 @@ async function handleIce(request, env, c) {
   }
 }
 
+/* ═══════════════ Replays & clips (media-api.js) ═══════════════ */
+const MEDIA_HELPERS = { json, verify, getAsUser, fs, dbRoot, apiBase, decFields, isEmu };
+export { isProtectedMediaKey };
+/** For wave-worker.js's GET route: null when legends/replays|clips/… may be served, else the refusal. */
+export const checkMediaAccess = (request, env, key, c) => mediaAccess(request, env, key, c, MEDIA_HELPERS);
+
 /**
  * Router for /legends/* paths. Returns null when the path is not ours.
  * c = { cors, sec, projectId, verifyIdToken(idToken, projectId), signLiveKitJwt(key, secret, payload) }
@@ -451,6 +459,7 @@ export async function handleLegends(request, env, c) {
     if (path === '/legends/live/moderate') return await handleModerate(request, env, c);
     if (path === '/legends/upload') return await handleUpload(request, env, c);
     if (path === '/legends/ice') return await handleIce(request, env, c);
+    if (path.startsWith('/legends/media/')) return await handleMedia(request, env, c, MEDIA_HELPERS);
   } catch (e) {
     console.error('[legends]', path, e.message, e.detail || '');
     return json(c, e.status === 500 ? 500 : 502, { error: 'server_error', message: e.message });
