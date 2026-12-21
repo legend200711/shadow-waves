@@ -13,6 +13,7 @@ import { detectCapabilities, describeCapabilities } from './engine/capabilities.
 import { StudioRecorder, MAX_RECORDING_MS } from './engine/recorder.js';
 import { guessKeyColor, rgbToHex, KEY_PRESETS } from './engine/keying.js';
 import { loadSettings, saveSettings } from './settings.js';
+import { putRecording } from './handoff.js';
 import { icon } from './icons.js';
 
 /* ── tiny DOM helper (text children are always text, never HTML) ── */
@@ -49,11 +50,13 @@ const fmtBytes = b => b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.m
 
 /* ── state ── */
 const TEST = new URLSearchParams(location.search).has('test');
-const RETURN = new URLSearchParams(location.search).get('return') === 'go-live';
+const QS = new URLSearchParams(location.search);
+const RETURN = QS.get('return') === 'go-live';
+const FROM_POST = QS.get('return') === 'post'; // opened from the video post composer
 const caps = detectCapabilities();
 const saved = loadSettings();
 const ui = {
-  view: 'live',            // live | record
+  view: QS.get('mode') === 'record' || FROM_POST ? 'record' : 'live', // live | record
   tab: 'effect',           // effect | background | adjust | camera
   bgTab: 'library',
   facing: 'user', deviceId: saved.deviceId, quality: saved.quality,
@@ -131,7 +134,9 @@ document.body.append(h('div.app',
     viewSeg,
     h('div.top-chips', rendererChip,
       h('span.chip.chip-iso', { title: 'Your look is saved on this device and used when you go live on Legends. Video is processed on this device only.' }, 'USED IN YOUR LIVES'),
-      h('a.btn.primary.done-btn', { href: '../../#/go-live', 'data-done': '1' }, I('check', 16), RETURN ? 'Done' : 'Go Live'))),
+      FROM_POST
+        ? h('a.btn.primary.done-btn', { href: '../../#/create/video', 'data-done': '1' }, I('check', 16), 'Back to post')
+        : h('a.btn.primary.done-btn', { href: '../../#/go-live', 'data-done': '1' }, I('check', 16), RETURN ? 'Done' : 'Go Live'))),
   h('main.main', h('div.stage-col', stage, actionBar), panel),
   h('div#toasts'),
   h('video#pipVideo', { muted: true, playsInline: true, 'aria-hidden': 'true' })));
@@ -558,6 +563,20 @@ async function stopRecording() {
   } catch (e) { toast('Recording failed: ' + e.message, 'error'); }
   paintActions(); paintTools();
 }
+/** Hands the recording to the Legends video composer on this device; the creator adds a caption and posts there. */
+async function postToFeed(btn) {
+  const res = ui.result; if (!res) return;
+  btn.disabled = true;
+  try {
+    await putRecording({ file: res.file, durationMs: res.durationMs });
+    persistNow();
+    location.href = '../../#/create/video?studio=1';
+  } catch (e) {
+    btn.disabled = false;
+    toast('Couldn\'t pass the video to the post screen. Download it and select it there instead.', 'error');
+    console.warn('[studio] hand-off', e);
+  }
+}
 function discardResult() { if (ui.result) URL.revokeObjectURL(ui.result.url); ui.result = null; paintActions(); }
 
 function paintActions() {
@@ -590,7 +609,7 @@ function paintActions() {
         h('div.ab-btns',
           h('a.btn.primary', { href: res.url, download: res.file.name, 'data-download': '1' }, I('download', 16), 'Download'),
           h('button.btn.ghost', { type: 'button', onclick: discardResult }, I('retry', 16), 'Retake'),
-          h('button.btn.ghost', { type: 'button', disabled: true, title: 'Connects to the Legends feed after approval.' }, I('upload', 16), 'Post to feed', h('small', 'after approval'))))));
+          h('button.btn.live', { type: 'button', 'data-post': '1', title: 'Add a caption and post it to your Legends feed.', onclick: e => postToFeed(e.currentTarget) }, I('upload', 16), 'Post to feed')))));
     return;
   }
   actionBar.replaceChildren(

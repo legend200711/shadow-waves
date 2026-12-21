@@ -453,6 +453,12 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
   * with the green screen off, the camera is sent untouched;
   * ending the live stops everything.
   The studio's own tests are in `legends/studio/tests/` (see `legends/studio/README.md`)
+* `legends/tests/e2e-studio-post.cjs`: a Virtual Studio recording posted to the feed (17 checks). It covers:
+  * "Record with Virtual Studio" in the video composer opens the studio in Record mode, with Back to post;
+  * the recording has a real duration and is seekable (WebM rebuilt);
+  * Post to feed brings it back to the composer on the device;
+  * the post is uploaded with its duration and a cover;
+  * the hand-off is used once.
 * `legends/tests/e2e-live.cjs`: 7 browsers, phone-to-phone video: go live, viewers, signaling rules, rogue-publisher rejection, viewer capacity, chat, flames, gifts, 6-person stage (request + invites), moderation (force-mute stops audio on other phones), layout changes, battle with flames + gifts, winner, history, end live
 * `legends/tests/e2e-r2-upload.cjs`: image uploads to R2, generic upload/delete auth
 * `legends/tests/e2e-routes.cjs`: connections, insights, settings, DM policy, private account, block/unblock, search, notification filters, logout/login, auth guard

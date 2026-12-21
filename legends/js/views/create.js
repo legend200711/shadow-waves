@@ -12,11 +12,16 @@ import { TOPICS, APP } from '../core/config.js';
 import { fmtBytes } from '../core/format.js';
 import { store } from '../core/store.js';
 
-export function render(root, { params }) {
+export function render(root, { params, query }) {
   const kind = params.kind;
   if (!kind) return renderHub(root);
   if (!['video', 'photo', 'text'].includes(kind)) return navigate('/create', { replace: true });
-  return renderComposer(root, kind);
+  return renderComposer(root, kind, { fromStudio: kind === 'video' && query?.get('studio') === '1' });
+}
+
+/** A recording handed over by the Virtual Studio (legends/studio/js/handoff.js), loaded only when asked for. */
+async function takeStudioRecording() {
+  try { return await (await import('../../studio/js/handoff.js')).takeRecording(); } catch (e) { console.warn('[create] studio hand-off', e); return null; }
 }
 
 function renderHub(root) {
@@ -31,8 +36,8 @@ function renderHub(root) {
       tile('', 'edit', 'Shadow Note', 'A text post, styled for the feed.', '/create/text'))));
 }
 
-function renderComposer(root, kind) {
-  let files = [], probe = null, visibility = store.get().profile?.isPrivate ? 'followers' : 'public', allowComments = true, topic = '', abort = null;
+function renderComposer(root, kind, { fromStudio = false } = {}) {
+  let files = [], probe = null, knownMs = 0, visibility = store.get().profile?.isPrivate ? 'followers' : 'public', allowComments = true, topic = '', abort = null;
   const previewBox = h('div');
   const caption = h('textarea.textarea', { id: 'postCaption', maxlength: 2200, placeholder: kind === 'text' ? 'What\'s on your mind, Legend?' : 'Write a caption… use #tags and @mentions', rows: kind === 'text' ? 7 : 4 });
   const count = h('span.hint', '0 / 2200');
@@ -52,16 +57,22 @@ function renderComposer(root, kind) {
   ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, () => drop.classList.remove('drag')));
   drop.addEventListener('drop', e => { e.preventDefault(); addFiles([...e.dataTransfer.files]); });
 
-  async function addFiles(list) {
+  // A recording's length may be missing from its file; the studio tells us how long it is.
+  const probeFile = async f => {
+    const p = await probeVideo(f);
+    if (knownMs && !(Number.isFinite(p.duration) && p.duration > 0)) p.duration = Math.round(knownMs / 1000);
+    return p;
+  };
+  async function addFiles(list, { durationMs = 0 } = {}) {
     err.textContent = '';
     if (kind === 'video') {
       const f = list[0]; const bad = checkFile(f, 'video'); if (bad) return (err.textContent = bad);
-      files = [f]; probe = null;
+      files = [f]; probe = null; knownMs = durationMs;
       const url = URL.createObjectURL(f);
       mount(previewBox, h('video.preview-media', { src: url, controls: true, playsInline: true, muted: true }),
-        h('div.row.between.small.muted', { style: { marginTop: '6px' } }, h('span', `${f.name} · ${fmtBytes(f.size)}`), h('button.link-btn', { onclick: () => { files = []; mount(previewBox); drop.classList.remove('hidden'); } }, 'Remove')));
-      drop.classList.add('hidden');
-      probe = await probeVideo(f);
+        h('div.row.between.small.muted', { style: { marginTop: '6px' } }, h('span', `${f.name} · ${fmtBytes(f.size)}`), h('button.link-btn', { onclick: () => { files = []; mount(previewBox); drop.classList.remove('hidden'); studioLink?.classList.remove('hidden'); } }, 'Remove')));
+      drop.classList.add('hidden'); studioLink?.classList.add('hidden');
+      probe = await probeFile(f);
     } else {
       for (const f of list) {
         const bad = checkFile(f, 'image'); if (bad) { err.textContent = bad; continue; }
@@ -97,7 +108,7 @@ function renderComposer(root, kind) {
     try {
       const media = {};
       if (kind === 'video') {
-        if (!probe) probe = await probeVideo(files[0]);
+        if (!probe) probe = await probeFile(files[0]);
         progLabel.textContent = 'Uploading video…';
         const v = await uploadVideo(files[0], { signal: abort.signal, onProgress: p => { progress.style.width = `${Math.round(p * 92)}%`; progLabel.textContent = `Uploading video… ${Math.round(p * 100)}%`; } });
         Object.assign(media, { videoUrl: v.url, r2Key: v.r2Key || null, storagePath: v.path || null, duration: probe.duration, width: probe.width, height: probe.height });
@@ -124,10 +135,23 @@ function renderComposer(root, kind) {
     }
   });
 
+  // Video only: record with green screen / virtual backgrounds in the Virtual Studio, then come back here.
+  const studioLink = kind === 'video'
+    ? h('a.btn.btn-ghost.btn-block', { href: 'legends/studio/?mode=record&return=post', 'data-open-studio': 'post', style: { marginTop: '10px' } },
+        raw(icon('video', 18)), 'Record with Virtual Studio')
+    : null;
+  if (fromStudio) {
+    takeStudioRecording().then(rec => {
+      if (!root.isConnected || files.length) return;
+      if (rec) { addFiles([rec.file], { durationMs: rec.durationMs }); caption.focus(); }
+      else err.textContent = 'That studio recording is no longer here. Record it again, or select a video.';
+    });
+  }
+
   const titles = { video: 'New video', photo: 'New photo post', text: 'New Shadow Note' };
   root.append(h('div.page',
     pageHeader(titles[kind], { back: true }),
-    kind !== 'text' ? h('div', input, drop, previewBox) : null,
+    kind !== 'text' ? h('div', input, drop, studioLink, previewBox) : null,
     h('div', { style: { height: '16px' } }),
     h('label.field', h('span', kind === 'text' ? 'Your note' : 'Caption'), caption, count),
     h('div.field', h('span', 'Topic'), topicSel),

@@ -15,6 +15,31 @@ export const pickRecordingType = () => (globalThis.MediaRecorder ? TYPES.find(t 
 
 export const MAX_RECORDING_MS = 10 * 60 * 1000; // a feed video, not a live: 10 minutes
 
+/**
+ * Browsers record WebM with no duration and no seek index. This rebuilds the file with both
+ * (with Legends' replay WebM tools, legends/js/media/webm.js), so the feed player shows its length
+ * and can seek. MP4 and anything that can't be rebuilt are returned as they are.
+ */
+export async function finalizeRecording(blob, type) {
+  if (!/webm/.test(type)) return blob;
+  try {
+    const W = await import('../../../js/media/webm.js');
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const ix = new W.WebmIndexer();
+    const r = ix.push(bytes);
+    const patches = [...r.patches];
+    const rawEnd = r.safeEnd;
+    const close = W.closingPatch(r.open, rawEnd); if (close) patches.push(close);
+    const { head, tail } = W.buildReplayHead(ix.header, { rawEnd, cues: r.cues, lastTime: r.lastTime, app: 'LEGENDS Studio' });
+    const F = ix.header.firstCluster;
+    const body = W.applyPatches(bytes.slice(F, rawEnd), F, patches);
+    return new Blob([head, body, tail], { type });
+  } catch (e) {
+    console.warn('[studio] recording kept as recorded (no seek index)', e);
+    return blob;
+  }
+}
+
 export class StudioRecorder {
   /** stream: the studio output. opts: { maxMs, videoBitsPerSecond, onTick(ms), onLimit() } */
   constructor(stream, { maxMs = MAX_RECORDING_MS, videoBitsPerSecond = 3_000_000, onTick, onLimit } = {}) {
@@ -46,9 +71,9 @@ export class StudioRecorder {
     const durationMs = Math.round(this.ms);
     return new Promise((resolve, reject) => {
       if (this.rec.state === 'inactive') return reject(new Error('Not recording'));
-      this.rec.onstop = () => {
+      this.rec.onstop = async () => {
         const base = this.type.split(';')[0];
-        const blob = new Blob(this.chunks, { type: base });
+        const blob = await finalizeRecording(new Blob(this.chunks, { type: base }), base);
         const ext = base.includes('mp4') ? 'mp4' : 'webm';
         const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
         const file = new File([blob], `legends-studio-${stamp}.${ext}`, { type: base });

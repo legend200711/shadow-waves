@@ -7,8 +7,9 @@ for **recording videos** on the device.
   **Studio** button. The live camera goes through the green screen, and the host has a
   green-screen button to switch effects or capture the empty background mid-live (see
   "Integration in Legends live" below).
-* **Feed posting is not connected yet.** Record mode makes a video file you can download.
-  "Post to feed" waits for approval.
+* **Feed posting uses it.** The video composer has **Record with Virtual Studio**. After
+  recording, **Post to feed** brings the video back to the composer for a caption, and it is
+  posted like any other video (see "Posting to the feed" below).
 * **No backend changes.** No Firebase rules, Worker routes, database fields, authentication or
   live streaming infrastructure changed. Everything runs on the device.
 
@@ -153,11 +154,17 @@ the stage, so it includes the effect.
 checks, on the Firebase emulators). The existing live, replay, update-recovery and route
 suites still pass unchanged.
 
-### Still to connect (after approval)
+## Posting to the feed
 
-* **Feed recording** (`legends/js/views/create.js`, video composer): add "Record with Virtual
-  Studio". The recorder's `File` goes to the existing `addFiles([file])`. Use the recorder's
-  `durationMs` when `probeVideo` reports no duration.
+| Where | What changed |
+|---|---|
+| `legends/js/views/create.js` (video composer) | **Record with Virtual Studio** button, which opens `studio/?mode=record&return=post`. With `#/create/video?studio=1` it takes the waiting recording and puts it in the composer through the existing `addFiles`. The upload and post flow is unchanged. If the file has no duration, the recorder's length is used |
+| `js/handoff.js` (new) | Keeps the recording in this browser's IndexedDB (`legends-studio`) between the two pages. The composer takes it once and it is deleted. Copies older than a day are ignored. Nothing is uploaded until the creator presses **Post** |
+| `js/engine/recorder.js` `finalizeRecording` | WebM from MediaRecorder has no duration or seek index. The file is rebuilt with both, using the replay WebM tools (`legends/js/media/webm.js`). The feed player then shows the length and can seek. MP4 (Safari) is kept as recorded |
+| `js/studio.js` | **Post to feed** is active. Opened from the composer, the studio starts in Record mode with **Back to post** |
+
+`legends/tests/e2e-studio-post.cjs` covers the flow end to end (17 checks, on the emulators):
+record → seekable file → composer → post with duration and cover → the hand-off is used once.
 
 ## Known limits
 
