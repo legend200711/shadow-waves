@@ -2,7 +2,7 @@
  * live.js — live-room state in Firestore/RTDB (video itself is phone-to-phone WebRTC, see media.js).
  *
  *  liveRooms/{hostUid}                 room doc (engine 'livekit'), seats{}, mutedUids[], battleId
- *  liveRooms/{hostUid}/liveMessages    chat + system lines
+ *  liveRooms/{hostUid}/liveMessages    chat + system lines (+ 'dailyFlame' lines, see daily-flame.js)
  *  liveRooms/{hostUid}/invites/{uid}   co-host invites (host→viewer) and requests (viewer→host)
  *  RTDB livePresence/{hostUid}/{uid}   viewer presence (auto-removed on disconnect)
  */
@@ -78,12 +78,17 @@ export function watchChat(hostUid, cb, max = 80) {
     s => cb(s.docs.map(d => ({ id: d.id, ...d.data() })).reverse().filter(m => !store.get().blocked.has(m.userId))),
     e => { console.warn('[live] chat', e.code); cb([], e); });
 }
-export async function sendChat(hostUid, text) {
+/** dfLevel = my Daily Flame level with this host (shown as a chat badge; the rules check it). */
+export async function sendChat(hostUid, text, { dfLevel } = {}) {
   const { user, profile } = store.get();
   const t = text.trim().slice(0, 200); if (!t) return;
-  await addDoc(collection(db, COL.liveRooms, hostUid, 'liveMessages'), {
-    type: 'chat', userId: user.uid, name: profile.displayName, avatar: profile.avatar || '', text: t, createdAt: serverTimestamp(),
-  });
+  const col = collection(db, COL.liveRooms, hostUid, 'liveMessages');
+  const msg = { type: 'chat', userId: user.uid, name: profile.displayName, avatar: profile.avatar || '', text: t, createdAt: serverTimestamp() };
+  if (dfLevel) {
+    try { await addDoc(col, { ...msg, dfLevel }); return; }
+    catch (e) { if (e.code !== 'permission-denied') throw e; } // level changed a moment ago: send without the badge
+  }
+  await addDoc(col, msg);
 }
 export async function systemLine(hostUid, text) {
   const { user } = store.get();

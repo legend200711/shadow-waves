@@ -63,6 +63,7 @@ async function go(page, hash) {
 const FS = 'http://127.0.0.1:8080/v1/projects/shadow-nexus-wave/databases/(default)/documents';
 function toFs(v) {
   if (v === null) return { nullValue: null };
+  if (v instanceof Date) return { timestampValue: v.toISOString() };
   if (typeof v === 'boolean') return { booleanValue: v };
   if (typeof v === 'number') return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
   if (typeof v === 'string') return { stringValue: v };
@@ -95,10 +96,13 @@ async function adminList(colPath) {
   const j = await r.json();
   return (j.documents || []).map(d => ({ id: d.name.split('/').pop(), ...fromFs({ mapValue: { fields: d.fields || {} } }) }));
 }
+async function adminDelete(docPath) {
+  await fetch(`${FS}/${docPath}`, { method: 'DELETE', headers: { Authorization: 'Bearer owner' } });
+}
 async function resetEmulators() {
   await fetch('http://127.0.0.1:8080/emulator/v1/projects/shadow-nexus-wave/databases/(default)/documents', { method: 'DELETE' });
   await fetch('http://127.0.0.1:9099/emulator/v1/projects/shadow-nexus-wave/accounts', { method: 'DELETE' });
 }
 async function uidOf(page) { return page.evaluate(async () => (await import('/legends/js/core/store.js')).store.get().user?.uid); }
 
-module.exports = { launch, newUser, appUrl, register, login, go, adminSet, adminGet, adminList, resetEmulators, uidOf, APP_URL };
+module.exports = { launch, newUser, appUrl, register, login, go, adminSet, adminGet, adminList, adminDelete, resetEmulators, uidOf, APP_URL };

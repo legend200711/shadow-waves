@@ -1,4 +1,4 @@
-/** Creator Insights — Daily Flame of Shadows stats and gift history. */
+/** Creator Insights — Daily Flame of Shadows stats, gift history, and THE DAILY FLAME community (live loyalty levels). */
 import { h, raw, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { store } from '../core/store.js';
@@ -8,17 +8,18 @@ import { pageHeader, loader, empty, avatar } from '../ui/components.js';
 import { giftArt, buyCoinsSheet } from '../ui/gifts-ui.js';
 import { fmtNum, timeAgo } from '../core/format.js';
 import { errMsg } from '../ui/toast.js';
+import { renderCommunity } from '../ui/daily-flame-ui.js';
 
 export async function render(root, { query }) {
   const uid = store.get().user.uid;
   let tab = query.get('tab') || 'flames';
   const tabs = h('div.tabs'); const body = h('div', { style: { marginTop: '14px' } });
   root.append(h('div.page', pageHeader('Insights', { back: true }), tabs, body));
-  let unsubWallet = null;
-  const paintTabs = () => mount(tabs, ...[['flames', 'Flames'], ['gifts', 'Gifts']].map(([t, l]) => h(`button.tab${t === tab ? '.active' : ''}`, { 'data-tab': t, onclick: () => { tab = t; load(); } }, l)));
+  let unsubWallet = null, stopCommunity = null;
+  const paintTabs = () => mount(tabs, ...[['flames', 'Flames'], ['gifts', 'Gifts'], ['dailyflame', 'Daily Flame']].map(([t, l]) => h(`button.tab${t === tab ? '.active' : ''}`, { 'data-tab': t, onclick: () => { tab = t; load(); } }, l)));
   async function load() {
-    paintTabs(); unsubWallet?.(); mount(body, loader());
-    try { tab === 'flames' ? await flames() : await gifts(); }
+    paintTabs(); unsubWallet?.(); stopCommunity?.(); stopCommunity = null; mount(body, loader());
+    try { tab === 'flames' ? await flames() : tab === 'gifts' ? await gifts() : (stopCommunity = renderCommunity(body, uid)); }
     catch (e) { mount(body, empty({ icon: 'shield', title: 'Couldn\'t load insights', text: errMsg(e) })); }
   }
   async function flames() {
@@ -57,5 +58,5 @@ export async function render(root, { query }) {
       h('div.section', h('div.label', 'Sent')), sent.length ? h('div', sent.map(t => row(t, 'out'))) : h('p.muted.small', 'No gifts sent yet.'));
   }
   load();
-  return () => unsubWallet?.();
+  return () => { unsubWallet?.(); stopCommunity?.(); };
 }

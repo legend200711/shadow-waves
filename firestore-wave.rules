@@ -39,6 +39,7 @@ rules_version = '2';
 //   /founderStats/{docId}                 — founder-only platform stats
 //   /profileMusic/{songId}                — profile music songs (Wave music system)
 //   /profilePlaylists/{plId}              — profile playlists (Wave music system)
+//   /dailyFlameCommunities/{creatorId}    — LEGENDS The Daily Flame (60-level viewer loyalty)
 //
 
 service cloud.firestore {
@@ -165,6 +166,118 @@ service cloud.firestore {
           || (fc == -1 && exists(fwd) && !existsAfter(fwd))
           || ((fc == 1 || fc == -1) && fc == arr))
         && (gc == 0 || (gc == -1 && exists(rev) && !existsAfter(rev)));
+    }
+
+    // ── LEGENDS · THE DAILY FLAME ────────────────────────────────────────
+    // One free Daily Flame per viewer, per creator, per UTC day, sent while the creator is
+    // live. It earns XP and a 60-level progression with THAT creator only. Numbers mirror
+    // legends/shared/daily-flame.js (DEFAULTS / LEVEL_XP); siteSettings/dailyFlame overrides both.
+    function dfCfg() {
+      let p = /databases/$(database)/documents/siteSettings/dailyFlame;
+      return exists(p) ? get(p).data : {};
+    }
+    // Total XP needed for levels 1–60.
+    function dfLevels(cfg) {
+      return cfg.get('levelXp', []) is list && cfg.get('levelXp', []).size() == 60 ? cfg.levelXp : [
+        0, 10, 22, 36, 52, 71, 92, 116, 142, 171,
+        203, 238, 276, 317, 361, 409, 460, 515, 573, 635,
+        701, 771, 845, 923, 1005, 1092, 1183, 1279, 1379, 1484,
+        1594, 1709, 1829, 1954, 2084, 2220, 2361, 2508, 2660, 2818,
+        2982, 3152, 3328, 3510, 3698, 3893, 4094, 4302, 4516, 4737,
+        4965, 5200, 5442, 5691, 5947, 6211, 6482, 6761, 7047, 7341];
+    }
+    // XP for a Daily Flame on streak day `streak`: base + bonus per consecutive day (capped).
+    function dfAward(cfg, streak) {
+      let cap = cfg.get('streakBonusCap', 10);
+      return cfg.get('baseXp', 10) + cfg.get('streakBonusXp', 1) * (streak - 1 < cap ? streak - 1 : cap);
+    }
+    // `lvl` must be the level the XP total reaches; a level is never lost (table changes can't demote).
+    function dfLevelOk(T, prev, lvl, xp) {
+      return lvl is int && lvl >= 1 && lvl <= T.size()
+        && ((lvl == prev && (prev == T.size() || xp < T[prev]))
+          || (lvl > prev && T[lvl - 1] <= xp && (lvl == T.size() || xp < T[lvl])));
+    }
+    function dfToday() {
+      return int(request.time.date().toMillis() / 86400000);
+    }
+    function dfMemberPath(creatorId, viewerId) {
+      return /databases/$(database)/documents/dailyFlameCommunities/$(creatorId)/members/$(viewerId);
+    }
+    // A viewer's member doc after a Daily Flame (create = first one with this creator).
+    function dfClaimOk(creatorId, viewerId, isNew) {
+      let d = request.resource.data;
+      let cfg = dfCfg();
+      let today = dfToday();
+      let streak = isNew ? 1 : (resource.data.lastDay == today - 1 ? resource.data.streak + 1 : 1);
+      let award = dfAward(cfg, streak);
+      let prevLevel = isNew ? 1 : resource.data.level;
+      let keys = ['creatorId', 'viewerId', 'name', 'username', 'avatar', 'xp', 'level', 'prevLevel',
+                  'streak', 'bestStreak', 'lastDay', 'firstDay', 'total', 'lastAward', 'lastAt', 'createdAt'];
+      return nonAnon() && request.auth.uid == viewerId && viewerId != creatorId
+        && cfg.get('enabled', true) != false
+        && get(/databases/$(database)/documents/liveRooms/$(creatorId)).data.status == 'live'
+        && !exists(/databases/$(database)/documents/waveBlocks/$(creatorId + '_' + viewerId))
+        && d.keys().hasAll(keys) && d.keys().hasOnly(keys)
+        && d.creatorId == creatorId && d.viewerId == viewerId
+        && (isNew || resource.data.lastDay < today)
+        && d.lastDay == today
+        && d.streak == streak
+        && d.bestStreak == (isNew || resource.data.bestStreak < streak ? streak : resource.data.bestStreak)
+        && d.total == (isNew ? 1 : resource.data.total + 1)
+        && d.lastAward == award
+        && d.xp == (isNew ? 0 : resource.data.xp) + award
+        && d.prevLevel == prevLevel
+        && dfLevelOk(dfLevels(cfg), prevLevel, d.level, d.xp)
+        && d.firstDay == (isNew ? today : resource.data.firstDay)
+        && d.lastAt == request.time
+        && d.createdAt == (isNew ? request.time : resource.data.createdAt)
+        && d.name is string && d.name.size() <= 60
+        && d.username is string && d.username.size() <= 40
+        && d.avatar is string && d.avatar.size() <= 600
+        // the day's history record is written in the same transaction
+        && existsAfter(/databases/$(database)/documents/dailyFlameCommunities/$(creatorId)/members/$(viewerId)/claims/$(string(today)));
+    }
+    // History records must match the member doc written in this same request (lastAt == request.time).
+    function dfClaimRecordOk(creatorId, viewerId, day) {
+      let m = getAfter(dfMemberPath(creatorId, viewerId)).data;
+      let d = request.resource.data;
+      return m.lastAt == request.time && day == string(m.lastDay)
+        && d.keys().hasOnly(['creatorId', 'viewerId', 'day', 'award', 'streak', 'xpBefore', 'xpAfter', 'levelBefore', 'levelAfter', 'at'])
+        && d.creatorId == creatorId && d.viewerId == viewerId
+        && d.day == m.lastDay && d.award == m.lastAward && d.streak == m.streak
+        && d.xpAfter == m.xp && d.xpBefore == m.xp - m.lastAward
+        && d.levelAfter == m.level && d.levelBefore == m.prevLevel
+        && d.at == request.time;
+    }
+    function dfLevelUpOk(creatorId, levelUpId) {
+      let m = getAfter(dfMemberPath(creatorId, request.auth.uid)).data;
+      let d = request.resource.data;
+      return m.lastAt == request.time && m.level > m.prevLevel
+        && levelUpId == request.auth.uid + '_' + (m.level < 10 ? '0' : '') + string(m.level)
+        && d.keys().hasOnly(['creatorId', 'viewerId', 'name', 'avatar', 'fromLevel', 'level', 'at'])
+        && d.creatorId == creatorId && d.viewerId == request.auth.uid
+        && d.level == m.level && d.fromLevel == m.prevLevel
+        && d.name == m.name && d.avatar == m.avatar
+        && d.at == request.time;
+    }
+    // Reward ids carry their requirement: "L15-…" needs Level 15, "S7-…" a 7-day best streak.
+    function dfRewardOk(creatorId, viewerId, rewardId) {
+      let m = getAfter(dfMemberPath(creatorId, viewerId)).data;
+      let req = rewardId.split('-')[0];
+      return rewardId.matches('^[LS][0-9]{1,3}-[a-z0-9-]{1,40}$')
+        && (req.matches('^L[0-9]+$') ? m.level >= int(req.replace('L', '')) : m.bestStreak >= int(req.replace('S', '')))
+        && request.resource.data.keys().hasOnly(['rewardId', 'at'])
+        && request.resource.data.rewardId == rewardId
+        && request.resource.data.at == request.time;
+    }
+    // The public "sent their Daily Flame" line in the creator's live chat (same request as the claim).
+    function dfAnnounceOk(creatorId) {
+      let m = getAfter(dfMemberPath(creatorId, request.auth.uid)).data;
+      let d = request.resource.data;
+      return m.lastAt == request.time
+        && d.keys().hasOnly(['type', 'userId', 'name', 'avatar', 'level', 'fromLevel', 'streak', 'award', 'text', 'createdAt'])
+        && d.level == m.level && d.fromLevel == m.prevLevel && d.streak == m.streak && d.award == m.lastAward
+        && d.name == m.name && d.avatar == m.avatar;
     }
 
     // ── Users ──────────────────────────────────────────────────────────────
@@ -441,12 +554,17 @@ service cloud.firestore {
 
       match /liveMessages/{msgId} {
         allow read:   if isSignedIn();
-        // Chat lines are attributed to the caller; muted Legends can't post.
+        // Chat lines are attributed to the caller; muted Legends can't post. A Daily Flame
+        // level shown in chat (dfLevel) must be the sender's real level with this creator,
+        // and a 'dailyFlame' line must come with that viewer's Daily Flame in the same request.
         allow create: if isSignedIn()
           && request.resource.data.get('userId', request.auth.uid) == request.auth.uid
-          && request.resource.data.get('type', 'chat') in ['chat', 'system', 'join']
+          && request.resource.data.get('type', 'chat') in ['chat', 'system', 'join', 'dailyFlame']
           && request.resource.data.get('text', '').size() <= 300
-          && !(request.auth.uid in get(/databases/$(database)/documents/liveRooms/$(uid)).data.get('mutedUids', []));
+          && !(request.auth.uid in get(/databases/$(database)/documents/liveRooms/$(uid)).data.get('mutedUids', []))
+          && (!('dfLevel' in request.resource.data)
+              || request.resource.data.dfLevel == get(dfMemberPath(uid, request.auth.uid)).data.level)
+          && (request.resource.data.get('type', 'chat') != 'dailyFlame' || dfAnnounceOk(uid));
         allow delete: if isSignedIn()
           && (
             resource.data.userId == request.auth.uid
@@ -573,6 +691,37 @@ service cloud.firestore {
         || battleScoreOk()
       );
       allow delete: if isFounder();
+    }
+
+    // dailyFlameCommunities/{creatorId} — THE DAILY FLAME (see the helpers above).
+    // Everything is private to the viewer it is about and to the creator; nothing can be
+    // edited or deleted afterwards. Only the level a viewer shows in chat is public.
+    match /dailyFlameCommunities/{creatorId} {
+      match /members/{viewerId} {
+        allow read: if isSignedIn() && (request.auth.uid == viewerId || request.auth.uid == creatorId);
+        allow create: if dfClaimOk(creatorId, viewerId, true);
+        allow update: if dfClaimOk(creatorId, viewerId, false);
+        allow delete: if false;
+
+        // claims/{utcDay} — one per day: participation time + XP history
+        match /claims/{day} {
+          allow read: if isSignedIn() && (request.auth.uid == viewerId || request.auth.uid == creatorId);
+          allow create: if isSignedIn() && request.auth.uid == viewerId && dfClaimRecordOk(creatorId, viewerId, day);
+          allow update, delete: if false;
+        }
+        // rewards/{rewardId} — unlocked rewards
+        match /rewards/{rewardId} {
+          allow read: if isSignedIn() && (request.auth.uid == viewerId || request.auth.uid == creatorId);
+          allow create: if isSignedIn() && request.auth.uid == viewerId && dfRewardOk(creatorId, viewerId, rewardId);
+          allow update, delete: if false;
+        }
+      }
+      // levelUps/{viewerId}_{level} — level history (the creator's "recent level-ups")
+      match /levelUps/{levelUpId} {
+        allow read: if isSignedIn() && (request.auth.uid == creatorId || resource.data.viewerId == request.auth.uid);
+        allow create: if nonAnon() && dfLevelUpOk(creatorId, levelUpId);
+        allow update, delete: if false;
+      }
     }
 
     // ── Live Users (presence) ───────────────────────────────────────────────
