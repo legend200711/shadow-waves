@@ -170,7 +170,7 @@ let BASE;
   // uploads
   await page.click('[data-bgtab="uploads"]');
   await page.setInputFiles('#bgUpload', path.join(ROOT, 'legends/tests/fixtures/photo.jpg'));
-  ok(await until(() => page.evaluate(() => window.__studio.engine.bg.upload === true && window.__studio.engine.bg.kind === 'image')), 'uploaded picture becomes the background');
+  ok(await until(() => page.evaluate(() => window.__studio.engine.bg.id === 'saved-upload' && window.__studio.engine.bg.kind === 'image' && !!localStorage.getItem('legends.studio.upload'))), 'uploaded picture becomes the background and is kept on the device for lives');
   [c] = await px(page, [P.corner]); ok(dist(c, SCREEN_G) > 60, `uploaded picture drawn (${fmt(c)})`);
   await page.setInputFiles('#bgUpload', path.join(ROOT, 'legends/tests/fixtures/clip.webm'));
   ok(await until(() => page.evaluate(() => window.__studio.engine.bg.kind === 'video')), 'uploaded video becomes an animated background');

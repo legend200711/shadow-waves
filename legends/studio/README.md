@@ -1,18 +1,19 @@
 # LEGENDS Virtual Studio — Green Screen
 
-An isolated green-screen studio for Legends. It works on the **live camera** (what viewers of a
-live receive) and on **video recording for the feed**. It is a development build, kept apart from
-the app:
+A green-screen studio for Legends, for the **live camera** (what viewers of a live receive) and
+for **recording videos** on the device.
 
-* **Only new files**, all under `legends/studio/`. No existing file was changed.
-* **Not connected to Legends.** The Legends app doesn't import it, link to it or load it. It
-  uses no Firebase, no Worker, no database, no authentication and no streaming code. Nothing is
-  uploaded and nothing is broadcast beyond the page itself.
-* **Not deployed.** It lives only on the development branch.
+* **Legends live uses it.** Go Live shows the saved look, previews it, has an on/off switch and a
+  **Studio** button. The live camera goes through the green screen, and the host has a
+  green-screen button to switch effects or capture the empty background mid-live (see
+  "Integration in Legends live" below).
+* **Feed posting is not connected yet.** Record mode makes a video file you can download.
+  "Post to feed" waits for approval.
+* **No backend changes.** No Firebase rules, Worker routes, database fields, authentication or
+  live streaming infrastructure changed. Everything runs on the device.
 
-Open it by serving the repository root and going to `/legends/studio/`. The camera needs
-`https://` or `http://localhost`. Example: `npx http-server -p 8080` from the repo root, then
-`http://localhost:8080/legends/studio/`.
+Open it from **Go Live → Studio**, or directly at `/legends/studio/`. The camera needs
+`https://` or `http://localhost`.
 
 ## What it does
 
@@ -54,7 +55,9 @@ Open it by serving the repository root and going to `/legends/studio/`. The came
   `legends/vendor/hls`, copy `vision_bundle.mjs`, `wasm/` and the model, then point
   `AI_SOURCES` in `js/engine/segmenter.js` at them.
 * **Local settings only.** The chosen look is remembered in `localStorage`
-  (`legends.studio.v1`). Nothing is written anywhere else.
+  (`legends.studio.v1`), and an uploaded picture background in `legends.studio.upload`, so lives
+  on this device use it. Nothing is written anywhere else. Video backgrounds are used in the
+  studio preview only.
 
 ## Graceful degradation
 
@@ -80,7 +83,7 @@ legends/studio/
   js/studio.js               the page: Live and Record modes, panels, test broadcast, recording UI
   js/icons.js                line icons
   js/settings.js             remembered look (localStorage)
-  js/integration.js          one-call adapter for a LATER integration (not used by the app)
+  js/integration.js          the one call Legends live uses (withGreenScreen) + Go Live helpers
   js/engine/green-screen.js  engine: camera stream in → processed stream out (stable track)
   js/engine/gl-renderer.js   GPU pipeline (WebGL 1): mask → smoothing → background blur → composite
   js/engine/cpu-renderer.js  compatibility pipeline (Canvas 2D)
@@ -122,30 +125,39 @@ camera, and the test checks the processed output pixel by pixel. It covers:
 
 Screenshots are written to `tests/output/`, which git ignores.
 
-## Integration plan (NOT applied — waiting for approval)
+## Integration in Legends live
 
-**Safest integration point:** wherever Legends opens the camera. Wrap the stream once with
-`withGreenScreen()` from `js/integration.js`. If the creator hasn't switched an effect on, it
-returns the **original stream untouched** and creates nothing, so behaviour stays exactly as
-today. If the studio fails to start, it also returns the original stream.
+The integration point is wherever Legends opens the camera, wrapped once by `withGreenScreen()`
+(`js/integration.js`). If the creator has no effect switched on, it returns the **original
+stream untouched** and creates nothing, so the live behaves exactly as before. If the studio
+can't load or start, the original stream is used too.
 
-1. **Live** (`legends/js/services/media.js`, `LiveStage.connect`, the `getUserMedia` around
-   line 104): wrap the stream, keep the raw camera stream to stop later, and publish
-   `gs.stream`. The senders, `setCam` (`track.enabled`), the mic and the host's replay recorder
-   all work unchanged on the processed track.
-2. **Flip camera** (`media.js` `flipCamera`, around line 372): when the green screen is active,
-   call `gs.replaceVideoTrack(next)` and stop the old raw track. There is no `replaceTrack` on
-   the peers, because the outgoing track doesn't change.
-3. **Stop** (`media.js` `stopLocal`): also stop the raw camera track and call `gs.stop()`.
-4. **Go Live preview** (`legends/js/views/go-live.js:33`): add a "Virtual studio" button that
-   opens the studio (or embed the engine on the preview `<video>`). The look chosen there is
-   what `withGreenScreen()` applies when the live starts.
-5. **Feed recording** (`legends/js/views/create.js`, video composer): add "Record with Virtual
-   Studio". The recorder's `File` goes to the existing `addFiles([file])`. Use the recorder's
-   `durationMs` when `probeVideo` reports no duration (MediaRecorder WebM files have none).
+| Where | What changed |
+|---|---|
+| `legends/js/services/media.js` `LiveStage.connect` | The camera stream is passed through `withGreenScreen()` (loaded with a dynamic `import()`, so a failure can't break live). The processed track is published, and the microphone is the same track as before |
+| `media.js` `flipCamera` | With the green screen on, the new camera feeds it and the outgoing track is unchanged, so no `replaceTrack` on the peers is needed |
+| `media.js` `swapOutgoing` (new) | If the GPU is reset and the studio's output track is replaced, the peers get the new track |
+| `media.js` `stopLocal` | Also stops the raw camera and the processing |
+| `legends/js/views/go-live.js` | Green screen row: the saved look, an on/off switch, a **Studio** button, and a preview with the effect |
+| `legends/js/views/live-room.js` | Host/co-host green-screen button (lit when on, `!` when the empty background must be captured): effects on/off, capture the empty background, AI loading status. Shows a message if AI falls back |
+| `js/studio.js` | **Done** (back to Go Live) and **Go Live** buttons. Uploaded pictures are kept on the device so lives can use them |
 
-No Firebase rules, Worker routes, database fields or streaming infrastructure would change for
-any of these steps.
+**Privacy hold.** In a live, if AI is still loading or clean plate hasn't been captured yet,
+viewers get a fully blurred frame, never the room the creator meant to hide. The hold ends by
+itself when AI is ready or once the empty background is captured.
+
+Co-hosts get the same treatment with their own saved look. The host's replay recording draws
+the stage, so it includes the effect.
+
+`legends/tests/e2e-live-greenscreen.cjs` tests all of this inside a real Legends live (34
+checks, on the Firebase emulators). The existing live, replay, update-recovery and route
+suites still pass unchanged.
+
+### Still to connect (after approval)
+
+* **Feed recording** (`legends/js/views/create.js`, video composer): add "Record with Virtual
+  Studio". The recorder's `File` goes to the existing `addFiles([file])`. Use the recorder's
+  `durationMs` when `probeVideo` reports no duration.
 
 ## Known limits
 

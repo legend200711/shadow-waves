@@ -70,6 +70,18 @@ function wrap(track, stage) {
 
 const newSession = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 
+/* ── Virtual Studio green screen (legends/studio). Loaded only when publishing; if it can't load
+   or the creator has no effect on, the camera is used exactly as it is. ── */
+async function greenScreen(stream) {
+  try {
+    const gs = await import('../../studio/js/integration.js');
+    return await gs.withGreenScreen(stream);
+  } catch (e) {
+    console.warn('[stage] green screen unavailable', e);
+    return { stream, active: false, engine: null, stop() {} };
+  }
+}
+
 /**
  * LiveStage — this phone's connection to one live room.
  * onUpdate(participants[]) fires whenever tracks / mute / connection state change.
@@ -101,10 +113,15 @@ export class LiveStage {
     this.ice = await iceServers();
     if (publish) {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
+        const raw = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
           video: { ...VIDEO, facingMode: this.facing },
         });
+        // The green screen (when on) gives a processed video track; the microphone is the same track.
+        const gs = await greenScreen(raw);
+        this.raw = raw; this.greenScreen = gs.active ? gs : null;
+        gs.active && gs.onTrackChange((prev, next) => this.swapOutgoing(prev, next));
+        const stream = gs.stream;
         this.local = { stream, audio: stream.getAudioTracks()[0] || null, video: stream.getVideoTracks()[0] || null };
       } catch (e) {
         console.warn('[stage] media permission', e);
@@ -366,11 +383,29 @@ export class LiveStage {
     this.local.video.enabled = !!on; this.camState = !!on;
     this.pushPresence(); this.emit();
   }
+  /** The green screen's GPU was reset and it now sends a new track: send that one instead. */
+  async swapOutgoing(prev, next) {
+    if (this.local.video !== prev) return;
+    next.enabled = this.camState;
+    for (const c of this.conns.values()) for (const sender of c.pc.getSenders()) if (sender.track === prev) await this.guard(c, sender.replaceTrack(next)).catch(() => {});
+    this.local.video = next;
+    this.emit();
+  }
   async flipCamera() {
     if (!this.local.video) return;
     const facing = this.facing === 'user' ? 'environment' : 'user';
     const s = await navigator.mediaDevices.getUserMedia({ video: { ...VIDEO, facingMode: facing } });
     const next = s.getVideoTracks()[0];
+    if (this.greenScreen) {
+      // The green screen keeps sending the same track: only what feeds it changes.
+      const prevRaw = this.raw.getVideoTracks()[0];
+      await this.greenScreen.replaceVideoTrack(next);
+      if (prevRaw) { this.raw.removeTrack(prevRaw); prevRaw.stop(); }
+      this.raw.addTrack(next);
+      this.facing = facing;
+      this.emit();
+      return;
+    }
     next.enabled = this.camState;
     const prev = this.local.video;
     for (const c of this.conns.values()) for (const sender of c.pc.getSenders()) if (sender.track === prev) await this.guard(c, sender.replaceTrack(next)).catch(() => {});
@@ -385,6 +420,9 @@ export class LiveStage {
 
   stopLocal() {
     this.local.stream?.getTracks().forEach(t => t.stop());
+    this.raw?.getTracks().forEach(t => t.stop());
+    this.greenScreen?.stop();
+    this.raw = null; this.greenScreen = null;
     this.local = { stream: null, audio: null, video: null };
   }
   async disconnect() {

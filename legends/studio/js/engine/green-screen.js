@@ -55,10 +55,14 @@ function ticker(ms, fn) {
 }
 
 export class GreenScreenEngine extends EventTarget {
-  /** opts: { fps = 30, maxSide = 1280, forceCpu = false, aiSources } */
-  constructor({ fps = 30, maxSide = 1280, forceCpu = false, aiSources = AI_SOURCES } = {}) {
+  /**
+   * opts: { fps = 30, maxSide = 1280, forceCpu = false, aiSources, privacyHold = false }
+   * privacyHold: while a background replacement can't run yet (AI still loading, clean plate not
+   * captured), send a fully blurred frame instead of the real room. Used for lives.
+   */
+  constructor({ fps = 30, maxSide = 1280, forceCpu = false, aiSources = AI_SOURCES, privacyHold = false } = {}) {
     super();
-    this.fps = fps; this.maxSide = maxSide; this.aiSources = aiSources;
+    this.fps = fps; this.maxSide = maxSide; this.aiSources = aiSources; this.privacyHold = privacyHold;
     this.settings = { ...DEFAULTS };
     this.bg = { kind: 'none' };
     this.video = Object.assign(document.createElement('video'), { muted: true, playsInline: true, autoplay: true });
@@ -182,6 +186,13 @@ export class GreenScreenEngine extends EventTarget {
     if (chroma) mode = 1;
     else if (on && s.mode === 'ai' && this.seg && this.segMask) mode = 2;
     else if (on && s.mode === 'plate' && this.plateReady) mode = 3;
+    if (this.privacyHold && mode === 0 && on && (s.mode === 'ai' || s.mode === 'plate')) {
+      return {
+        video: this.video, mode: 0, keyed: false, hold: true, key: this._key || keyInfo([0, 0.69, 0.25]), a: 0, b: 0.1,
+        feather: 0, temporal: 0, sepLo: 0, sepHi: 1, spill: 0, seg: null, bg: { type: 'blur', blur: 1 },
+        layout: { pip: false, x: 0, y: 0, w: 1, h: 1 }, matte: false,
+      };
+    }
     const keyHex = s.mode === 'green' ? KEY_PRESETS.green : s.mode === 'blue' ? KEY_PRESETS.blue : s.keyColor;
     if (keyHex !== this._keyHex) { this._keyHex = keyHex; this._key = keyInfo(hexToRgb(keyHex) || [0, 0.69, 0.25]); }
     let a = 0, b = 0.1;
@@ -250,6 +261,10 @@ export class GreenScreenEngine extends EventTarget {
       this.dispatchEvent(new CustomEvent('stats', { detail: this.stats }));
     }
   }
+  /** True while privacy hold is blurring the whole frame. */
+  get holding() { const s = this.settings; return this.privacyHold && s.enabled && ((s.mode === 'ai' && !(this.seg && this.segMask)) || (s.mode === 'plate' && !this.plateReady)); }
+  /** Clean plate is selected but the empty background has not been captured yet. */
+  get needsPlate() { return this.settings.enabled && this.settings.mode === 'plate' && !this.plateReady; }
   /** The next rendered frame as ImageData. */
   grab() { return new Promise(res => { this._grab = res; }); }
 

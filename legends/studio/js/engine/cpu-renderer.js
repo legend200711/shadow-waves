@@ -142,7 +142,7 @@ export class CPURenderer {
         }
         const fi = fy * w + fx, fp = fi * 4;
         let m = s.keyed ? clamp01((mask[fi] - lo) / span) : 1;
-        m *= inside;
+        m *= s.hold ? 0 : inside;
         if (s.matte) { const g = m * 255; out[p] = out[p + 1] = out[p + 2] = g; out[p + 3] = 255; continue; }
         let r = cam[fp] / 255, g = cam[fp + 1] / 255, b = cam[fp + 2] / 255;
         if (s.spill > 0 && m > 0) [r, g, b] = despill(r, g, b, s.key, s.spill);

@@ -58,7 +58,7 @@ void main(){ float w = max(1.0 - texture2D(uMask, v).r * uExclude, .02); gl_Frag
 
 const COMPOSITE = COMMON + `
 uniform sampler2D uCam, uMask, uBg, uBgBlur;
-uniform float uBgType, uPip, uRadius, uAspect, uSepLo, uSepHi, uSpill, uMatte, uKeyed;
+uniform float uBgType, uPip, uRadius, uAspect, uSepLo, uSepHi, uSpill, uMatte, uKeyed, uHold;
 uniform vec3 uBgColor; uniform vec4 uBgXf, uFg; uniform vec2 uKeyDir;
 void main(){
   vec2 f = (v - uFg.xy) / uFg.zw;
@@ -72,7 +72,7 @@ void main(){
   vec2 fc = clamp(f, 0.0, 1.0);
   float m = 1.0;
   if (uKeyed > 0.5) m = clamp((texture2D(uMask, fc).r - uSepLo) / max(uSepHi - uSepLo, .001), 0.0, 1.0);
-  m *= inside;
+  m *= inside * (1.0 - uHold);
   vec3 fg = texture2D(uCam, fc).rgb;
   if (uSpill > 0.0) { vec3 y = ycc(fg); float al = dot(y.yz, uKeyDir); if (al > 0.0) { y.yz -= uKeyDir * al * uSpill; fg = clamp(rgbOf(y), 0.0, 1.0); } }
   vec3 bg;
@@ -264,7 +264,7 @@ export class GLRenderer {
     this.pass(this.progs.comp, null, {
       uBgType: bgType, uBgColor: bg.color || [0, 0, 0], uBgXf: xf,
       uFg: L.pip ? [L.x, L.y, L.w, L.h] : [0, 0, 1, 1], uPip: L.pip ? 1 : 0, uRadius: L.pip ? 0.03 : 0, uAspect: this.w / this.h,
-      uSepLo: s.sepLo, uSepHi: s.sepHi, uSpill: s.spill, uKeyDir: s.key.dir, uMatte: s.matte ? 1 : 0, uKeyed: s.keyed ? 1 : 0,
+      uSepLo: s.sepLo, uSepHi: s.sepHi, uSpill: s.spill, uKeyDir: s.key.dir, uMatte: s.matte ? 1 : 0, uKeyed: s.keyed ? 1 : 0, uHold: s.hold ? 1 : 0,
     }, { uCam: this.cam, uMask: maskTex ? maskTex.tex : this.cam, uBg: this.bg, uBgBlur: this.blurA.tex });
     if (s.grab) s.grab(this.read());
   }

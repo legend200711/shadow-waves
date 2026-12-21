@@ -203,30 +203,42 @@ function thumbOf(src, w, h) {
   return c.toDataURL('image/jpeg', 0.8);
 }
 
-/** Builds the built-in library (static pictures are painted once, on first use of the list). */
-export function builtInBackgrounds() {
-  const out = [];
-  for (const b of STATIC) {
-    const c = canvas(STATIC_SIZE);
-    b.paint(c.getContext('2d'), STATIC_SIZE);
-    out.push({ id: b.id, name: b.name, kind: 'image', source: c, w: STATIC_SIZE, h: STATIC_SIZE, thumb: thumbOf(c, STATIC_SIZE, STATIC_SIZE), dynamic: false });
-  }
-  return out;
+function buildStatic(b) {
+  const c = canvas(STATIC_SIZE);
+  b.paint(c.getContext('2d'), STATIC_SIZE);
+  return { id: b.id, name: b.name, kind: 'image', source: c, w: STATIC_SIZE, h: STATIC_SIZE, thumb: thumbOf(c, STATIC_SIZE, STATIC_SIZE), dynamic: false };
+}
+function buildAnimated(a) {
+  const c = canvas(ANIM_SIZE), x = c.getContext('2d');
+  const state = Object.create(a); state.init?.();
+  let t0 = null, last = 0;
+  const draw = now => {
+    if (t0 == null) t0 = now;
+    const t = (now - t0) / 1000, dt = Math.min(0.1, Math.max(0, t - last)); last = t;
+    state.draw(x, ANIM_SIZE, t, dt);
+  };
+  draw(performance.now() + 1600); // a representative frame for the thumbnail
+  return { id: a.id, name: a.name, kind: 'animated', source: c, w: ANIM_SIZE, h: ANIM_SIZE, draw, thumb: thumbOf(c, ANIM_SIZE, ANIM_SIZE), dynamic: true };
 }
 
-export function animatedBackgrounds() {
-  return ANIMATED.map(a => {
-    const c = canvas(ANIM_SIZE), x = c.getContext('2d');
-    const state = Object.create(a); state.init?.();
-    let t0 = null, last = 0;
-    const draw = now => {
-      if (t0 == null) t0 = now;
-      const t = (now - t0) / 1000, dt = Math.min(0.1, Math.max(0, t - last)); last = t;
-      state.draw(x, ANIM_SIZE, t, dt);
-    };
-    draw(performance.now() + 1600); // a representative frame for the thumbnail
-    return { id: a.id, name: a.name, kind: 'animated', source: c, w: ANIM_SIZE, h: ANIM_SIZE, draw, thumb: thumbOf(c, ANIM_SIZE, ANIM_SIZE), dynamic: true };
-  });
+/** Builds the built-in library (each picture is painted once). */
+export function builtInBackgrounds() { return STATIC.map(buildStatic); }
+export function animatedBackgrounds() { return ANIMATED.map(buildAnimated); }
+
+/** One background by id, building only that one. 'blur' / 'color' / 'none' are the special kinds. */
+export function backgroundById(id) {
+  if (id === 'blur') return { kind: 'blur' };
+  if (id === 'color') return { kind: 'color' };
+  const st = STATIC.find(b => b.id === id); if (st) return buildStatic(st);
+  const an = ANIMATED.find(b => b.id === id); if (an) return buildAnimated(an);
+  return { kind: 'none' };
+}
+
+/** Display name of a saved background id. */
+export function backgroundName(id) {
+  if (id === 'blur') return 'Blur'; if (id === 'color') return 'Colour'; if (!id || id === 'none') return 'Original';
+  if (id === SAVED_UPLOAD_ID) { try { return JSON.parse(localStorage.getItem(SAVED_KEY)).name || 'My background'; } catch { return 'My background'; } }
+  return (STATIC.find(b => b.id === id) || ANIMATED.find(b => b.id === id))?.name || 'Background';
 }
 
 export const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
@@ -258,6 +270,34 @@ export async function backgroundFromFile(file) {
   }).catch(e => { URL.revokeObjectURL(url); throw e; });
   await v.play().catch(() => {});
   return { id, name, kind: 'video', source: v, w: v.videoWidth, h: v.videoHeight, thumb: thumbOf(v, v.videoWidth, v.videoHeight), dynamic: true, url, upload: true };
+}
+
+/* ── An uploaded picture kept on this device so lives can use it (localStorage, ≤ ~400 KB) ── */
+const SAVED_KEY = 'legends.studio.upload';
+export const SAVED_UPLOAD_ID = 'saved-upload';
+
+/** Keeps a picture background on this device (downscaled JPEG). Returns false if it can't be kept. */
+export function saveUploadedPicture(bg) {
+  try {
+    if (bg.kind !== 'image') return false;
+    const max = 1280, k = Math.min(1, max / Math.max(bg.w, bg.h));
+    const c = canvas(Math.round(bg.w * k), Math.round(bg.h * k));
+    c.getContext('2d').drawImage(bg.source, 0, 0, c.width, c.height);
+    let url = c.toDataURL('image/jpeg', 0.82);
+    if (url.length > 1_500_000) url = c.toDataURL('image/jpeg', 0.6);
+    localStorage.setItem(SAVED_KEY, JSON.stringify({ name: bg.name, url }));
+    return true;
+  } catch { return false; }
+}
+export function forgetSavedUpload() { try { localStorage.removeItem(SAVED_KEY); } catch {} }
+/** The picture kept by saveUploadedPicture, as a background, or null. */
+export async function loadSavedUpload() {
+  try {
+    const d = JSON.parse(localStorage.getItem(SAVED_KEY) || 'null');
+    if (!d?.url) return null;
+    const img = new Image(); img.src = d.url; await img.decode();
+    return { id: SAVED_UPLOAD_ID, name: d.name || 'My background', kind: 'image', source: img, w: img.naturalWidth, h: img.naturalHeight, thumb: thumbOf(img, img.naturalWidth, img.naturalHeight), dynamic: false };
+  } catch { return null; }
 }
 
 export function releaseBackground(bg) {

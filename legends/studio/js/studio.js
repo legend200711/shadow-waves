@@ -7,7 +7,7 @@
  * viewers would receive. "Record" mode records a video file for the feed on the device.
  */
 import { GreenScreenEngine, DEFAULTS } from './engine/green-screen.js';
-import { builtInBackgrounds, animatedBackgrounds, backgroundFromFile, releaseBackground } from './engine/backgrounds.js';
+import { builtInBackgrounds, animatedBackgrounds, backgroundFromFile, releaseBackground, saveUploadedPicture, loadSavedUpload, forgetSavedUpload, SAVED_UPLOAD_ID } from './engine/backgrounds.js';
 import { openCamera, listCameras, stopStream, QUALITY } from './engine/camera.js';
 import { detectCapabilities, describeCapabilities } from './engine/capabilities.js';
 import { StudioRecorder, MAX_RECORDING_MS } from './engine/recorder.js';
@@ -49,6 +49,7 @@ const fmtBytes = b => b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.m
 
 /* ── state ── */
 const TEST = new URLSearchParams(location.search).has('test');
+const RETURN = new URLSearchParams(location.search).get('return') === 'go-live';
 const caps = detectCapabilities();
 const saved = loadSettings();
 const ui = {
@@ -68,10 +69,16 @@ engine.set(saved.settings);
 if (TEST) window.__studio = { engine, ui, caps };
 
 let saveTimer = null;
-function persist() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => saveSettings({ settings: { ...engine.settings, matte: false }, background: ui.background.startsWith('upload-') ? 'midnight-stage' : ui.background, quality: ui.quality, deviceId: ui.deviceId }), 250);
+/** The background id lives use: uploaded videos aren't kept, so lives fall back to the default. */
+function savedBackgroundId() {
+  if (!ui.background.startsWith('upload-')) return ui.background;
+  return 'midnight-stage';
 }
+function persistNow() {
+  clearTimeout(saveTimer); saveTimer = null;
+  saveSettings({ settings: { ...engine.settings, matte: false, enabled: comparing ? (ui.enabledBeforeCompare ?? true) : engine.settings.enabled }, background: savedBackgroundId(), quality: ui.quality, deviceId: ui.deviceId });
+}
+function persist() { clearTimeout(saveTimer); saveTimer = setTimeout(persistNow, 250); }
 
 /* ── toasts ── */
 function toast(text, type = 'info', ms = 3800) {
@@ -122,7 +129,9 @@ document.body.append(h('div.app',
   h('header.topbar.glass',
     h('div.brand', h('span.brand-hex', I('hex', 30)), h('div', h('div.brand-name', 'LEGENDS'), h('div.brand-sub', 'VIRTUAL STUDIO · GREEN SCREEN'))),
     viewSeg,
-    h('div.top-chips', rendererChip, h('span.chip.chip-iso', { title: 'Not connected to Legends. Nothing is uploaded or broadcast.' }, 'ISOLATED PREVIEW'))),
+    h('div.top-chips', rendererChip,
+      h('span.chip.chip-iso', { title: 'Your look is saved on this device and used when you go live on Legends. Video is processed on this device only.' }, 'USED IN YOUR LIVES'),
+      h('a.btn.primary.done-btn', { href: '../../#/go-live', 'data-done': '1' }, I('check', 16), RETURN ? 'Done' : 'Go Live'))),
   h('main.main', h('div.stage-col', stage, actionBar), panel),
   h('div#toasts'),
   h('video#pipVideo', { muted: true, playsInline: true, 'aria-hidden': 'true' })));
@@ -272,15 +281,26 @@ function chooseBackground(id, quiet) {
 async function addUpload(file) {
   try {
     const bg = await backgroundFromFile(file);
-    ui.uploads.push(bg);
-    chooseBackground(bg.id);
-    toast('Background added.', 'ok');
+    if (bg.kind === 'image' && saveUploadedPicture(bg)) {
+      // kept on this device for lives: it replaces the previously kept picture
+      ui.uploads = ui.uploads.filter(u => u.id !== SAVED_UPLOAD_ID);
+      releaseBackground(bg); // the kept copy is used from now on
+      const kept = await loadSavedUpload();
+      ui.uploads.push(kept);
+      chooseBackground(kept.id);
+      toast('Background added — it\'s also used when you go live.', 'ok');
+    } else {
+      ui.uploads.push(bg);
+      chooseBackground(bg.id);
+      toast(bg.kind === 'video' ? 'Video background added for this preview. Lives use pictures, library, animated, blur or colour backgrounds.' : 'Background added for this preview.', 'ok', 6000);
+    }
   } catch (e) { toast(e.message, 'error'); }
 }
 function removeUpload(id) {
   const i = ui.uploads.findIndex(b => b.id === id);
   if (i < 0) return;
   if (ui.background === id) chooseBackground('midnight-stage', true);
+  if (id === SAVED_UPLOAD_ID) forgetSavedUpload();
   releaseBackground(ui.uploads[i]);
   ui.uploads.splice(i, 1);
   paintPanel();
@@ -342,6 +362,7 @@ function setView(v) {
 }
 function setEnabled(on) {
   engine.set({ enabled: on });
+  persist();
   paintTools();
 }
 function setMode(mode, quiet) {
@@ -542,12 +563,12 @@ function discardResult() { if (ui.result) URL.revokeObjectURL(ui.result.url); ui
 function paintActions() {
   if (ui.view === 'live') {
     actionBar.replaceChildren(
-      h('div.ab-text', h('b', 'Camera preview before going live'), h('span', 'Set up your look, then run a test broadcast to see exactly what viewers get.')),
+      h('div.ab-text', h('b', 'Camera preview before going live'), h('span', 'Your look is saved on this device and used when you go live. Run a test broadcast to see exactly what viewers get.')),
       h('div.ab-btns',
         ui.loop
           ? h('button.btn.ghost', { type: 'button', 'data-loopback': 'stop', onclick: stopLoopback }, I('stop', 16), 'Stop test')
           : h('button.btn.ghost', { type: 'button', 'data-loopback': 'start', disabled: !caps.live, onclick: () => startLoopback().catch(e => toast(e.message, 'error')) }, I('broadcast', 16), 'Test broadcast'),
-        h('button.btn.live', { type: 'button', disabled: true, title: 'The studio is not connected to Legends Live yet (isolated preview).' }, I('live', 16), 'Go Live', h('small', 'after approval'))));
+        h('a.btn.live', { href: '../../#/go-live', 'data-go-live': '1', title: 'Your look is saved and used when you go live.' }, I('live', 16), 'Go Live')));
     return;
   }
   const r = ui.recorder;
@@ -620,7 +641,8 @@ document.addEventListener('keydown', e => {
   if (e.target.closest('input, select, textarea')) return;
   if (e.key === 'e' || e.key === 'E') setEnabled(!engine.settings.enabled);
 });
-window.addEventListener('pagehide', () => { stopStream(ui.stream); engine.destroy(); });
+window.addEventListener('pagehide', () => { if (saveTimer) persistNow(); stopStream(ui.stream); engine.destroy(); });
+document.addEventListener('click', e => { if (e.target.closest('[data-done], [data-go-live]') && saveTimer) persistNow(); }, true);
 
 /* ══════════════ Start ══════════════ */
 (async function init() {
@@ -630,6 +652,8 @@ window.addEventListener('pagehide', () => { stopStream(ui.stream); engine.destro
   await new Promise(r => setTimeout(r, 0));
   ui.library = builtInBackgrounds();
   ui.animated = animatedBackgrounds();
+  const kept = await loadSavedUpload();
+  if (kept) ui.uploads.push(kept);
   if (!['none', 'blur', 'color'].includes(ui.background) && !allBackgrounds().some(b => b.id === ui.background)) ui.background = 'midnight-stage';
   chooseBackground(ui.background, true);
   paintPanel();

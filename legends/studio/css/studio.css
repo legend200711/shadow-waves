@@ -81,6 +81,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   font-size: 11px; font-weight: 700; letter-spacing: .08em; color: var(--cyan); white-space: nowrap;
 }
 .chip-iso { color: var(--neon); border-color: rgba(57, 255, 136, .45); }
+.done-btn { height: 30px; padding: 0 14px; font-size: 13px; border-radius: 999px; }
 
 .seg { display: inline-flex; padding: 3px; border-radius: 999px; background: rgba(2, 6, 16, .7); border: 1px solid var(--line); }
 .seg button {
