@@ -22,7 +22,7 @@ import { burst } from './flame.js';
 
 const WINNER_MS = 9000;
 
-export function mountBattle(container, { battleId, hostUid, me, isHost, getParticipants, onActiveChange, onGift }) {
+export function mountBattle(container, { battleId, hostUid, me, isHost, getParticipants, getPeople, onActiveChange, onGift }) {
   let battle = null, phase = 'none', destroyed = false, active = false;
   let oppStage = null, oppParts = [], oppUid = null, oppNote = '';
   let finalizing = false, unlinkTimer = null, endedSeenAt = 0;
@@ -33,6 +33,8 @@ export function mountBattle(container, { battleId, hostUid, me, isHost, getParti
 
   /* ── DOM ── */
   const sideL = h('div.side.a', { 'data-side': 'left' });
+  // This live's co-hosts: still connected during a duel, shown small on the host's side.
+  const bench = h('div.duel-bench', { 'data-duel-bench': '1' }); const benchEls = new Map();
   const sideR = h('div.side.b', { 'data-side': 'right' });
   // data-rec: drawn into the host's live replay recording (media/stage-recorder.js).
   const split = h('div.battle-split', { 'data-battle': battleId }, sideL, sideR, h('div.vs', { 'data-rec': '', 'data-rec-fill': '#7a6bff' }, 'VS'));
@@ -95,6 +97,7 @@ export function mountBattle(container, { battleId, hostUid, me, isHost, getParti
     const lp = (getParticipants?.() || []).find(p => p.identity === lUid);
     if (lp?.video) { sideL.querySelector('.tl-ph')?.remove(); attachInto(sideL, lp.video, lp.isLocal); }
     else placeholder(sideL, lUid, lp ? 'Camera off' : 'Connecting…');
+    paintBench();
     const rp = oppParts.find(p => p.identity === oppUid);
     if (rp?.video) { sideR.querySelector('.tl-ph')?.remove(); attachInto(sideR, rp.video, false); }
     else placeholder(sideR, oppUid, oppNote || (rp ? 'Camera off' : 'Connecting…'));
@@ -109,6 +112,23 @@ export function mountBattle(container, { battleId, hostUid, me, isHost, getParti
       }
     });
     for (const [sid, { track, el }] of audioEls) if (!live.has(sid)) { track.detach(el); el.remove(); audioEls.delete(sid); }
+  }
+
+  function paintBench() {
+    const names = new Map((getPeople?.() || []).map(p => [p.uid, p.name]));
+    const guests = (getParticipants?.() || []).filter(p => p.identity !== hostUid && names.has(p.identity));
+    const keep = new Set();
+    for (const p of guests) {
+      keep.add(p.identity);
+      let x = benchEls.get(p.identity);
+      if (!x) { x = { el: h('div.duel-mini', { 'data-duel-guest': p.identity, 'data-rec': 'bg', 'data-rec-fill': '#03060d' }, h('span', { 'data-rec': '' }, names.get(p.identity))), sid: null }; benchEls.set(p.identity, x); }
+      if (p.video && x.sid !== p.video.sid) { x.el.querySelector('video')?.remove(); const v = p.video.attach(); v.muted = true; v.playsInline = true; x.el.prepend(v); x.sid = p.video.sid; }
+      if (!p.video && x.sid) { x.el.querySelector('video')?.remove(); x.sid = null; }
+      x.el.classList.toggle('mirror', !!p.isLocal);
+      if (x.el.parentNode !== bench) bench.appendChild(x.el);
+    }
+    for (const [uid, x] of benchEls) if (!keep.has(uid)) { x.el.remove(); benchEls.delete(uid); }
+    if (bench.parentNode !== sideL) sideL.appendChild(bench);
   }
 
   async function connectOpponent() {

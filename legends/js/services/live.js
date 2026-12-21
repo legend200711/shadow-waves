@@ -33,6 +33,7 @@ export function normalizeRoom(id, d = {}) {
     seats: d.seats || {},
     mutedUids: d.mutedUids || [],
     battleId: d.battleId || null,
+    battleKind: d.battleId ? (d.battleKind || 'duel') : null, // 'stage' (people on this stage) | 'duel' (another live)
     startedAt: d.startedAt || d.createdAt || null,
     thumbnail: d.thumbnail || '',
     heartbeatAt: d.heartbeatAt || 0,
@@ -67,7 +68,7 @@ export async function startRoom({ title, category, recordReplay = false }) {
     title: t, titleLower: t.toLowerCase(), category: category || 'Just Chatting',
     engine: 'livekit', roomName: roomNameFor(user.uid),
     status: 'live', isLive: true, viewers: 0, flames: 0, likes: 0, heartbeatAt: Date.now(),
-    seats: {}, mutedUids: [], battleId: null, recordReplay: !!recordReplay, recording: null,
+    seats: {}, mutedUids: [], battleId: null, battleKind: null, recordReplay: !!recordReplay, recording: null,
     startedAt: serverTimestamp(), createdAt: serverTimestamp(),
   });
   await updateDoc(doc(db, COL.users, user.uid), { isLive: true }).catch(() => {});
@@ -81,7 +82,7 @@ export async function startRoom({ title, category, recordReplay = false }) {
 export const setRecordingState = (hostUid, state, { record } = {}) =>
   updateDoc(roomRef(hostUid), { recording: state ? { state, at: Date.now() } : null, ...(record === undefined ? {} : { recordReplay: !!record }) }).catch(() => {});
 export async function endRoom(hostUid) {
-  await updateDoc(roomRef(hostUid), { status: 'ended', isLive: false, endedAt: serverTimestamp(), seats: {}, battleId: null, recording: null }).catch(() => {});
+  await updateDoc(roomRef(hostUid), { status: 'ended', isLive: false, endedAt: serverTimestamp(), seats: {}, battleId: null, battleKind: null, recording: null }).catch(() => {});
   await updateDoc(doc(db, COL.users, hostUid), { isLive: false }).catch(() => {});
 }
 

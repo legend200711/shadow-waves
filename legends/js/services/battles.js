@@ -42,14 +42,14 @@ export async function acceptBattle(id) {
     if (!s.exists() || s.data().status !== 'invited') throw Object.assign(new Error('gone'), { userMessage: 'This battle invite is no longer available.' });
     const startsAt = now + APP.battleCountdown * 1000;
     tx.update(battleRef(id), { status: 'active', acceptedAt: serverTimestamp(), startsAt, endsAt: startsAt + s.data().durationSec * 1000 });
-    tx.update(doc(db, COL.liveRooms, store.get().user.uid), { battleId: id });
+    tx.update(doc(db, COL.liveRooms, store.get().user.uid), { battleId: id, battleKind: 'duel' });
   });
 }
 export const declineBattle = id => updateDoc(battleRef(id), { status: 'declined' });
 export const cancelBattle = id => updateDoc(battleRef(id), { status: 'cancelled' });
 /** Challenger links the battle to their own room once accepted. */
-export const linkRoom = id => updateDoc(doc(db, COL.liveRooms, store.get().user.uid), { battleId: id });
-export const unlinkRoom = () => updateDoc(doc(db, COL.liveRooms, store.get().user.uid), { battleId: null }).catch(() => {});
+export const linkRoom = id => updateDoc(doc(db, COL.liveRooms, store.get().user.uid), { battleId: id, battleKind: 'duel' });
+export const unlinkRoom = () => updateDoc(doc(db, COL.liveRooms, store.get().user.uid), { battleId: null, battleKind: null }).catch(() => {});
 
 export function watchBattle(id, cb) {
   return onSnapshot(battleRef(id), s => cb(s.exists() ? { id: s.id, ...s.data() } : null), e => { console.warn('[battle]', e.code); cb(null); });
@@ -99,7 +99,22 @@ export async function battleHistory(uid, max = 30) {
   // Needs the battles (participants, status, endsAt) index; without it, read this Legend's battles and filter here.
   const { docs } = await getDocsIndexed('Battle history',
     query(...mine, where('status', '==', 'ended'), orderBy('endsAt', 'desc'), limit(max)), query(...mine, limit(300)), desc('endsAt', { missingFirst: false }));
-  const list = docs.filter(d => d.get('status') === 'ended').slice(0, max).map(d => ({ id: d.id, ...d.data() }));
-  const record = list.reduce((r, b) => { if (b.winner === 'draw') r.draws++; else if (b.winner === uid) r.wins++; else r.losses++; return r; }, { wins: 0, losses: 0, draws: 0 });
+  const list = docs.filter(d => d.get('status') === 'ended').slice(0, max).map(d => withResult({ id: d.id, ...d.data() }, uid));
+  const record = list.reduce((r, b) => { if (b.result === 'DRAW') r.draws++; else if (b.result === 'WIN') r.wins++; else r.losses++; return r; }, { wins: 0, losses: 0, draws: 0 });
   return { list, record };
+}
+/** One battle from this Legend's side: result, their score, the best other score and who it was against. */
+function withResult(b, uid) {
+  if (b.kind === 'stage') {
+    const mine = b.teamOf?.[uid], scores = b.scores || {};
+    const others = Object.entries(scores).filter(([k]) => k !== mine);
+    const best = others.sort((x, y) => y[1] - x[1])[0];
+    const rivals = (b.participants || []).filter(u => u !== uid && b.teamOf?.[u] !== mine);
+    const label = b.format === 'ffa' ? `Free-for-all · ${(b.participants || []).length}` : `${b.format.replace('v', ' vs ')}`;
+    return { ...b, result: b.winner === 'draw' ? 'DRAW' : b.winner === mine ? 'WIN' : 'LOSS', mine: scores[mine] || 0, theirs: best ? best[1] : 0,
+      opp: { uid: rivals[0] || b.room, name: `${label} · ${rivals.map(u => b.names?.[u] || 'Legend').join(', ')}`, avatar: b.avatars?.[rivals[0]] || '', avatarName: b.names?.[rivals[0]] || 'Legend' } };
+  }
+  const isA = b.a === uid;
+  return { ...b, result: b.winner === 'draw' ? 'DRAW' : b.winner === uid ? 'WIN' : 'LOSS', mine: isA ? b.scoreA : b.scoreB, theirs: isA ? b.scoreB : b.scoreA,
+    opp: isA ? { name: `vs ${b.bName}`, avatar: b.bAvatar, uid: b.b } : { name: `vs ${b.aName}`, avatar: b.aAvatar, uid: b.a } };
 }

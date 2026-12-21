@@ -148,11 +148,9 @@ export async function render(root, { params, query }) {
       const { list, record } = await battleHistory(uid);
       if (myGen !== loadGen) return;
       const rows = list.map(b => {
-        const isA = b.a === uid, opp = isA ? { name: b.bName, avatar: b.bAvatar, uid: b.b } : { name: b.aName, avatar: b.aAvatar, uid: b.a };
-        const mineScore = isA ? b.scoreA : b.scoreB, theirs = isA ? b.scoreB : b.scoreA;
-        const res = b.winner === 'draw' ? 'DRAW' : b.winner === uid ? 'WIN' : 'LOSS';
-        return h('div.list-item', { onclick: () => navigate(`/legend/${opp.uid}`), 'data-battle': b.id }, avatar(opp, 'sm'),
-          h('div.meta', h('div.name', `vs ${opp.name}`), h('div.sub', `${fmtNum(mineScore)} – ${fmtNum(theirs)} · ${timeAgo(b.endedAt || b.endsAt)}`)),
+        const { opp, mine: mineScore, theirs, result: res } = b;
+        return h('div.list-item', { onclick: () => navigate(`/legend/${opp.uid}`), 'data-battle': b.id }, avatar({ displayName: opp.avatarName || opp.name.replace(/^vs /, ''), avatar: opp.avatar }, 'sm'),
+          h('div.meta', h('div.name.truncate', opp.name), h('div.sub', `${fmtNum(mineScore)} – ${fmtNum(theirs)} · ${timeAgo(b.endedAt || b.endsAt)}`)),
           h(`span.pill${res === 'WIN' ? '.pill-blue' : '.pill-dark'}`, res));
       });
       mount(content, 

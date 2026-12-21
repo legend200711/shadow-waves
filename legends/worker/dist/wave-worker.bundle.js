@@ -495,12 +495,20 @@ async function handleGift(request, env, c) {
       if (!on) return fail(400, "bad_context", { reason: "live_not_on" });
       if (!((r.hostId || context.id) === recipientUid || r.seats?.[recipientUid])) return fail(400, "bad_context", { reason: "recipient_not_in_live" });
     }
+    const stage = context.type === "battle" && D.battle?.kind === "stage";
     if (context.type === "battle") {
       const b = D.battle, now = Date.now();
       if (!b || b.status !== "active" || now < b.startsAt || now > b.endsAt + 2e3) return fail(409, "battle_not_running");
-      if (recipientUid !== b.a && recipientUid !== b.b) return fail(400, "bad_context");
-      if (!D.room || context.id !== b.a && context.id !== b.b) return fail(400, "bad_context");
-      side = recipientUid === b.a ? "A" : "B";
+      if (stage) {
+        const r = D.room, on = r && (r.status ? r.status === "live" : r.isLive === true);
+        if (context.id !== b.room || !on) return fail(400, "bad_context", { reason: "live_not_on" });
+        if (!b.teamOf?.[recipientUid]) return fail(400, "bad_context", { reason: "recipient_not_in_battle" });
+        side = String(b.teamOf[recipientUid]);
+      } else {
+        if (recipientUid !== b.a && recipientUid !== b.b) return fail(400, "bad_context");
+        if (!D.room || context.id !== b.a && context.id !== b.b) return fail(400, "bad_context");
+        side = recipientUid === b.a ? "A" : "B";
+      }
     }
     const senderName = D.sender?.displayName || "A Legend", senderAvatar = D.sender?.avatar || "";
     const senderUsername = String(D.sender?.username || D.sender?.usernameLower || "");
@@ -600,11 +608,14 @@ async function handleGift(request, env, c) {
       ...side ? { side } : {}
     };
     if (context.type === "live") writes.push(setDoc(env, c, `liveRooms/${context.id}/liveMessages/${autoId()}`, chatLine, { serverTime: ["createdAt"] }));
-    if (context.type === "battle") {
+    if (stage) {
+      writes.push(setDoc(env, c, paths.battle, {}, { merge: true, inc: { [`points.\`${recipientUid}\``]: price, [`scores.${side}`]: price } }));
+      writes.push(setDoc(env, c, `liveRooms/${context.id}/liveMessages/${autoId()}`, chatLine, { serverTime: ["createdAt"] }));
+    } else if (context.type === "battle") {
       writes.push(setDoc(env, c, paths.battle, {}, { merge: true, inc: { [side === "A" ? "scoreA" : "scoreB"]: price } }));
       for (const host of [D.battle.a, D.battle.b]) writes.push(setDoc(env, c, `liveRooms/${host}/liveMessages/${autoId()}`, chatLine, { serverTime: ["createdAt"] }));
     }
-    const statRoom = context.type === "live" || recipientUid === context.id ? paths.room : D.recipientRoom ? paths.recipientRoom : null;
+    const statRoom = context.type === "live" || stage || recipientUid === context.id ? paths.room : D.recipientRoom ? paths.recipientRoom : null;
     if (isLive && statRoom) writes.push(setDoc(env, c, statRoom, {}, { merge: true, inc: { giftCount: 1 } }));
     try {
       await fs(env, c, "POST", `${root}:commit`, { writes, transaction }, bearer);

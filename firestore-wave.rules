@@ -738,16 +738,82 @@ service cloud.firestore {
       let d = request.resource.data;
       return d.winner == (d.scoreA == d.scoreB ? 'draw' : (d.scoreA > d.scoreB ? d.a : d.b));
     }
+    // Stage battles (kind 'stage', legends/js/services/battle-session.js): the people on ONE
+    // live's stage (host + co-hosts, 2–6) battle 1v1, 2v2, 3v3 or free-for-all. The host
+    // starts, cancels and finalises; viewers add flame points to one person (and their team)
+    // per write. Gift points are written by the gift endpoint (service account).
+    function isStage(d) { return d.get('kind', 'duel') == 'stage'; }
+    function stageCreateOk() {
+      let d = request.resource.data;
+      let room = get(/databases/$(database)/documents/liveRooms/$(request.auth.uid)).data;
+      let ps = d.participants.toSet();
+      let teams = ['t0', 't1', 't2', 't3', 't4', 't5'];
+      return d.room == request.auth.uid && d.a == request.auth.uid
+        && room.get('status', '') == 'live' && room.get('engine', '') == 'livekit'
+        && d.participants.size() >= 2 && d.participants.size() <= 6 && ps.size() == d.participants.size()
+        && ps.difference([request.auth.uid].toSet()).hasOnly(room.get('seats', {}).keys())
+        && d.format in ['1v1', '2v2', '3v3', 'ffa']
+        && d.teamOf.keys().toSet() == ps && d.teamOf.values().toSet().hasOnly(teams)
+        && d.scores.keys().toSet() == d.teamOf.values().toSet() && d.scores.values().toSet() == [0].toSet()
+        && d.teams == d.scores.size() && d.teams >= 2
+        && d.points.keys().toSet() == ps && d.points.values().toSet() == [0].toSet()
+        && d.status == 'active' && d.winner == null
+        && d.durationSec >= 30 && d.durationSec <= 600
+        && d.startsAt >= request.time.toMillis() - 30000 && d.startsAt <= request.time.toMillis() + 30000
+        && d.endsAt == d.startsAt + d.durationSec * 1000;
+    }
+    // A flame tap: one person's points and their team's score grow by the same 1–25.
+    function stageTapOk() {
+      let d = request.resource.data;
+      let t = resource.data.teamOf[d.tap];
+      let dp = d.points[d.tap] - resource.data.points[d.tap];
+      return changed().hasOnly(['points', 'scores', 'tap'])
+        && resource.data.status == 'active'
+        && request.time.toMillis() >= resource.data.startsAt - 2000
+        && request.time.toMillis() <= resource.data.endsAt + 2000
+        && d.tap in resource.data.participants
+        && d.points.diff(resource.data.points).affectedKeys().hasOnly([d.tap])
+        && d.scores.diff(resource.data.scores).affectedKeys().hasOnly([t])
+        && dp >= 1 && dp <= 25 && d.scores[t] - resource.data.scores[t] == dp;
+    }
+    // The winner must match the scores: the one team with the most points, or 'draw' if shared.
+    function stageTop(s, t) {
+      return (t == 't0' || s.get(t, 0) > s.get('t0', -1)) && (t == 't1' || s.get(t, 0) > s.get('t1', -1))
+        && (t == 't2' || s.get(t, 0) > s.get('t2', -1)) && (t == 't3' || s.get(t, 0) > s.get('t3', -1))
+        && (t == 't4' || s.get(t, 0) > s.get('t4', -1)) && (t == 't5' || s.get(t, 0) > s.get('t5', -1));
+    }
+    function stageWinnerOk() {
+      let d = request.resource.data;
+      let s = d.scores;
+      return (d.winner == 'draw' && !stageTop(s, 't0') && !stageTop(s, 't1') && !stageTop(s, 't2')
+                && !stageTop(s, 't3') && !stageTop(s, 't4') && !stageTop(s, 't5'))
+        || (d.winner != 'draw' && d.winner in s && stageTop(s, d.winner));
+    }
+    function stageUpdateOk() {
+      let r = resource.data;
+      let d = request.resource.data;
+      return (request.auth.uid == r.room && r.status == 'active'
+          && d.status == 'cancelled' && changed().hasOnly(['status', 'endedAt']))
+        || (request.auth.uid == r.room && r.status == 'active'
+          && request.time.toMillis() >= r.endsAt - 2000
+          && d.status == 'ended' && changed().hasOnly(['status', 'winner', 'endedAt'])
+          && stageWinnerOk())
+        || stageTapOk();
+    }
+
     match /battles/{battleId} {
       allow read: if isSignedIn();
+      allow create: if nonAnon() && isStage(request.resource.data) && stageCreateOk();
+      allow update: if isSignedIn() && isStage(resource.data) && stageUpdateOk();
       allow create: if nonAnon()
+        && !isStage(request.resource.data)
         && request.resource.data.a == request.auth.uid
         && request.resource.data.b != request.auth.uid
         && request.resource.data.participants == [request.auth.uid, request.resource.data.b]
         && request.resource.data.status == 'invited'
         && request.resource.data.scoreA == 0 && request.resource.data.scoreB == 0
         && request.resource.data.durationSec >= 30 && request.resource.data.durationSec <= 600;
-      allow update: if isSignedIn() && (
+      allow update: if isSignedIn() && !isStage(resource.data) && (
         // opponent accepts: timed window must match the configured duration
         (request.auth.uid == resource.data.b && resource.data.status == 'invited'
           && request.resource.data.status == 'active'
