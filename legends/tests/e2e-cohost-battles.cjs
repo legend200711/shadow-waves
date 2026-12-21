@@ -211,9 +211,10 @@ const battle = id => H.adminGet(`battles/${id}`);
   const bb3 = b3 && await battle(b3);
   ok(bb3 && bb3.format === '2v2' && bb3.teamOf[G[0].uid] === 't0' && bb3.teamOf[G[2].uid] === 't1' && bb3.participants.length === 4, 'Battle sheet starts the 2v2 with the chosen teams');
   await until(() => V.page.evaluate(() => !document.querySelector('[data-countdown]')), 10000);
-  const cols = await V.page.evaluate(() => [...document.querySelectorAll('.stage .tile-live.sb-in')].map(t => [t.dataset.team, Math.round(t.getBoundingClientRect().left)]));
-  const leftT0 = cols.filter(c => c[0] === 't0').every(c => cols.filter(d => d[0] === 't1').every(d => c[1] < d[1]));
-  ok(cols.length === 4 && leftT0, 'teams side by side: Team Blue on the left, Team Violet on the right');
+  const teamCols = () => V.page.evaluate(() => [...document.querySelectorAll('.stage .tile-live.sb-in')].map(t => [t.dataset.team, Math.round(t.getBoundingClientRect().left)]));
+  const sideBySide = c => c.length === 4 && c.filter(x => x[0] === 't0').every(x => c.filter(d => d[0] === 't1').every(d => x[1] < d[1]));
+  const cols = (await until(async () => { const c = await teamCols(); return sideBySide(c) && c; }, 5000, 200)) || await teamCols();
+  ok(sideBySide(cols), `teams side by side: Team Blue on the left, Team Violet on the right (${JSON.stringify(cols)})`);
   await V.page.screenshot({ path: `${OUT}/44-battle-2v2.png` });
   await host.page.click('[data-stage-battle-end]'); await host.page.click('[data-confirm]');
   await until(async () => !(await roomDoc(host.uid)).battleId, 10000);
@@ -233,8 +234,11 @@ const battle = id => H.adminGet(`battles/${id}`);
     ok(await until(() => V.page.evaluate(w => document.querySelector('[data-stage-results]')?.dataset.winner === w, expectWinner), 8000), `${label}: results show the winner`);
     await V.page.screenshot({ path: `${OUT}/46-battle-${format}-results.png` });
     if (autoClose) {
-      // nobody taps anything: the results close themselves (RESULTS_MS) and co-hosting carries on
-      ok(await until(async () => !(await roomDoc(host.uid)).battleId, 35000, 500), `${label}: results close on their own after the battle`);
+      // the results wait for the host's choice; nothing closes on its own, nobody is moved
+      await wait(25000);
+      ok((await roomDoc(host.uid)).battleId === id && await host.page.$('[data-hang-out]') && (await playing(V.page)).length === 6, `${label}: results wait for the host (25 s later still up, all 6 on camera)`);
+      await host.page.click('[data-hang-out]');
+      await until(async () => !(await roomDoc(host.uid)).battleId, 10000);
     } else {
       await host.page.click('[data-close-battle]');
       await until(async () => !(await roomDoc(host.uid)).battleId, 10000);

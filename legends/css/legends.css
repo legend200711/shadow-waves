@@ -647,10 +647,15 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .tile-live .sb-actions .round-btn { width: 38px; height: 38px; }
 .tile-live .sb-actions .chip { padding: 4px 9px; font-size: 11px; }
 .sb-overlay { display: contents; }
-.sb-results { position: absolute; z-index: 16; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(92%, 420px); max-height: 80%; overflow-y: auto; padding: 18px 16px; border-radius: 18px; text-align: center;
-  background: radial-gradient(circle at 50% 0, rgba(46,125,255,.28), rgba(2,6,18,.94) 70%); border: 1px solid rgba(110,170,255,.3); box-shadow: 0 20px 60px rgba(0,0,0,.6); animation: pop .4s var(--ease); }
+.sb-results { position: absolute; z-index: 16; left: var(--panel-l, 12px); right: var(--panel-r, 72px); margin-inline: auto; max-width: 420px; top: 50%; translate: 0 -50%; max-height: 80%; overflow-y: auto; padding: 14px 14px; border-radius: 18px; text-align: center;
+  background: radial-gradient(circle at 50% 0, rgba(46,125,255,.28), rgba(2,6,18,.94) 70%); border: 1px solid rgba(110,170,255,.3); box-shadow: 0 20px 60px rgba(0,0,0,.6); animation: sbIn .4s var(--ease); }
+/* Room below the cameras: the results sit there and cover nobody. */
+.room-below-ok .sb-results { top: calc(var(--below-top) + 6px); translate: none; max-height: calc(var(--below-h) - 10px); }
+@keyframes sbIn { from { scale: .85; opacity: 0; } }
+.sb-next { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+.sb-next .btn { min-height: 46px; justify-content: center; font-weight: 800; }
 .sb-results .w-crown { color: var(--gold); filter: drop-shadow(0 0 20px rgba(255,200,97,.8)); animation: crown 1.6s ease-in-out infinite; }
-.sb-results h2 { font-family: var(--font-display); letter-spacing: .25em; font-size: 24px; margin: 6px 0 10px; }
+.sb-results h2 { font-family: var(--font-display); letter-spacing: .25em; font-size: 22px; margin: 2px 0 8px; }
 .sb-final { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; text-align: left; }
 .sb-final-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 10px; background: rgba(255,255,255,.05); font-size: 13px; }
 .sb-final-row i { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
