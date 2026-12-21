@@ -536,7 +536,9 @@ export async function render(root, { params }) {
     const running = room.battleId && (room.battleKind !== 'stage' || ['countdown', 'live'].includes(battleCtl?.phase));
     if (running) { body.append(h('div.notice.info', 'A battle is in progress. Ending it keeps everyone on stage and the live carries on.'), h('button.btn.btn-danger.btn-block', { 'data-end-battle-now': '1', style: { marginTop: '12px' }, onclick: () => endCurrentBattle().then(() => document.querySelector('.scrim')?.click()).catch(e => toast(errMsg(e), { type: 'error' })) }, 'End battle now')); return; }
     const list = h('div.list');
-    body.append(stageBattleSetup(),
+    // The stage battle setup only appears once someone else is on stage; alone, the host just
+    // sees the lives they can challenge.
+    body.append(...(stagePeople().length >= 2 ? [stageBattleSetup()] : []),
       h('div.section', h('div.label', 'Battle another live')),
       h('p.muted.small', 'Challenge another live Legend. Viewers\' flames (1 point each) and gifts (their coin value) decide the winner.'),
       ...incomingBattles.map(b => battleInviteRow(b)), list);
@@ -564,7 +566,6 @@ export async function render(root, { params }) {
       const teamsN = format === 'ffa' ? 0 : f.teams;
       mount(box,
         h('div.section', h('div.label', `Battle on your stage · ${people.length} on stage`)),
-        people.length < 2 ? h('p.muted.small', 'Invite co-hosts to your stage to battle them: 1 vs 1, 2 vs 2, 3 vs 3 or a free-for-all of up to 6.') : null,
         h('div.seg', { role: 'tablist' }, Object.entries(SB.FORMATS).map(([k, x]) => h(`button${k === format ? '.active' : ''}`, { type: 'button', 'data-format': k, onclick: () => { format = k; teamOf = SB.defaultTeams(k, people); paint(); } }, k === 'ffa' ? 'All vs all' : x.label))),
         h('div', { style: { margin: '8px 0' } }, people.map(p => h('div.sb-person', { 'data-setup-person': p.uid },
           avatar({ displayName: p.name, avatar: p.avatar }, 'sm'),

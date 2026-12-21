@@ -68,6 +68,14 @@ async function flowing(page, peer) {
   await host.page.click('[data-start-live]');
   await host.page.waitForFunction(uid => location.hash === `#/live/${uid}`, host.uid, { timeout: 20000 });
   ok(await until(async () => (await roomDoc(host.uid))?.status === 'live'), '1. host starts a livestream');
+  // Alone on stage: the Battle sheet only offers other lives to challenge (no stage setup).
+  await until(() => host.page.$('[data-battle-btn]'), 8000);
+  await host.page.click('[data-battle-btn]');
+  await host.page.waitForSelector('.sheet', { timeout: 8000 });
+  const solo = await host.page.evaluate(() => ({ setup: !!document.querySelector('[data-stage-setup]'), other: /Battle another live/.test(document.querySelector('.sheet').textContent) }));
+  ok(!solo.setup && solo.other, `alone: the Battle sheet shows only "Battle another live", no stage battle setup (${JSON.stringify(solo)})`);
+  await host.page.screenshot({ path: `${OUT}/59-battle-sheet-alone.png` });
+  await host.page.keyboard.press('Escape'); await wait(400);
   for (const x of [co, V]) await H.go(x.page, `/live/${host.uid}`);
   await wait(1500);
 
@@ -92,6 +100,9 @@ async function flowing(page, peer) {
   };
 
   /* 4. Start a battle (Battle button → 1 vs 1 → 1 min → Start) */
+  await host.page.click('[data-battle-btn]');
+  ok(await until(() => host.page.$('[data-stage-setup] [data-start-stage-battle]:not([disabled])'), 8000), 'with a co-host on stage: the stage battle setup appears, ready to start');
+  await host.page.keyboard.press('Escape'); await wait(400);
   const startFromSheet = async () => {
     await host.page.click('[data-battle-btn]');
     await host.page.waitForSelector('[data-start-stage-battle]', { timeout: 10000 });
