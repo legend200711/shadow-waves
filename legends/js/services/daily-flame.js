@@ -21,9 +21,13 @@ import {
 import { COL } from '../core/config.js';
 import { store } from '../core/store.js';
 import * as DF from '../../shared/daily-flame.js';
-import { notify, notifySelf } from './notifications.js';
+// Namespace import on purpose: a tab opened before an update may still hold an older
+// notifications.js; a missing function is then skipped instead of breaking the live room.
+import * as N from './notifications.js';
 
-const C = COL.dfCommunities;
+// Collection names kept here too, for the same reason (an older config.js has no Daily Flame names).
+const C = COL.dfCommunities || 'dailyFlameCommunities';
+const SETTINGS = COL.siteSettings || 'siteSettings';
 export const memberRef = (creatorId, viewerId) => doc(db, C, creatorId, 'members', viewerId);
 const membersCol = creatorId => collection(db, C, creatorId, 'members');
 const claimsCol = (creatorId, viewerId) => collection(db, C, creatorId, 'members', viewerId, 'claims');
@@ -45,7 +49,7 @@ let cfg = DF.normalizeConfig(null), cfgAt = 0, cfgLoading = null;
 export const config = () => cfg;
 export function loadConfig(force = false) {
   if (!force && cfgAt && Date.now() - cfgAt < 10 * 60000) return Promise.resolve(cfg);
-  cfgLoading ||= getDoc(doc(db, COL.siteSettings, 'dailyFlame'))
+  cfgLoading ||= getDoc(doc(db, SETTINGS, 'dailyFlame'))
     .then(s => { cfg = DF.normalizeConfig(s.exists() ? s.data() : null); cfgAt = Date.now(); return cfg; })
     .catch(e => { console.warn('[daily-flame] config', e.code || e.message); return cfg; })
     .finally(() => { cfgLoading = null; });
@@ -112,8 +116,8 @@ export async function sendDailyFlame(creator, { announce = true } = {}) {
   // Level-up notifications (best effort): my own record, and the creator at milestones.
   if (summary.leveledUp) {
     const tier = DF.tierFor(summary.level).name;
-    notifySelf('df_level', { creatorId, creatorName: creator.name || 'a creator', creatorAvatar: creator.avatar || '', level: summary.level, tier });
-    if (DF.isMilestone(summary.level)) notify(creatorId, 'df_milestone', { level: summary.level, tier });
+    N.notifySelf?.('df_level', { creatorId, creatorName: creator.name || 'a creator', creatorAvatar: creator.avatar || '', level: summary.level, tier });
+    if (DF.isMilestone(summary.level)) N.notify(creatorId, 'df_milestone', { level: summary.level, tier });
   }
   return summary;
 }

@@ -17,7 +17,7 @@
 'use strict';
 
 /* ─── Version — bump this string to force a full cache refresh ─── */
-const CACHE_VERSION = 'snw-v2026.12.20-legends';
+const CACHE_VERSION = 'snw-v2026.12.21-legends';
 const CACHE_NAME    = `snw-shell-${CACHE_VERSION}`;
 const MEDIA_CACHE   = `snw-media-${CACHE_VERSION}`;
 
@@ -172,10 +172,12 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  /* LEGENDS app modules — network-first so deploys are picked up without a cache bump */
+  /* LEGENDS app modules — network-first so deploys are picked up without a cache bump.
+     'no-cache' revalidates with the server (a tiny 304 when unchanged) instead of trusting the
+     browser's HTTP cache, so right after a deploy a page never mixes old and new modules. */
   if (url.origin === self.location.origin && url.pathname.startsWith(`${BASE}legends/`) && !url.pathname.includes('/vendor/')) {
     event.respondWith(
-      fetch(request).then(res => {
+      (request.mode === 'navigate' ? fetch(request) : fetch(request, { cache: 'no-cache' })).then(res => {
         if (res && res.status === 200) { const c = res.clone(); caches.open(CACHE_NAME).then(cache => cache.put(request, c)); }
         return res;
       }).catch(() => caches.match(request))

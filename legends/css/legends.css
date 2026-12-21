@@ -664,6 +664,7 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .flip-x { transform: scaleX(-1); }
 
 /* ════════ THE DAILY FLAME (live loyalty levels per creator) ════════ */
+:root { --df-styles: 1; } /* lets daily-flame-ui.js notice a tab still holding an older stylesheet */
 .t-starter   { --t1: #8fd3ff; --t2: #2e7dff; }
 .t-rising    { --t1: #b8f3ff; --t2: #25b9ff; }
 .t-keeper    { --t1: #9dffd9; --t2: #14b88a; }

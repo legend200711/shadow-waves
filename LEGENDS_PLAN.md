@@ -50,6 +50,15 @@ legends/
 Routing uses hash routes (`#/home`, `#/legend/:uid`, `#/live/:hostUid` …). They
 work on Firebase Hosting and on the GitHub Pages CNAME without server config.
 
+**Updates while a tab is open.** Screens are loaded when first opened, so a tab opened before a
+deploy can load a new screen alongside the older modules it already holds. If they don't fit
+together (the new screen imports something an older module lacks), the router reloads the page
+once to load a single, consistent version. It does this at most once a minute; after that it shows a "Reload"
+message instead of freezing. The service worker revalidates `legends/` files with the server
+(`cache: 'no-cache'`, a small 304 when unchanged), so the browser cache never mixes versions
+right after a deploy. New code should still prefer namespace imports (`import * as X`) or fallbacks
+when it relies on something newly added to an existing module, as `services/daily-flame.js` does.
+
 Primary navigation (4 buttons): **HOME · CREATE · LEGEND · LIVE FEED**.
 Search, Messages and Notifications sit in the top bar.
 
@@ -248,6 +257,7 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
   * privacy;
   * persistence after sign-out;
   * configuration overrides.
+* `legends/tests/e2e-update-recovery.cjs`: a new version deployed while a tab is open. Go Live still opens the live (one automatic reload instead of a frozen "Starting…"); a screen that keeps failing shows a Reload message (9 checks)
 * `legends/tests/e2e-daily-flame.cjs`: THE DAILY FLAME in browsers (53 checks). It covers:
   * the button and panel in a live;
   * send, confirmation and level-up;
