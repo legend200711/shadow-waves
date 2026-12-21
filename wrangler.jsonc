@@ -1,0 +1,20 @@
+{
+  // wrangler.jsonc — read by Cloudflare Workers Builds (Git deploys), whose deploy
+  // command is a plain `npx wrangler deploy`. Same Worker as wrangler-wave.jsonc
+  // (see that file for the secrets and their notes); keep the two in step.
+  // keep_vars: variables set in the dashboard are left as they are on each deploy.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name":               "shadow-nexus-wave",
+  "main":               "wave-worker.js",
+  "compatibility_date": "2024-01-01",
+  "account_id":         "f276c4406b82d3c1e35efed1ef486235",
+  "keep_vars":          true,
+  "r2_buckets": [
+    { "binding": "BUCKET", "bucket_name": "legend2" }
+  ],
+  "vars": {
+    "FIREBASE_PROJECT_ID": "shadow-nexus-wave",
+    "BUCKET_NAME": "legend2",
+    "LIVEKIT_URL": "wss://chris-oxi8fwap.livekit.cloud"
+  }
+}
