@@ -444,6 +444,21 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
   * key rotation (new key accepted, retired key refused) and Google's key endpoint briefly failing.
 * `legends/tests/e2e-index-fallback.cjs`: the app on a database without the composite indexes LEGENDS added (19 checks). A test-only wrapper around the Firestore SDK refuses those queries the way production does. Messages, followers/following, gift history, battle history, the topic feed, #tag search, weekly flames and the live feed still load the right data in the right order, and no other screen depends on a missing index.
 * `legends/tests/e2e-social.cjs`: register, text/photo/video posts, feed autoplay, flames, Daily Flame, comments, follow, notifications, DMs with read receipts, privacy enforcement, followers-only posts, profile edit, search, gifting, responsive screenshots
+* `legends/tests/e2e-live-greenscreen.cjs`: the Virtual Studio green screen in a live (34 checks). A fake green-screen camera is used. It covers:
+  * Go Live: the saved look, the preview with the effect, the on/off switch, and Studio → Done;
+  * viewers receive the keyed camera with the original microphone;
+  * flip camera keeps the outgoing track;
+  * effects off/on mid-live;
+  * clean-plate privacy blur until the host captures the empty background;
+  * with the green screen off, the camera is sent untouched;
+  * ending the live stops everything.
+  The studio's own tests are in `legends/studio/tests/` (see `legends/studio/README.md`)
+* `legends/tests/e2e-studio-post.cjs`: a Virtual Studio recording posted to the feed (17 checks). It covers:
+  * "Record with Virtual Studio" in the video composer opens the studio in Record mode, with Back to post;
+  * the recording has a real duration and is seekable (WebM rebuilt);
+  * Post to feed brings it back to the composer on the device;
+  * the post is uploaded with its duration and a cover;
+  * the hand-off is used once.
 * `legends/tests/e2e-live.cjs`: 7 browsers, phone-to-phone video: go live, viewers, signaling rules, rogue-publisher rejection, viewer capacity, chat, flames, gifts, 6-person stage (request + invites), moderation (force-mute stops audio on other phones), layout changes, battle with flames + gifts, winner, history, end live
 * `legends/tests/e2e-r2-upload.cjs`: image uploads to R2, generic upload/delete auth
 * `legends/tests/e2e-routes.cjs`: connections, insights, settings, DM policy, private account, block/unblock, search, notification filters, logout/login, auth guard
