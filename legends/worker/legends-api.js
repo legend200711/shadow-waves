@@ -299,8 +299,12 @@ async function handleGift(request, env, c) {
     if (context.type === 'profile' && context.id !== recipientUid) return fail(400, 'bad_context');
     if (context.type === 'post' && (!D.post || D.post.creatorId !== recipientUid)) return fail(400, 'bad_context');
     if (context.type === 'live') {
+      // Read the room as the app does (normalizeRoom): status falls back to isLive, hostId to the room id.
       const r = D.room;
-      if (!r || r.status !== 'live' || !(r.hostId === recipientUid || r.seats?.[recipientUid])) return fail(400, 'bad_context');
+      const on = r && (r.status ? r.status === 'live' : r.isLive === true);
+      if (!r) return fail(400, 'bad_context', { reason: 'live_not_found' });
+      if (!on) return fail(400, 'bad_context', { reason: 'live_not_on' });
+      if (!((r.hostId || context.id) === recipientUid || r.seats?.[recipientUid])) return fail(400, 'bad_context', { reason: 'recipient_not_in_live' });
     }
     if (context.type === 'battle') {
       const b = D.battle, now = Date.now();
@@ -374,7 +378,7 @@ async function handleGift(request, env, c) {
       if (e.fsStatus === 'ABORTED' || e.status === 409) continue; // contention → retry
       if (e.fsStatus === 'ALREADY_EXISTS') return json(c, 200, { ok: true, duplicate: true, txId: test ? testTxId : txId, test, ...(test ? { balance: null } : {}) });
       console.error('[legends/gift] commit failed', e.message, e.detail);
-      return json(c, 500, { error: 'gift_failed' });
+      return json(c, 500, { error: 'gift_failed', reason: String(e.fsStatus || e.status || 'commit_failed') });
     }
   }
   return json(c, 503, { error: 'busy', message: 'Too many gifts at once — try again.' });

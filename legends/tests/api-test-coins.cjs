@@ -207,7 +207,14 @@ const nextTx = () => `tc-${String(++txN).padStart(6, '0')}-${Math.random().toStr
   await adminDelete(`waveBlocks/${H.uid}_${T.uid}`);
   await adminSet(`liveRooms/${X.uid}`, { hostId: X.uid, status: 'ended', engine: 'livekit', seats: {} });
   r = await send(T, 'black_cat', X, { type: 'live', id: X.uid }, { mode: 'test' });
-  ok(r.body.error === 'bad_context', 'TEST gifts need a live that is on');
+  ok(r.body.error === 'bad_context' && r.body.reason === 'live_not_on', 'TEST gifts need a live that is on (reason live_not_on)');
+  // A room written without status/hostId is read as the app reads it: isLive, and the room id as host.
+  await adminSet(`liveRooms/${X.uid}`, { isLive: true, engine: 'livekit', seats: {} });
+  r = await send(T, 'black_cat', X, { type: 'live', id: X.uid }, { mode: 'test' });
+  ok(r.status === 200 && r.body.test === true, 'a live with only isLive: true takes TEST gifts');
+  await adminDelete(`liveRooms/${X.uid}`);
+  r = await send(T, 'black_cat', X, { type: 'live', id: X.uid }, { mode: 'test' });
+  ok(r.body.error === 'bad_context' && r.body.reason === 'live_not_found', 'a missing live is refused (reason live_not_found)');
   r = await post('/legends/gift', { idToken: 'garbage', giftId: 'black_cat', recipientUid: H.uid, context: live, clientTxId: nextTx(), mode: 'test' });
   ok(r.status === 401, 'TEST gifts need a signed-in account');
 

@@ -89,8 +89,23 @@ export async function sendGift(giftId, recipientUid, context, { test = false } =
       gifting_disabled: 'Gifting is currently disabled by the platform.',
       test_coins_unavailable: 'TEST coins aren\'t available for this account right now. Nothing was sent or charged.',
       blocked: 'You can\'t send gifts to this Legend.',
+      unauthenticated: 'Your sign-in has expired. Sign out and back in, then try again.',
+      recipient_not_found: 'This Legend\'s profile could not be found.',
+      gift_disabled: 'This gift is turned off right now. Pick another one.',
+      unknown_gift: 'The server doesn\'t know this gift. Redeploy the Worker so its gift list matches the app.',
+      battle_not_running: 'The battle isn\'t running any more.',
+      busy: 'Too many gifts at once. Try again.',
+      gift_failed: 'The server could not save the gift. Nothing was sent or charged. Try again.',
     };
-    throw Object.assign(new Error(data.error || 'gift'), { userMessage: map[data.error] || data.message || 'Gift could not be sent.', code: data.error });
+    const reasons = {
+      live_not_found: 'This live could not be found. It may have ended.',
+      live_not_on: 'This live has ended.',
+      recipient_not_in_live: 'This Legend is no longer in the live.',
+    };
+    // Always name the server's code, so an unexpected refusal can be traced.
+    const code = data.error || `http_${res.status}`;
+    const text = (data.error === 'bad_context' && reasons[data.reason]) || map[data.error] || data.message || 'Gift could not be sent.';
+    throw Object.assign(new Error(code), { userMessage: `${text} (${code}${data.reason ? `: ${data.reason}` : ''})`, code: data.error });
   }
   return data; // { ok, txId, test, balance (null for TEST gifts), coins }
 }
