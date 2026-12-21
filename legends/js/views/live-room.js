@@ -210,7 +210,6 @@ export async function render(root, { params }) {
       });
       await stage.connect(L.roomNameFor(hostUid), { publish });
       videoNote = '';
-      if (stage === st) watchGreenScreen(st);
     } catch (e) {
       console.warn('[live] connect failed', e);
       videoNote = e instanceof LiveUnavailableError ? e.message : errMsg(e);
@@ -295,38 +294,6 @@ export async function render(root, { params }) {
     e.preventDefault(); const t = chatInput.value; if (!t.trim()) return; chatInput.value = '';
     try { await L.sendChat(hostUid, t, { dfLevel: dfMember?.level }); } catch (x) { chatInput.value = t; toast(x.code === 'permission-denied' ? 'You\'ve been muted in this chat.' : errMsg(x), { type: 'error' }); }
   } }, chatInput);
-  /* ── Green screen (Virtual Studio) on this phone's camera ── */
-  function watchGreenScreen(st) {
-    const eng = st.greenScreen?.engine;
-    if (!eng) return;
-    eng.addEventListener('fallback', e => {
-      if (stage !== st) return;
-      if (e.detail.from === 'ai') toast('AI background couldn\'t start on this device. Viewers see a blur until you capture your empty background (green screen button).', { type: 'error', ms: 8000 });
-      paintBar();
-    });
-    eng.addEventListener('status', () => { if (stage === st) paintBar(); });
-    if (eng.needsPlate) toast('Viewers see a blur until you capture your empty background — tap the green screen button.', { ms: 7000 });
-  }
-  function greenScreenSheet() {
-    const eng = stage?.greenScreen?.engine;
-    if (!eng) return;
-    const s = eng.settings;
-    const capture = () => {
-      let n = 5;
-      const step = () => {
-        if (!stage || stage.greenScreen?.engine !== eng) return;
-        if (n === 0) { toast(eng.capturePlate() ? 'Empty background captured — step back in!' : 'The camera isn\'t ready yet.', { type: 'success' }); paintBar(); return; }
-        toast(`Step out of the frame… ${n}`, { ms: 950 }); n--; setTimeout(step, 1000);
-      };
-      step();
-    };
-    actionSheet('Green screen', [
-      { label: s.enabled ? 'Turn effects off' : 'Turn effects on', icon: 'sparkle', onClick: () => { eng.set({ enabled: !s.enabled }); toast(s.enabled ? 'Green screen on.' : 'Green screen off — viewers see your camera as it is.'); paintBar(); } },
-      s.enabled && s.mode === 'plate' && { label: eng.plateReady ? 'Capture empty background again' : 'Capture empty background (5 s)', icon: 'image', onClick: capture },
-      s.enabled && s.mode === 'ai' && eng.aiState === 'loading' && { label: 'AI is still loading — viewers see a blur meanwhile', icon: 'history', onClick: () => {} },
-    ]);
-  }
-
   function paintBar() {
     if (!room || ended) return;
     const btns = [chatForm], rail = [];
@@ -340,9 +307,6 @@ export async function render(root, { params }) {
           try { await stage?.setCam(!stage.camOn); } catch (e) { toast(errMsg(e), { type: 'error' }); } paintBar();
         } }, raw(icon(stage?.camOn ? 'cam' : 'camOff', 20))));
       rail.push(h('button.round-btn', { 'aria-label': 'Flip camera', onclick: () => stage?.flipCamera().catch(() => {}) }, raw(icon('flip', 20))));
-      const gsEng = stage?.greenScreen?.engine;
-      if (gsEng) rail.push(h(`button.round-btn${gsEng.settings.enabled ? '.lit' : ''}`, { 'aria-label': 'Green screen', 'data-green-screen': '1', onclick: greenScreenSheet },
-        raw(icon('sparkle', 20)), gsEng.needsPlate ? h('span.badge', '!') : null));
     }
     if (dfBtn && dfCfg.enabled) rail.unshift(dfBtn);
     if (role === 'host') {
