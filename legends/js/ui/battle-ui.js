@@ -98,7 +98,7 @@ export function mountBattle(container, { battleId, hostUid, me, isHost, getParti
     const lp = (getParticipants?.() || []).find(p => p.identity === lUid);
     if (lp?.video) { sideL.querySelector('.tl-ph')?.remove(); attachInto(sideL, lp.video, lp.isLocal); }
     else placeholder(sideL, lUid, lp ? 'Camera off' : 'Connecting…');
-    paintBench();
+    paintBench(); requestAnimationFrame(frame);
     const rp = oppParts.find(p => p.identity === oppUid);
     if (rp?.video) { sideR.querySelector('.tl-ph')?.remove(); attachInto(sideR, rp.video, false); }
     else placeholder(sideR, oppUid, oppNote || (rp ? 'Camera off' : 'Connecting…'));
@@ -245,6 +245,21 @@ export function mountBattle(container, { battleId, hostUid, me, isHost, getParti
   /* ── Wiring ── */
   root.style.display = 'none';
   mount(container, root);
+  /* Framing: each camera is shown whole (object-fit: contain, its own shape, nothing cropped or
+     zoomed), centred in the part of its panel that the score bar, names, flame / gift buttons
+     and the bottom bar leave clear, so no head sits under them. Both panels use the same area. */
+  function frame() {
+    if (destroyed) return;
+    const S = split.getBoundingClientRect(); if (!S.height) return;
+    const bottomOf = els => Math.max(S.top, ...els.filter(e => e && e.getBoundingClientRect().height).map(e => e.getBoundingClientRect().bottom));
+    const top = bottomOf([hud, ...split.querySelectorAll('.side-actions'), bench.children.length ? bench : null]) - S.top + 6;
+    const bar = container.closest('.room')?.querySelector('.room-bar');
+    const bt = bar?.getBoundingClientRect();
+    const bottom = bt?.height ? Math.max(0, S.bottom - bt.top) + 6 : 0;
+    split.style.setProperty('--duel-top', `${Math.round(Math.max(0, top))}px`);
+    split.style.setProperty('--duel-bottom', `${Math.round(bottom)}px`);
+  }
+  const framer = new ResizeObserver(() => frame()); framer.observe(split); framer.observe(hud); framer.observe(bench);
   let built = false;
   const unsub = B.watchBattle(battleId, b => {
     if (destroyed) return;
@@ -274,7 +289,7 @@ export function mountBattle(container, { battleId, hostUid, me, isHost, getParti
   function destroy() {
     if (destroyed) return;
     destroyed = true;
-    unsub(); clearInterval(iv); clearTimeout(unlinkTimer);
+    unsub(); clearInterval(iv); clearTimeout(unlinkTimer); framer.disconnect();
     oppStage?.disconnect();
     unBorrow.forEach(f => f()); unBorrow = []; borrowed = null;
     for (const { track, el } of audioEls.values()) { try { track.detach(el); } catch {} el.remove(); }

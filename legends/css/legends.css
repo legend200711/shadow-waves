@@ -615,7 +615,7 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .battle-timer.hot { color: var(--live); border-color: var(--live); animation: blink 1s infinite; }
 .battle-split { position: relative; flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; background: #000; }
 .battle-split .side { position: relative; overflow: hidden; background: #03060d; }
-.battle-split .side video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.battle-split .side video { position: absolute; left: 0; right: 0; top: var(--duel-top, 0px); width: 100%; height: calc(100% - var(--duel-top, 0px) - var(--duel-bottom, 0px)); object-fit: contain; object-position: center; }
 .battle-split .side.a { box-shadow: inset 0 0 0 2px rgba(58,160,255,.5); }
 .battle-split .side.b { box-shadow: inset 0 0 0 2px rgba(176,107,255,.5); }
 .battle-split .side .side-actions { position: absolute; z-index: 6; top: calc(var(--safe-t) + 128px); left: 0; right: 0; display: flex; justify-content: center; align-items: center; gap: 8px; }
