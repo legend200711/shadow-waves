@@ -23,6 +23,9 @@ export async function challenge(opponentRoom, durationSec = APP.battleSeconds) {
   const opp = await getDoc(doc(db, COL.liveRooms, opponentRoom.hostId));
   if (!opp.exists() || opp.data().status !== 'live') throw Object.assign(new Error('offline'), { userMessage: `${opponentRoom.hostName} is no longer live.` });
   if (opp.data().battleId) throw Object.assign(new Error('busy'), { userMessage: `${opponentRoom.hostName} is already in a battle.` });
+  // A live co-hosting with another live only battles that live.
+  const ol = opp.data().link?.uid;
+  if (ol && ol !== user.uid) throw Object.assign(new Error('busy'), { userMessage: `${opponentRoom.hostName} is co-hosting with another live.` });
   const ref = await addDoc(collection(db, COL.battles), {
     a: user.uid, b: opponentRoom.hostId, participants: [user.uid, opponentRoom.hostId],
     aName: profile.displayName, aAvatar: profile.avatar || '',

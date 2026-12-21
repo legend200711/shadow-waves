@@ -38,6 +38,9 @@ export function normalizeRoom(id, d = {}) {
     // spotlight: who is big in the Spotlight layout (null = the host).
     layout: typeof d.layout === 'string' ? d.layout : 'auto',
     spotlight: typeof d.spotlight === 'string' ? d.spotlight : null,
+    // Co-hosting with another live: the partner host this live is linked to. A link is shown
+    // only while both lives point at each other (see ui/live-link.js).
+    link: d.link && typeof d.link.uid === 'string' ? { uid: d.link.uid, name: d.link.name || 'Legend', avatar: d.link.avatar || '' } : null,
     startedAt: d.startedAt || d.createdAt || null,
     thumbnail: d.thumbnail || '',
     heartbeatAt: d.heartbeatAt || 0,
@@ -56,7 +59,7 @@ export function normalizeRoom(id, d = {}) {
  * Seats never depend on battleId and battles never touch seats, so moving between these
  * states never disconnects anyone.
  */
-export const liveMode = r => r?.battleId ? 'battle' : Object.keys(r?.seats || {}).length ? 'cohost' : 'solo';
+export const liveMode = r => r?.battleId ? 'battle' : (Object.keys(r?.seats || {}).length || r?.link) ? 'cohost' : 'solo';
 export const isStale = r => r.engine === 'livekit' && r.heartbeatAt && Date.now() - r.heartbeatAt > 180000;
 export const heartbeat = hostUid => updateDoc(roomRef(hostUid), { heartbeatAt: Date.now() }).catch(() => {});
 /** URL to open a room: Legends rooms open in-app, legacy rooms in the classic player. */
@@ -81,7 +84,7 @@ export async function startRoom({ title, category, recordReplay = false }) {
     title: t, titleLower: t.toLowerCase(), category: category || 'Just Chatting',
     engine: 'livekit', roomName: roomNameFor(user.uid),
     status: 'live', isLive: true, viewers: 0, flames: 0, likes: 0, heartbeatAt: Date.now(),
-    seats: {}, mutedUids: [], battleId: null, battleKind: null, layout: 'auto', spotlight: null, recordReplay: !!recordReplay, recording: null,
+    seats: {}, mutedUids: [], battleId: null, battleKind: null, link: null, layout: 'auto', spotlight: null, recordReplay: !!recordReplay, recording: null,
     startedAt: serverTimestamp(), createdAt: serverTimestamp(),
   });
   await updateDoc(doc(db, COL.users, user.uid), { isLive: true }).catch(() => {});
@@ -95,7 +98,7 @@ export async function startRoom({ title, category, recordReplay = false }) {
 export const setRecordingState = (hostUid, state, { record } = {}) =>
   updateDoc(roomRef(hostUid), { recording: state ? { state, at: Date.now() } : null, ...(record === undefined ? {} : { recordReplay: !!record }) }).catch(() => {});
 export async function endRoom(hostUid) {
-  await updateDoc(roomRef(hostUid), { status: 'ended', isLive: false, endedAt: serverTimestamp(), seats: {}, battleId: null, battleKind: null, recording: null }).catch(() => {});
+  await updateDoc(roomRef(hostUid), { status: 'ended', isLive: false, endedAt: serverTimestamp(), seats: {}, battleId: null, battleKind: null, link: null, recording: null }).catch(() => {});
   await updateDoc(doc(db, COL.users, hostUid), { isLive: false }).catch(() => {});
 }
 
@@ -198,6 +201,45 @@ export async function seatGuest(hostUid, guest, room) {
   await deleteDoc(doc(db, COL.liveRooms, hostUid, 'invites', guest.uid)).catch(() => {});
   await systemLine(hostUid, `${guest.name} joined the stage`);
 }
+/* ── Co-hosting with another live ──
+   liveRooms/{to}/links/{from}: host `from` asks host `to` to co-host (pending → accepted /
+   declined, or deleted when cancelled). On accepting, each host writes `link` on their OWN
+   room; the two lives are linked while both point at each other. Ending = a host clears their
+   own `link`; the other side sees it and clears theirs. No connection of either live changes. */
+const linkRef = (toUid, fromUid) => doc(db, COL.liveRooms, toUid, 'links', fromUid);
+const busy = msg => Object.assign(new Error('busy'), { userMessage: msg });
+export async function sendLinkInvite(target) {
+  const { user, profile } = store.get();
+  const [mine, theirs] = await Promise.all([getDoc(roomRef(user.uid)), getDoc(roomRef(target.hostId))]);
+  if (!theirs.exists() || theirs.data().status !== 'live') throw busy(`${target.hostName} is no longer live.`);
+  if (theirs.data().link?.uid) throw busy(`${target.hostName} is already co-hosting with another live.`);
+  if (theirs.data().battleId) throw busy(`${target.hostName} is in a battle right now.`);
+  if (mine.data()?.link?.uid) throw busy('End your current live co-host first.');
+  await deleteDoc(linkRef(target.hostId, user.uid)).catch(() => {});
+  await setDoc(linkRef(target.hostId, user.uid), { from: user.uid, name: profile.displayName, avatar: profile.avatar || '', status: 'pending', createdAt: serverTimestamp() });
+}
+export const cancelLinkInvite = toUid => deleteDoc(linkRef(toUid, store.get().user.uid)).catch(() => {});
+export function watchSentLink(toUid, cb) {
+  return onSnapshot(linkRef(toUid, store.get().user.uid), s => cb(s.exists() ? { id: s.id, ...s.data() } : null), () => cb(null));
+}
+export function watchLinkInvites(uid, cb) {
+  return onSnapshot(query(collection(db, COL.liveRooms, uid, 'links'), where('status', '==', 'pending'), limit(10)),
+    s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), e => { console.warn('[live] link invites', e.code); cb([]); });
+}
+export async function acceptLink(inv) {
+  const me = store.get().user.uid;
+  const [mine, theirs] = await Promise.all([getDoc(roomRef(me)), getDoc(roomRef(inv.from))]);
+  if (mine.data()?.link?.uid) throw busy('End your current live co-host first.');
+  if (mine.data()?.battleId) throw busy('Finish your battle first.');
+  if (!theirs.exists() || theirs.data().status !== 'live') throw busy(`${inv.name} is no longer live.`);
+  if (theirs.data().link?.uid && theirs.data().link.uid !== me) throw busy(`${inv.name} is co-hosting with another live.`);
+  await updateDoc(linkRef(me, inv.from), { status: 'accepted', respondedAt: serverTimestamp() });
+  await setLink(me, { uid: inv.from, name: inv.name, avatar: inv.avatar });
+}
+export const declineLink = inv => updateDoc(linkRef(store.get().user.uid, inv.from), { status: 'declined', respondedAt: serverTimestamp() });
+/** A host links their own live to a partner (or unlinks with null). */
+export const setLink = (hostUid, p) => updateDoc(roomRef(hostUid), { link: p ? { uid: p.uid, name: p.name || 'Legend', avatar: p.avatar || '', since: Date.now() } : null });
+
 /** Host picks the camera layout; only the room doc changes, so no connection is touched. */
 export const setLayout = (hostUid, layout, spotlight = null) => updateDoc(roomRef(hostUid), { layout, spotlight });
 export const unseatGuest = (hostUid, uid) => updateDoc(roomRef(hostUid), { [`seats.${uid}`]: deleteField() });
