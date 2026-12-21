@@ -1,10 +1,11 @@
 /**
  * stage-layout.js — fits 2–6 camera tiles inside the part of the live screen that nothing
  * covers: below the top bar (and a battle's score bar), above the bottom bar, left of the
- * button rail and, on wide screens, right of the chat. Each tile keeps the cameras' aspect
- * ratio and the video inside it is shown whole (object-fit: contain), so no face or camera
- * window is cut off. Recomputed when people join or leave, the screen turns or resizes, or a
- * camera's size becomes known.
+ * button rail and, on wide screens, right of the chat. While co-hosting each tile has its own
+ * camera's exact shape (a phone held upright, a laptop webcam, a phone turned sideways) and the
+ * video inside it is shown whole (object-fit: contain), so nobody is zoomed, cropped or shrunk
+ * into someone else's shape; a battle gives everyone one shape (its team columns). Recomputed
+ * when people join or leave, the screen turns or resizes, or a camera's size becomes known.
  *
  * Layouts (spec): 2 side by side · 3 in a row or 2 + 1 · 4 as 2×2 · 5 as 3 + 2 or 2 + 2 + 1 ·
  * 6 as 3×2 or 2×3 — whichever gives the biggest tiles on this screen. A team battle puts each
@@ -30,42 +31,82 @@ export const layoutKey = k => (LAYOUTS.some(l => l.key === k) ? k : 'auto');
 
 /**
  * Tile rectangles for n tiles in a box with the chosen layout. team: a battle's team columns
- * (a running stage battle always uses them). Returns { tiles: [rect], bottom }.
+ * (a running stage battle always uses them). aspects: each tile's own camera shape (w/h);
+ * without it every tile has the shape `aspect`. Returns { tiles: [rect], bottom }.
  */
-export function arrange(n, box, aspect, { layout = 'auto', team = null } = {}) {
+export function arrange(n, box, aspect, { layout = 'auto', team = null, aspects = null } = {}) {
   if (team) return placeTiles(n, box, planGrid(n, box, aspect, { cols: team.cols, rows: team.rows }), team.cells);
+  const A = Array.from({ length: n }, (_, i) => aspects?.[i] || aspect);
   const L = LAYOUTS.find(l => l.key === layout);
-  if (n >= 2 && L?.key === 'spotlight') return spotlight(n, box, aspect);
-  if (n >= 2 && L?.cols) { const cols = Math.min(L.cols, n); return placeTiles(n, box, planGrid(n, box, aspect, { cols, rows: Math.ceil(n / cols) })); }
-  return placeTiles(n, box, planGrid(n, box, aspect));
+  if (n >= 2 && L?.key === 'spotlight') return spotlight(n, box, A);
+  return fitRows(n, box, A, n >= 2 && L?.cols ? [Math.min(L.cols, n)] : colsFor(n));
 }
 
+/** The biggest rectangle of shape a (w/h) inside w × h. */
+const fit = (a, w, h) => (w / a > h ? { w: h * a, h } : { w, h: w / a });
+
+/* Rows of cameras, each in a panel of its own shape. For each column count allowed, every
+   camera gets the biggest panel of its shape that fits one cell; the count whose smallest
+   camera is biggest wins (then the one using the most screen). Rows are packed side by side
+   and centred, so cameras of one shape line up as a plain grid, and a camera of another shape
+   (a laptop among phones) keeps its own shape instead of being shrunk into theirs. */
+function fitRows(n, box, A, options) {
+  let best = null;
+  for (const cols of options) {
+    const rows = Math.ceil(n / cols);
+    const cw = (box.w - GAP * (cols - 1)) / cols, ch = (box.h - GAP * (rows - 1)) / rows;
+    if (cw <= 0 || ch <= 0) continue;
+    const exact = A.map(a => fit(a, cw, ch)), sizes = exact.map(s => ({ w: Math.floor(s.w), h: Math.floor(s.h) }));
+    const area = l => l.map(s => s.w * s.h), sum = l => l.reduce((t, x) => t + x, 0);
+    // Compared as planGrid always did (this count's exact size against the best's whole-pixel
+    // size), so with one camera shape the same column count wins as before.
+    const minX = Math.min(...area(exact)), min = Math.min(...area(sizes));
+    if (!best || minX > best.min || (minX === best.min && sum(area(exact)) > best.total)) best = { cols, rows, sizes, min, total: sum(area(sizes)) };
+  }
+  if (!best) return placeTiles(n, box, { cols: 1, rows: n, w: 0, h: 0 });
+  const { cols, rows, sizes } = best;
+  const lines = Array.from({ length: rows }, (_, r) => sizes.slice(r * cols, (r + 1) * cols));
+  const lineH = lines.map(l => Math.max(...l.map(s => s.h)));
+  const blockH = lineH.reduce((t, x) => t + x, 0) + GAP * (rows - 1);
+  let y = box.y + Math.max(0, (box.h - blockH) / 2 * (box.centerY ? 1 : 0)), right = 0;
+  const out = [];
+  lines.forEach((l, r) => {
+    const lineW = l.reduce((t, s) => t + s.w, 0) + GAP * (l.length - 1);
+    let x = box.x + (box.w - lineW) / 2;
+    for (const s of l) { out.push({ left: Math.round(x), top: Math.round(y + (lineH[r] - s.h) / 2), width: s.w, height: s.h }); x += s.w + GAP; }
+    right = Math.max(right, x - GAP);
+    y += lineH[r] + GAP;
+  });
+  return { tiles: out, bottom: y - GAP, right };
+}
+
+/** Where the i-th of a row / column of tiles starts (same sizes: i steps, as before). */
+const offset = (list, k, i) => (list.every(s => s[k] === list[0][k]) ? i * (list[0][k] + GAP) : list.slice(0, i).reduce((t, s) => t + s[k] + GAP, 0));
+
 /* Spotlight: the first tile big; the rest small in a row below it (tall screens) or in a
-   column beside it (wide screens). Every tile keeps the camera's shape. */
-function spotlight(n, box, a) {
+   column beside it (wide screens). Every tile keeps its own camera's shape. */
+function spotlight(n, box, A) {
   const k = n - 1, out = [];
   let bottom;
   if (box.h > box.w) {
-    let sw = Math.min((box.w - GAP * (k - 1)) / k, box.w * 0.34), sh = sw / a;
-    if (sh > box.h * 0.3) { sh = box.h * 0.3; sw = sh * a; }
-    let bw = box.w, bh = bw / a;
-    if (bh > box.h - sh - GAP) { bh = box.h - sh - GAP; bw = bh * a; }
-    const total = bh + GAP + sh, y0 = box.y + (box.centerY ? Math.max(0, (box.h - total) / 2) : 0);
-    out.push({ left: box.x + (box.w - bw) / 2, top: y0, width: bw, height: bh });
-    const rowW = k * sw + (k - 1) * GAP, x0 = box.x + (box.w - rowW) / 2;
-    for (let i = 0; i < k; i++) out.push({ left: x0 + i * (sw + GAP), top: y0 + bh + GAP, width: sw, height: sh });
+    const small = A.slice(1).map(a => fit(a, Math.min((box.w - GAP * (k - 1)) / k, box.w * 0.34), box.h * 0.3));
+    const sh = Math.max(...small.map(s => s.h));
+    const big = fit(A[0], box.w, box.h - sh - GAP);
+    const total = big.h + GAP + sh, y0 = box.y + (box.centerY ? Math.max(0, (box.h - total) / 2) : 0);
+    out.push({ left: box.x + (box.w - big.w) / 2, top: y0, width: big.w, height: big.h });
+    const x0 = box.x + (box.w - (small.reduce((t, s) => t + s.w, 0) + (k - 1) * GAP)) / 2;
+    small.forEach((s, i) => out.push({ left: x0 + offset(small, 'w', i), top: y0 + big.h + GAP + (sh - s.h) / 2, width: s.w, height: s.h }));
     bottom = y0 + total;
   } else {
-    let sh = Math.min((box.h - GAP * (k - 1)) / k, box.h * 0.34), sw = sh * a;
-    if (sw > box.w * 0.3) { sw = box.w * 0.3; sh = sw / a; }
-    let bh = box.h, bw = bh * a;
-    if (bw > box.w - sw - GAP) { bw = box.w - sw - GAP; bh = bw / a; }
-    const total = bw + GAP + sw, x0 = box.x + (box.w - total) / 2;
-    const y0 = box.y + (box.centerY ? Math.max(0, (box.h - bh) / 2) : 0);
-    out.push({ left: x0, top: y0, width: bw, height: bh });
-    const colH = k * sh + (k - 1) * GAP, sy = Math.max(box.y, y0 + (bh - colH) / 2);
-    for (let i = 0; i < k; i++) out.push({ left: x0 + bw + GAP, top: sy + i * (sh + GAP), width: sw, height: sh });
-    bottom = Math.max(y0 + bh, sy + colH);
+    const small = A.slice(1).map(a => fit(a, box.w * 0.3, Math.min((box.h - GAP * (k - 1)) / k, box.h * 0.34)));
+    const sw = Math.max(...small.map(s => s.w));
+    const big = fit(A[0], box.w - sw - GAP, box.h);
+    const total = big.w + GAP + sw, x0 = box.x + (box.w - total) / 2;
+    const y0 = box.y + (box.centerY ? Math.max(0, (box.h - big.h) / 2) : 0);
+    out.push({ left: x0, top: y0, width: big.w, height: big.h });
+    const colH = small.reduce((t, s) => t + s.h, 0) + (k - 1) * GAP, sy = Math.max(box.y, y0 + (big.h - colH) / 2);
+    small.forEach((s, i) => out.push({ left: x0 + big.w + GAP + (sw - s.w) / 2, top: sy + offset(small, 'h', i), width: s.w, height: s.h }));
+    bottom = Math.max(y0 + big.h, sy + colH);
   }
   return { tiles: out.map(r => ({ left: Math.round(r.left), top: Math.round(r.top), width: Math.floor(r.width), height: Math.floor(r.height) })), bottom };
 }
@@ -136,7 +177,7 @@ export function cameraAspect(videos, fallbackPortrait) {
  * team: { cols, cells } for a team battle. Returns { free: px left below the grid, chatW: px of
  * the chat column on wide screens (0 on tall ones) }.
  */
-export function layoutStage(stage, tiles, { bench = [], reserve = {}, team = null, layout = 'auto' } = {}) {
+export function layoutStage(stage, tiles, { bench = [], reserve = {}, team = null, layout = 'auto', battle = false } = {}) {
   const S = stage.getBoundingClientRect();
   if (!S.width || !S.height) return { free: 0, chatW: 0 };
   const below = (els, edge) => Math.max(0, ...els.filter(Boolean).map(e => { const r = e.getBoundingClientRect(); return r.height ? edge(r) : 0; }));
@@ -151,8 +192,12 @@ export function layoutStage(stage, tiles, { bench = [], reserve = {}, team = nul
   const box = { x: (chatW ? 16 : 6) + chatW, y: top, w: S.width - (chatW ? 22 : 12) - chatW - right, h: S.height - top - bottom - chatH - (benchH ? benchH + GAP : 0), centerY: !portrait };
   const videos = [...tiles, ...bench].map(t => t.querySelector('video')).filter(Boolean);
   const aspect = cameraAspect(videos, portrait);
-  const { tiles: rects, bottom: gridBottom } = arrange(tiles.length, box, aspect, { layout, team });
-  tiles.forEach((t, i) => Object.assign(t.style, px(rects[i])));
+  // Co-hosting (no battle): each camera gets a panel of its own exact shape, so the picture
+  // fills it with no black bars, and a laptop camera among phones isn't shrunk into a phone's
+  // shape. A battle keeps one shape for everyone (its team columns), as before.
+  const aspects = battle || team ? null : tiles.map(t => ownAspect(t.querySelector('video')) || aspect);
+  const { tiles: rects, bottom: gridBottom } = arrange(tiles.length, box, aspect, { layout, team, aspects });
+  tiles.forEach((t, i) => { Object.assign(t.style, px(rects[i])); sizeClass(t, battle ? null : rects[i]); });
   let freeTop = gridBottom;
   if (bench.length) {
     const bw = Math.min(Math.floor(benchH * aspect), Math.floor((box.w - GAP * (bench.length - 1)) / bench.length));
@@ -165,5 +210,15 @@ export function layoutStage(stage, tiles, { bench = [], reserve = {}, team = nul
   // freeTop / right: where the space below the cameras starts and how much the rail takes, for
   // panels that must not cover anyone (the battle results).
   return { free: Math.max(0, S.height - bottom - freeTop), chatW: Math.floor(chatW), freeTop: Math.round(freeTop), right: Math.round(right), left: Math.round(box.x), box, aspect };
+}
+/** A camera's own shape (w/h) from its video, once its size is known. */
+const ownAspect = v => (v?.videoWidth && v.videoHeight ? Math.round((v.videoWidth / v.videoHeight) * 1000) / 1000 : 0);
+/* Badges and buttons on a camera shrink with it (styles in legends.css), so on small cameras
+   they stay in the corners, above and below the face, instead of reaching across it. */
+function sizeClass(t, r) {
+  const thumb = !!r && (r.height < 56 || r.width < 44);
+  const xs = !!r && !thumb && (r.height < 125 || r.width < 72), sm = !!r && !thumb && !xs && (r.height < 180 || r.width < 110);
+  t.classList.toggle('tl-thumb', thumb); t.classList.toggle('tl-xs', xs); t.classList.toggle('tl-sm', sm);
+  t.classList.toggle('tl-wide', !!r && r.width >= r.height);
 }
 const px = r => ({ left: `${Math.round(r.left)}px`, top: `${Math.round(r.top)}px`, width: `${Math.round(r.width)}px`, height: `${Math.round(r.height)}px` });
