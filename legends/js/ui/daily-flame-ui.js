@@ -330,6 +330,8 @@ export function dfChatLine(m, cfg, onName) {
 }
 
 /* ═══════════ Creator management: my Daily Flame community ═══════════ */
+// A creator can always read their own community, so a refusal means the rules aren't published yet.
+const communityErr = e => (e?.code === 'permission-denied' ? S.NOT_CONFIGURED : errMsg(e));
 export function renderCommunity(container, creatorId) {
   let sort = 'recent', alive = true, seq = 0;
   const stats = h('div.df-cstats', loader());
@@ -348,7 +350,7 @@ export function renderCommunity(container, creatorId) {
         h('div', { 'data-df-stat': 'today' }, h('b', fmtNum(s.today)), h('span', 'Daily Flames today')),
         h('div', { 'data-df-stat': 'top' }, h('b', top[0] ? `Lv ${top[0].level}` : '—'), h('span', 'Highest level')),
         h('div', { 'data-df-stat': 'streak' }, h('b', streaks[0]?.active ? `${streaks[0].active}d` : '—'), h('span', 'Longest active streak')));
-    } catch (e) { if (alive) mount(stats, h('p.small.muted', errMsg(e))); }
+    } catch (e) { if (alive) mount(stats, h('p.small.muted', { 'data-df-error': e.code || '1' }, communityErr(e))); }
   })();
   const paintSeg = () => mount(seg, [['recent', 'Activity'], ['level', 'Top levels'], ['streak', 'Streaks'], ['levelups', 'Level-ups']].map(([k, l]) =>
     h(`button${sort === k ? '.active' : ''}`, { type: 'button', 'data-df-sort': k, onclick: () => { sort = k; load(); } }, l)));
@@ -381,7 +383,7 @@ export function renderCommunity(container, creatorId) {
               active ? ` · ${active}-day streak` : '', m.bestStreak > 1 ? ` · best ${m.bestStreak}` : '')),
           levelChip(m.level));
       }));
-    } catch (e) { if (alive && my === seq) mount(list, empty({ icon: 'shield', title: 'Couldn\'t load your community', text: errMsg(e) })); }
+    } catch (e) { if (alive && my === seq) mount(list, empty({ icon: 'shield', title: 'Couldn\'t load your community', text: communityErr(e) })); }
   }
   load();
   return () => { alive = false; };
