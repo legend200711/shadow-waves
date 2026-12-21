@@ -1,0 +1,223 @@
+/**
+ * battle-session.js — STAGE BATTLES: battles between the people already on one live's stage
+ * (the host and up to 5 co-hosts), and the session manager that runs them.
+ *
+ * A battle is its own document. It never owns, opens or closes a camera / microphone
+ * connection: those belong to the live (room seats + media.js LiveStage). The only thing a
+ * battle changes on the live is the room's pointer to the battle being shown
+ * (liveRooms/{host}.battleId + battleKind). So a battle can start, finish, be cancelled or be
+ * restarted while everyone stays connected, and a rematch needs no new invites.
+ *
+ *   battles/{id}   kind 'stage'
+ *     room, a        the host (owner of the live and of the battle)
+ *     participants   uids battling (2–6), all on the host's stage when it started
+ *     format         '1v1' | '2v2' | '3v3' | 'ffa'
+ *     teamOf         { uid: 't0'…'t5' }   (free-for-all: one team per person)
+ *     teams          number of teams;  names / avatars { uid: … }
+ *     status         'active' → 'ended' | 'cancelled'   (countdown / live phases come from startsAt / endsAt)
+ *     startsAt, endsAt (ms), durationSec, round (rematch counter)
+ *     points         { uid: n }  each person's battle points (flames + gift value)
+ *     scores         { t0: n, … } each team's points (always the sum of its members' points)
+ *     winner         't0'…'t5' | 'draw', written when the host finalises
+ *
+ * Points: a viewer's flame tap is 1 point for that person and their team (batched, at most 25 a
+ * write, checked by the rules); a gift during the battle adds its coin value (written by the
+ * gift endpoint, TEST gifts included as in duels).
+ */
+import { db } from '../core/firebase.js';
+import { doc, addDoc, updateDoc, collection, onSnapshot, serverTimestamp, increment, runTransaction } from '../core/fb.js';
+import { COL, APP } from '../core/config.js';
+import { phaseOf } from './battles.js';
+
+export { phaseOf };
+export const TEAM_KEYS = ['t0', 't1', 't2', 't3', 't4', 't5'];
+export const RESULTS_MS = 20000; // results stay up this long before the stage returns to normal
+
+export const FORMATS = {
+  '1v1': { label: '1 vs 1', teams: 2, per: 1 },
+  '2v2': { label: '2 vs 2', teams: 2, per: 2 },
+  '3v3': { label: '3 vs 3', teams: 2, per: 3 },
+  ffa:   { label: 'Free-for-all', min: 3, max: 6 },
+};
+export const TEAM_NAMES = ['Blue', 'Violet', 'Gold', 'Green', 'Red', 'Cyan'];
+export const TEAM_COLORS = ['#2f8cff', '#9a55ff', '#f6b73c', '#2fd47a', '#ff4f6d', '#2fd4d4'];
+
+const battleRef = id => doc(db, COL.battles, id);
+const roomRef = hostUid => doc(db, COL.liveRooms, hostUid);
+
+/**
+ * Default line-up for a format from the people on stage (host first, then by seat).
+ * Team formats alternate people between the two teams; free-for-all takes everyone (max 6).
+ * Returns teamOf { uid: 'tN' } (people left out are not in it).
+ */
+export function defaultTeams(format, people) {
+  const f = FORMATS[format]; if (!f) return {};
+  const out = {};
+  if (format === 'ffa') { people.slice(0, f.max).forEach((p, i) => { out[p.uid] = TEAM_KEYS[i]; }); return out; }
+  people.slice(0, f.teams * f.per).forEach((p, i) => { out[p.uid] = TEAM_KEYS[i % f.teams]; });
+  return out;
+}
+
+/** Why this line-up can't start, or null if it can. */
+export function setupError(format, teamOf, onStage) {
+  const f = FORMATS[format];
+  if (!f) return 'Choose a battle format.';
+  const uids = Object.keys(teamOf);
+  if (uids.some(u => !onStage.has(u))) return 'Everyone in the battle must be on stage.';
+  if (format === 'ffa') {
+    if (uids.length < f.min) return `A free-for-all needs at least ${f.min} people on stage.`;
+    if (uids.length > f.max) return `A free-for-all can have up to ${f.max} people.`;
+    if (new Set(Object.values(teamOf)).size !== uids.length) return 'In a free-for-all everyone battles alone.';
+    return null;
+  }
+  const need = f.teams * f.per;
+  if (onStage.size < need) return `${f.label} needs ${need} people on stage (${onStage.size} now).`;
+  for (const t of TEAM_KEYS.slice(0, f.teams)) {
+    const n = uids.filter(u => teamOf[u] === t).length;
+    if (n !== f.per) return `Each team needs ${f.per} ${f.per === 1 ? 'person' : 'people'} (Team ${TEAM_NAMES[TEAM_KEYS.indexOf(t)]} has ${n}).`;
+  }
+  if (uids.length !== need) return `${f.label} is ${need} people.`;
+  return null;
+}
+
+/**
+ * Host starts a battle on their stage. people: [{ uid, name, avatar }] on stage now.
+ * Links it to the room (battleId) in a second write; the live itself is untouched.
+ */
+export async function startStageBattle({ hostUid, format, teamOf, people, durationSec = APP.battleSeconds, round = 1 }) {
+  const onStage = new Set(people.map(p => p.uid));
+  const err = setupError(format, teamOf, onStage);
+  if (err) throw Object.assign(new Error('setup'), { userMessage: err });
+  const participants = people.map(p => p.uid).filter(u => teamOf[u]);
+  const teamKeys = [...new Set(participants.map(u => teamOf[u]))].sort();
+  const pick = k => Object.fromEntries(people.filter(p => teamOf[p.uid]).map(p => [p.uid, String(p[k] || '').slice(0, k === 'name' ? 60 : 600)]));
+  const startsAt = Date.now() + APP.battleCountdown * 1000;
+  const ref = await addDoc(collection(db, COL.battles), {
+    kind: 'stage', room: hostUid, a: hostUid, participants, format,
+    teamOf: Object.fromEntries(participants.map(u => [u, teamOf[u]])), teams: teamKeys.length,
+    names: pick('name'), avatars: pick('avatar'),
+    status: 'active', durationSec, startsAt, endsAt: startsAt + durationSec * 1000, round,
+    points: Object.fromEntries(participants.map(u => [u, 0])), scores: Object.fromEntries(teamKeys.map(t => [t, 0])),
+    winner: null, createdAt: serverTimestamp(),
+  });
+  await updateDoc(roomRef(hostUid), { battleId: ref.id, battleKind: 'stage' });
+  return ref.id;
+}
+/** Same line-up again (people who have left the stage are dropped). */
+export function rematch(b, people) {
+  const here = new Set(people.map(p => p.uid));
+  const teamOf = Object.fromEntries(Object.entries(b.teamOf || {}).filter(([u]) => here.has(u)));
+  return startStageBattle({ hostUid: b.room, format: b.format, teamOf, people, durationSec: b.durationSec, round: (b.round || 1) + 1 });
+}
+/** Host ends the battle early: no winner. The live goes on. */
+export const cancelStageBattle = id => updateDoc(battleRef(id), { status: 'cancelled', endedAt: serverTimestamp() });
+/** Host takes the battle off the stage (results closed). */
+export const closeStageBattle = hostUid => updateDoc(roomRef(hostUid), { battleId: null, battleKind: null }).catch(() => {});
+
+/** Winner from the scores: the team with the most points, or 'draw' when the top is shared. */
+export function winnerOf(scores = {}) {
+  const e = Object.entries(scores);
+  if (!e.length) return 'draw';
+  const top = Math.max(...e.map(([, v]) => v || 0));
+  const lead = e.filter(([, v]) => (v || 0) === top);
+  return lead.length === 1 ? lead[0][0] : 'draw';
+}
+/** Host finalises once time is up. Idempotent. */
+export async function finalizeStageBattle(id) {
+  await runTransaction(db, async tx => {
+    const s = await tx.get(battleRef(id));
+    if (!s.exists()) return;
+    const b = s.data();
+    if (b.status !== 'active') return;
+    tx.update(battleRef(id), { status: 'ended', winner: winnerOf(b.scores), endedAt: serverTimestamp() });
+  });
+}
+
+/** Teams with their members and scores, in team order (t0, t1, …), plus the ranking. */
+export function standings(b) {
+  if (!b) return { teams: [], ranked: [], ffa: false };
+  const ffa = b.format === 'ffa';
+  const keys = Object.keys(b.scores || {}).sort();
+  const teams = keys.map(k => {
+    const i = TEAM_KEYS.indexOf(k);
+    const members = (b.participants || []).filter(u => b.teamOf?.[u] === k);
+    return {
+      key: k, color: TEAM_COLORS[i], score: b.scores[k] || 0, members,
+      label: ffa ? (b.names?.[members[0]] || 'Legend') : `Team ${TEAM_NAMES[i]}`,
+    };
+  });
+  const ranked = [...teams].sort((x, y) => y.score - x.score);
+  return { teams, ranked, ffa };
+}
+
+/* ── Viewers' flame taps: 1 point per tap, batched per person (one person per write, ≤ 25) ── */
+const taps = new Map(); let tapTimer = null, tapBattle = null;
+export function stageFlame(battleId, uid) {
+  if (tapBattle !== battleId) { taps.clear(); tapBattle = battleId; }
+  taps.set(uid, (taps.get(uid) || 0) + 1);
+  if (!tapTimer) tapTimer = setTimeout(flushTaps, 900);
+}
+async function flushTaps() {
+  tapTimer = null;
+  const id = tapBattle, team = flushTaps.teamOf || {};
+  const batch = [...taps]; taps.clear();
+  for (const [uid, n] of batch) {
+    const t = team[uid]; if (!t) continue;
+    await updateDoc(battleRef(id), { [`points.${uid}`]: increment(Math.min(25, n)), [`scores.${t}`]: increment(Math.min(25, n)), tap: uid })
+      .catch(e => console.warn('[stage battle] points', e.code || e));
+  }
+}
+
+/**
+ * BattleSession — runs one stage battle on this phone: follows the battle document, derives
+ * the phase every 250 ms (all phones agree from startsAt / endsAt) and, on the host's phone,
+ * finalises it when time is up and takes the results off the stage after RESULTS_MS.
+ * It never touches the live connection.
+ *
+ *   new BattleSession({ battleId, isHost, onChange(state) })
+ *   state: { battle, phase: 'countdown'|'live'|'finishing'|'ended'|'cancelled'|'none', left (s), countdown (s), standings }
+ */
+export class BattleSession {
+  constructor({ battleId, isHost, onChange }) {
+    this.id = battleId; this.isHost = isHost; this.onChange = onChange || (() => {});
+    this.battle = null; this.phase = 'none'; this.destroyed = false; this.finalizing = false; this.endedSeenAt = 0;
+    this.unsub = onSnapshot(battleRef(battleId), s => {
+      if (this.destroyed) return;
+      this.battle = s.exists() ? { id: s.id, ...s.data() } : null;
+      if (this.battle) flushTaps.teamOf = this.battle.teamOf;
+      this.tick(true);
+    }, e => { console.warn('[stage battle]', e.code); this.battle = null; this.tick(true); });
+    this.timer = setInterval(() => this.tick(false), 250);
+  }
+  get active() { return !!this.battle && ['countdown', 'live', 'finishing', 'ended'].includes(this.phase); }
+  state() {
+    const b = this.battle, now = Date.now();
+    return {
+      battle: b, phase: this.phase,
+      left: b ? Math.max(0, Math.ceil((b.endsAt - now) / 1000)) : 0,
+      countdown: b ? Math.max(1, Math.ceil((b.startsAt - now) / 1000)) : 0,
+      standings: standings(b),
+    };
+  }
+  tick(changed) {
+    if (this.destroyed) return;
+    const prev = this.phase, b = this.battle, now = Date.now();
+    this.phase = b ? phaseOf(b, now) : 'none';
+    if (this.phase === 'finishing' && this.isHost && !this.finalizing) {
+      this.finalizing = true;
+      finalizeStageBattle(this.id).catch(e => console.warn('[stage battle] finalize', e.code || e))
+        .finally(() => setTimeout(() => { this.finalizing = false; }, 3000));
+    }
+    if (this.phase === 'ended') {
+      if (!this.endedSeenAt) this.endedSeenAt = now;
+      // The host's phone takes the results off the stage; the live carries on.
+      if (this.isHost && now - this.endedSeenAt > RESULTS_MS && !this.closing) { this.closing = true; closeStageBattle(b.room); }
+    }
+    if (this.phase === 'cancelled' && this.isHost && !this.closing) { this.closing = true; closeStageBattle(b.room); }
+    if (changed || prev !== this.phase || this.phase === 'countdown' || this.phase === 'live') this.onChange(this.state());
+  }
+  destroy() {
+    if (this.destroyed) return;
+    this.destroyed = true; this.unsub?.(); clearInterval(this.timer);
+  }
+}

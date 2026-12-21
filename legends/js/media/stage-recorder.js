@@ -90,7 +90,7 @@ class Compositor {
     }
     for (const v of this.root.querySelectorAll('video')) {
       const r = v.getBoundingClientRect();
-      if (shown(v, r)) videos.push({ el: v, rect: map(r) });
+      if (shown(v, r)) videos.push({ el: v, rect: map(r), contain: getComputedStyle(v).objectFit === 'contain' });
     }
     this.items = { bg, videos, boxes };
     this.layoutAt = performance.now();
@@ -101,10 +101,17 @@ class Compositor {
     g.fillStyle = '#03060d'; g.fillRect(0, 0, W, H);
     const { bg = [], videos = [], boxes = [] } = this.items;
     for (const b of bg) this.box(b);
-    for (const { el, rect } of videos) {
+    for (const { el, rect, contain } of videos) {
       if (el.readyState < 2 || !el.videoWidth) continue;
-      // object-fit: cover
       const vr = el.videoWidth / el.videoHeight, tr = rect.w / rect.h;
+      if (contain) {
+        // object-fit: contain (co-host tiles show the whole camera)
+        let w = rect.w, hh = rect.h;
+        if (vr > tr) hh = w / vr; else w = hh * vr;
+        try { g.drawImage(el, rect.x + (rect.w - w) / 2, rect.y + (rect.h - hh) / 2, w, hh); } catch { /* frame not ready */ }
+        continue;
+      }
+      // object-fit: cover
       let sw = el.videoWidth, sh = el.videoHeight, sx = 0, sy = 0;
       if (vr > tr) { sw = sh * tr; sx = (el.videoWidth - sw) / 2; } else { sh = sw / tr; sy = (el.videoHeight - sh) / 2; }
       try { g.drawImage(el, sx, sy, sw, sh, rect.x, rect.y, rect.w, rect.h); } catch { /* frame not ready */ }

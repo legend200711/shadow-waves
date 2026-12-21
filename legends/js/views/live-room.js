@@ -1,6 +1,7 @@
 /**
  * LIVE ROOM — phone-to-phone video stage (host + up to 5 co-hosts), chat, flames,
- * gifts, moderation, co-host invites/requests, Live Battles, and THE DAILY FLAME
+ * gifts, moderation, co-host invites/requests, Live Battles (stage battles between the people
+ * on this stage, services/battle-session.js, and duels with another live), and THE DAILY FLAME
  * (viewers' once-a-day loyalty flame for the host, with 60 levels per creator).
  */
 import { h, raw, mount } from '../core/dom.js';
@@ -19,6 +20,9 @@ import { searchUsers } from '../services/users.js';
 import { toast, errMsg } from '../ui/toast.js';
 import { fmtNum, fmtTimer } from '../core/format.js';
 import { mountBattle } from '../ui/battle-ui.js';
+import { mountStageBattle } from '../ui/stage-battle-ui.js';
+import * as SB from '../services/battle-session.js';
+import { layoutStage } from '../ui/stage-layout.js';
 import * as DFS from '../services/daily-flame.js';
 import * as DF from '../../shared/daily-flame.js';
 import { dailyFlameButton, openDailyFlamePanel, openCommunitySheet, levelChip, styleName, dfChatLine, flameArrival, levelUpBanner, flameSvg } from '../ui/daily-flame-ui.js';
@@ -83,7 +87,7 @@ export async function render(root, { params }) {
     const nextRole = isHost ? 'host' : r.seats[me] ? 'guest' : 'viewer';
     if (nextRole !== role) switchRole(nextRole, role);
     if (role === 'guest') applyForceMute(!!r.seats[me]?.forceMuted);
-    if ((r.battleId || null) !== (battleCtl?.id || null)) syncBattle(r.battleId);
+    if ((r.battleId || null) !== (battleCtl?.id || null)) syncBattle(r.battleId, r.battleKind);
     stage?.reconcile?.(); // seats changed → who may send video changed
     paintStage(); paintBar();
     recorder?.sync(r);
@@ -174,7 +178,7 @@ export async function render(root, { params }) {
     cleanups.push(B.watchBattleInvites(me, list => {
       incomingBattles = list.filter(b => b.status === 'invited' && b.b === me);
       // Challenger: opponent accepted → link the battle to my room.
-      list.filter(b => b.status === 'active' && b.a === me && room?.battleId !== b.id).forEach(b => B.linkRoom(b.id).catch(() => {}));
+      list.filter(b => b.kind !== 'stage' && b.status === 'active' && b.a === me && room?.battleId !== b.id).forEach(b => B.linkRoom(b.id).catch(() => {}));
       paintBattleInvite();
     }));
   } else {
@@ -231,7 +235,11 @@ export async function render(root, { params }) {
   const audioEls = new Map(); // Track → <audio>
   function attachVideo(container, track, mirror) {
     let v = videoEls.get(track);
-    if (!v) { v = track.attach(); v.muted = true; v.playsInline = true; videoEls.set(track, v); }
+    if (!v) {
+      v = track.attach(); v.muted = true; v.playsInline = true; videoEls.set(track, v);
+      // The tile's shape follows the camera's, so lay out again once its size is known / changes.
+      v.addEventListener('loadedmetadata', relayout); v.addEventListener('resize', relayout);
+    }
     container.classList.toggle('mirror', !!mirror);
     container.prepend(v);
     if (v.paused) v.play().catch(() => {}); // moving a <video> in the DOM can pause it
@@ -245,13 +253,19 @@ export async function render(root, { params }) {
     if (!room || ended) return;
     // Remote audio tracks must be attached to play (also while a battle covers the stage).
     syncAudio();
-    if (battleCtl?.active) { stageEl.classList.add('hidden'); battleCtl.refresh(); return; }
+    // A duel with another live shows its split screen instead of this stage.
+    if (battleCtl?.kind === 'duel' && battleCtl.active) { stageEl.classList.add('hidden'); battleCtl.refresh(); return; }
     stageEl.classList.remove('hidden');
     const seats = Object.entries(room.seats).map(([uid, s]) => ({ uid, ...s })).sort((a, b) => a.slot - b.slot);
-    const people = [{ uid: hostUid, name: room.hostName, avatar: room.hostAvatar, host: true }, ...seats].slice(0, APP.maxSeats);
-    stageEl.className = `stage n${people.length}`;
+    const everyone = [{ uid: hostUid, name: room.hostName, avatar: room.hostAvatar, host: true }, ...seats].slice(0, APP.maxSeats);
+    // A stage battle only re-orders and decorates the tiles (teams side by side); nobody's
+    // connection changes. People on stage who aren't battling sit on the bench.
+    const sb = battleCtl?.kind === 'stage' && battleCtl.active ? battleCtl : null;
+    const { main: people, bench, team } = sb ? sb.arrange(everyone) : { main: everyone, bench: [] };
+    const ordered = [...people, ...bench];
+    stageEl.className = `stage n${ordered.length}${ordered.length > 1 ? ' fit' : ''}${sb ? ' battling' : ''}`;
     const pmap = new Map(participants.map(p => [p.identity, p]));
-    mount(stageEl, ...people.map((person, i) => {
+    const tiles = ordered.map((person, i) => {
       const p = pmap.get(person.uid);
       // data-rec*: what the host's live replay recording draws (media/stage-recorder.js).
       const tile = h(`div.tile-live${p?.speaking ? '.speaking' : ''}`, { 'data-seat': person.uid, 'data-slot': String(person.host ? 0 : person.slot), 'data-rec': 'bg', 'data-rec-fill': '#081329' });
@@ -270,13 +284,38 @@ export async function render(root, { params }) {
           h('span', { title: `Connection: ${p?.quality || 'connecting'}` }, h(`i.q-dot${q ? '.' + q : ''}${p ? '' : '.poor'}`))),
         h('div.tl-name', { 'data-rec': '' }, person.host ? h('span.tl-host', raw(icon('crown', 13))) : null, h('span.truncate', person.name), person.uid === me ? h('span.muted', ' (you)') : null));
       if (isHost && !person.host) tile.appendChild(h('button.tl-manage', { 'aria-label': `Manage ${person.name}`, 'data-manage': person.uid, onclick: () => manageGuest(person) }, raw(icon('more', 18))));
+      sb?.decorate(tile, person);
       return tile;
-    }));
+    });
+    mount(stageEl, ...tiles);
+    lastLayout = { tiles: tiles.slice(0, people.length), bench: tiles.slice(people.length), team };
+    relayout();
     if (videoNote && !participants.length && !people.length) {
       stageEl.appendChild(h('div', { style: { position: 'absolute', left: '12px', right: '12px', top: '45%', display: 'flex', justifyContent: 'center', pointerEvents: 'none' } },
         h('div.notice.info', { 'data-video-note': '1' }, videoNote)));
     }
   }
+
+  /* Fit the tiles into the screen area nothing covers (stage-layout.js). */
+  let lastLayout = null, layoutRaf = 0;
+  function relayout() {
+    cancelAnimationFrame(layoutRaf);
+    layoutRaf = requestAnimationFrame(() => {
+      if (!lastLayout || ended || !stageEl.classList.contains('fit')) { wrap.style.removeProperty('--chat-max'); wrap.style.removeProperty('--chat-w'); return; }
+      const sbHud = battleCtl?.kind === 'stage' && battleCtl.active ? battleCtl.hud : null;
+      const { free, chatW } = layoutStage(stageEl, lastLayout.tiles, {
+        bench: lastLayout.bench, team: lastLayout.team,
+        reserve: { top: [wrap.querySelector('.room-top'), sbHud], bottom: [bar], right: [tools], chat: chatEl },
+      });
+      // Tall screens: the chat sits in the space left below the cameras.
+      // Wide screens: it has its own column on the left, beside them.
+      wrap.style.setProperty('--chat-max', chatW ? '62%' : `${Math.max(110, Math.round(free - 8))}px`);
+      if (chatW) wrap.style.setProperty('--chat-w', `${chatW}px`); else wrap.style.removeProperty('--chat-w');
+    });
+  }
+  const ro = new ResizeObserver(relayout);
+  ro.observe(wrap);
+  cleanups.push(() => { ro.disconnect(); cancelAnimationFrame(layoutRaf); });
 
   /* ── Header ── */
   function paintHost() {
@@ -327,12 +366,13 @@ export async function render(root, { params }) {
             else { await L.requestSeat(hostUid); toast('Request sent to the host.'); }
           } catch (e) { toast(errMsg(e), { type: 'error' }); }
         } }, raw(icon(requested ? 'check' : 'users', 20))),
-        h('button.round-btn.gold', { 'aria-label': 'Send gift', 'data-live-gift': '1', onclick: () => openGiftPanel({ uid: hostUid, name: room.hostName }, { type: 'live', id: hostUid }) }, raw(icon('gift', 20))));
+        h('button.round-btn.gold', { 'aria-label': 'Send gift', 'data-live-gift': '1', onclick: () => openGiftPanel({ uid: hostUid, name: room.hostName }, giftContext(hostUid)) }, raw(icon('gift', 20))));
     }
     btns.push(h('button.round-btn.lit', { 'aria-label': 'Send flames', 'data-live-flame': '1', onclick: () => { L.liveFlame(hostUid); floatFlames(1); } }, raw(icon('flame', 22))));
     btns.push(h('button.round-btn', { 'aria-label': 'More', onclick: moreMenu }, raw(icon('more', 20))));
     mount(bar, btns);
     mount(tools, rail);
+    relayout();
   }
 
   /* ── Flames animation ── */
@@ -462,10 +502,13 @@ export async function render(root, { params }) {
     const body = h('div');
     let unsub = null;
     openSheet({ title: 'Live Battles', cls: 'sheet-tall', content: body, onClose: () => unsub?.() });
-    if (room.battleId) { body.append(h('div.notice.info', 'A battle is in progress.'), h('button.btn.btn-danger.btn-block', { style: { marginTop: '12px' }, onclick: () => B.cancelBattle(room.battleId).then(() => document.querySelector('.scrim')?.click()) }, 'End battle now')); return; }
+    const running = room.battleId && (room.battleKind !== 'stage' || ['countdown', 'live'].includes(battleCtl?.phase));
+    if (running) { body.append(h('div.notice.info', 'A battle is in progress. Ending it keeps everyone on stage and the live carries on.'), h('button.btn.btn-danger.btn-block', { 'data-end-battle-now': '1', style: { marginTop: '12px' }, onclick: () => endCurrentBattle().then(() => document.querySelector('.scrim')?.click()).catch(e => toast(errMsg(e), { type: 'error' })) }, 'End battle now')); return; }
     const list = h('div.list');
-    body.append(h('p.muted.small', 'Challenge another live Legend. Viewers\' flames (1 point each) and gifts (their coin value) decide the winner.'),
-      ...incomingBattles.map(b => battleInviteRow(b)), h('div.section', h('div.label', 'Live Legends to challenge')), list);
+    body.append(stageBattleSetup(),
+      h('div.section', h('div.label', 'Battle another live')),
+      h('p.muted.small', 'Challenge another live Legend. Viewers\' flames (1 point each) and gifts (their coin value) decide the winner.'),
+      ...incomingBattles.map(b => battleInviteRow(b)), list);
     unsub = L.watchLiveRooms(rooms => {
       const others = rooms.filter(r => r.hostId !== me && r.engine === 'livekit');
       mount(list, ...(others.length ? others.map(r => h('div.list-item', { 'data-challenge': r.hostId }, avatar({ displayName: r.hostName, avatar: r.hostAvatar }, 'md', { live: true }),
@@ -475,6 +518,43 @@ export async function render(root, { params }) {
           try { await B.challenge(r); toast(`Challenge sent to ${r.hostName}.`); } catch (x) { toast(errMsg(x), { type: 'error' }); e.target.disabled = false; }
         } }, 'Challenge'))) : [empty({ icon: 'battle', title: 'No other Legends are live', text: 'Invite a friend to go live, then challenge them.' })]));
     });
+  }
+  /* Stage battle setup: format, who is on which team, length. Everyone is already on stage,
+     so nobody has to be invited (and a rematch keeps the same line-up). */
+  function stageBattleSetup() {
+    const box = h('div.sb-setup', { 'data-stage-setup': '1' });
+    const people = stagePeople();
+    const onStage = new Set(people.map(p => p.uid));
+    let format = people.length >= 6 ? '3v3' : people.length >= 4 ? '2v2' : people.length === 3 ? 'ffa' : '1v1';
+    let teamOf = SB.defaultTeams(format, people), durationSec = APP.battleSeconds;
+    const paint = () => {
+      const f = SB.FORMATS[format];
+      const err = SB.setupError(format, teamOf, onStage);
+      const teamsN = format === 'ffa' ? 0 : f.teams;
+      mount(box,
+        h('div.section', h('div.label', `Battle on your stage · ${people.length} on stage`)),
+        people.length < 2 ? h('p.muted.small', 'Invite co-hosts to your stage to battle them: 1 vs 1, 2 vs 2, 3 vs 3 or a free-for-all of up to 6.') : null,
+        h('div.seg', { role: 'tablist' }, Object.entries(SB.FORMATS).map(([k, x]) => h(`button${k === format ? '.active' : ''}`, { type: 'button', 'data-format': k, onclick: () => { format = k; teamOf = SB.defaultTeams(k, people); paint(); } }, k === 'ffa' ? 'All vs all' : x.label))),
+        h('div', { style: { margin: '8px 0' } }, people.map(p => h('div.sb-person', { 'data-setup-person': p.uid },
+          avatar({ displayName: p.name, avatar: p.avatar }, 'sm'),
+          h('div.grow', h('div.truncate', { style: { fontWeight: 700 } }, p.name), h('div.tiny.muted', p.host ? 'Host' : `Position ${p.slot + 1}`)),
+          format === 'ffa'
+            ? h('div.sb-team-pick', h(`button${teamOf[p.uid] ? '.on' : ''}`, { style: { '--c': SB.TEAM_COLORS[0] }, 'data-pick': p.uid, onclick: () => { if (teamOf[p.uid]) delete teamOf[p.uid]; else teamOf[p.uid] = 'x'; reindexFfa(); paint(); } }, teamOf[p.uid] ? 'In' : 'Out'))
+            : h('div.sb-team-pick', [...SB.TEAM_KEYS.slice(0, teamsN).map((t, i) => h(`button${teamOf[p.uid] === t ? '.on' : ''}`, { style: { '--c': SB.TEAM_COLORS[i] }, 'data-pick': `${p.uid}:${t}`, onclick: () => { teamOf[p.uid] = t; paint(); } }, SB.TEAM_NAMES[i])),
+              h(`button${teamOf[p.uid] ? '' : '.on'}`, { style: { '--c': '#55607a' }, 'data-pick': `${p.uid}:out`, onclick: () => { delete teamOf[p.uid]; paint(); } }, 'Out')])))),
+        h('div.row.gap-sm', { style: { alignItems: 'center', marginBottom: '8px' } }, h('span.small.muted', 'Length'),
+          h('div.seg.grow', [60, 180, 300].map(sec => h(`button${sec === durationSec ? '.active' : ''}`, { type: 'button', 'data-length': String(sec), onclick: () => { durationSec = sec; paint(); } }, `${sec / 60} min`)))),
+        err && people.length >= 2 ? h('p.small', { style: { color: 'var(--warn, #ffb454)' }, 'data-setup-error': '1' }, err) : null,
+        h('button.btn.btn-primary.btn-block', { 'data-start-stage-battle': '1', disabled: !!err, onclick: async e => {
+          e.target.disabled = true;
+          try { await SB.startStageBattle({ hostUid, format, teamOf, people: stagePeople(), durationSec }); document.querySelectorAll('.scrim').forEach(x => x.click()); }
+          catch (x) { toast(errMsg(x), { type: 'error' }); e.target.disabled = false; }
+        } }, raw(icon('battle', 18)), 'Start battle'));
+    };
+    // Free-for-all: everyone picked battles alone (t0, t1, … in stage order).
+    const reindexFfa = () => { let i = 0; for (const p of people) if (teamOf[p.uid]) teamOf[p.uid] = SB.TEAM_KEYS[i++]; };
+    paint();
+    return box;
   }
   function battleInviteRow(b) {
     return h('div.card', { style: { marginBottom: '10px' }, 'data-battle-invite': b.id }, h('div.row.gap', avatar({ displayName: b.aName, avatar: b.aAvatar }, 'md'),
@@ -494,14 +574,39 @@ export async function render(root, { params }) {
     battleBanner = h('div.invite-banner', { style: { borderColor: 'var(--side-b)' } }, battleInviteRow(b));
     wrap.appendChild(battleBanner);
   }
-  function syncBattle(id) {
+  /* The battle shown on this live. It only draws on the screen: the live's connection (stage)
+     is never handed to it, so starting, ending or restarting a battle can't disconnect anyone. */
+  function syncBattle(id, kind) {
     battleCtl?.destroy(); battleCtl = null;
-    if (!id) { mount(battleLayer); paintStage(); return; }
+    if (!id) { mount(battleLayer); paintStage(); paintBar(); return; }
     battleBanner?.remove();
-    battleCtl = mountBattle(battleLayer, { battleId: id, hostUid, me, isHost, getLocalStage: () => stage, getParticipants: () => participants,
-      onActiveChange: () => paintStage(),
-      onGift: (side, target) => openGiftPanel(target, { type: 'battle', id: hostUid, battleId: id, side }),
-    });
+    if (kind === 'stage') {
+      battleCtl = mountStageBattle(battleLayer, { battleId: id, me, isHost,
+        onChange: () => { paintStage(); paintBar(); },
+        onGift: person => openGiftPanel({ uid: person.uid, name: person.name, displayName: person.name, avatar: person.avatar }, { type: 'battle', id: hostUid, battleId: id }),
+        onRematch: b => SB.rematch(b, stagePeople()).catch(e => toast(errMsg(e), { type: 'error' })),
+        onNewBattle: () => battleSheet(),
+      });
+      battleCtl.kind = 'stage';
+    } else {
+      battleCtl = mountBattle(battleLayer, { battleId: id, hostUid, me, isHost, getLocalStage: () => stage, getParticipants: () => participants, getPeople: () => stagePeople(),
+        onActiveChange: () => paintStage(),
+        onGift: (side, target) => openGiftPanel(target, { type: 'battle', id: hostUid, battleId: id, side }),
+      });
+      battleCtl.kind = 'duel';
+    }
+  }
+  /** Everyone on this stage now, host first then by seat. */
+  function stagePeople() {
+    const seats = Object.entries(room?.seats || {}).map(([uid, s]) => ({ uid, ...s })).sort((a, b) => a.slot - b.slot);
+    return [{ uid: hostUid, name: room?.hostName || 'Host', avatar: room?.hostAvatar || '', host: true }, ...seats.map(s => ({ uid: s.uid, name: s.name, avatar: s.avatar || '', slot: s.slot }))];
+  }
+  const endCurrentBattle = () => (room?.battleKind === 'stage' ? SB.cancelStageBattle(room.battleId) : B.cancelBattle(room.battleId));
+  /** Gifts to someone battling on this stage count for them while the battle runs. */
+  function giftContext(uid) {
+    const sb = battleCtl?.kind === 'stage' ? battleCtl : null;
+    if (sb?.battle?.teamOf?.[uid] && ['countdown', 'live'].includes(sb.phase)) return { type: 'battle', id: hostUid, battleId: sb.id };
+    return { type: 'live', id: hostUid };
   }
 
   /* ── Audio unlock (autoplay policies) ── */
@@ -526,7 +631,7 @@ export async function render(root, { params }) {
   async function endLive() {
     if (!(await confirmSheet({ title: 'End your live?', message: 'Everyone on stage and watching will be disconnected.', confirm: 'End live', danger: true }))) return;
     recorder?.close({ sheet: true }); // the save sheet stays open on the next screen
-    if (room?.battleId) await B.cancelBattle(room.battleId).catch(() => {});
+    if (room?.battleId) await endCurrentBattle().catch(() => {});
     await L.endRoom(hostUid);
     navigate(`/legend/${me}`, { replace: true });
   }
@@ -540,7 +645,7 @@ export async function render(root, { params }) {
   return () => {
     // A host leaving the room screen ends the broadcast (and its recording, offering to save it).
     recorder?.close({ sheet: true });
-    if (isHost && room?.status === 'live' && !ended) { if (room.battleId) B.cancelBattle(room.battleId).catch(() => {}); L.endRoom(hostUid); }
+    if (isHost && room?.status === 'live' && !ended) { if (room.battleId) endCurrentBattle().catch(() => {}); L.endRoom(hostUid); }
     cleanups.forEach(f => { try { f(); } catch {} });
     dfSheet?.close();
     battleCtl?.destroy();

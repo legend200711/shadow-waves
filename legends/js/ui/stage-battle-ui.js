@@ -1,0 +1,159 @@
+/**
+ * stage-battle-ui.js — what a STAGE BATTLE looks like on the live screen (see
+ * services/battle-session.js). It draws on top of the normal stage and never replaces it:
+ * every camera tile stays where the live put it, connected as before. It adds
+ *   • a score bar under the top bar: team scores (2 teams) or each person's score
+ *     (free-for-all), the countdown timer and the host's "End battle";
+ *   • on each battling tile: team colour, the person's points, and Flame / Gift buttons;
+ *   • the 3-2-1 countdown and the results (winning team or person, final scores), with
+ *     Rematch / New battle / Close for the host.
+ * People on stage who aren't battling are shown small along the bottom (the "bench").
+ *
+ * mountStageBattle(layer, opts) → { id, active, arrange(people), decorate(tile, uid), hud, destroy() }
+ */
+import { h, raw, mount } from '../core/dom.js';
+import { icon } from './icons.js';
+import { avatar } from './components.js';
+import { toast, errMsg } from './toast.js';
+import { confirmSheet } from './sheet.js';
+import { fmtNum, fmtTimer } from '../core/format.js';
+import { burst } from './flame.js';
+import * as S from '../services/battle-session.js';
+
+export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift, onRematch, onNewBattle }) {
+  let st = { battle: null, phase: 'none', standings: { teams: [], ranked: [] } };
+  let lastPoints = {}, overlayKind = null, destroyed = false;
+  const hud = h('div.sb-hud', { 'data-stage-battle': battleId, 'data-rec': 'bg', 'data-rec-fill': 'rgba(2,6,18,.72)' });
+  const overlay = h('div.sb-overlay');
+  mount(layer, hud, overlay);
+
+  const session = new S.BattleSession({ battleId, isHost, onChange: s => {
+    const was = ctl.active;
+    st = s;
+    paintHud(); paintOverlay(); popPoints();
+    if (ctl.active !== was || s.phase !== ctl._phase) { ctl._phase = s.phase; onChange?.(); }
+  } });
+
+  const ctl = {
+    id: battleId, hud, _phase: 'none',
+    get active() { return session.active; },
+    get battle() { return st.battle; },
+    get phase() { return st.phase; },
+    /** Battling people first (grouped by team), then the bench. */
+    arrange(people) {
+      const b = st.battle;
+      if (!b) return { main: people, bench: [] };
+      const inB = people.filter(p => b.teamOf?.[p.uid]);
+      const bench = people.filter(p => !b.teamOf?.[p.uid]);
+      if (b.format === 'ffa' || !inB.length) return { main: inB.length ? inB : people, bench: inB.length ? bench : [] };
+      const { teams } = st.standings;
+      const cells = [], main = [];
+      teams.forEach((t, col) => inB.filter(p => b.teamOf[p.uid] === t.key).forEach((p, row) => { main.push(p); cells.push({ col, row }); }));
+      return { main, bench, team: { cols: teams.length, rows: Math.max(1, ...cells.map(c => c.row + 1)), cells } };
+    },
+    /** Team colour, points and Flame / Gift buttons on a battling person's tile. */
+    decorate(tile, person) {
+      const b = st.battle; const team = b?.teamOf?.[person.uid];
+      if (!team) { tile.classList.add('sb-bench'); return; }
+      const i = S.TEAM_KEYS.indexOf(team);
+      tile.classList.add('sb-in'); tile.style.setProperty('--team', S.TEAM_COLORS[i]);
+      tile.dataset.team = team;
+      tile.append(h('span.sb-pts', { 'data-points': person.uid, 'data-rec': '', 'data-rec-fill': S.TEAM_COLORS[i] }, fmtNum(b.points?.[person.uid] || 0)));
+      if (person.uid === me || !['countdown', 'live'].includes(st.phase)) return;
+      tile.append(h('div.sb-actions',
+        h('button.round-btn.lit.sb-flame', { 'aria-label': `Send flames to ${person.name}`, 'data-stage-flame': person.uid, onclick: e => {
+          if (st.phase !== 'live') return toast(st.phase === 'countdown' ? 'The battle is about to start…' : 'This battle is over.');
+          S.stageFlame(battleId, person.uid);
+          bump(person.uid, 1);
+          const r = e.currentTarget.getBoundingClientRect(); burst(r.left + r.width / 2, r.top, 8);
+        } }, raw(icon('flame', 18))),
+        h('button.chip.sb-gift', { 'data-stage-gift': person.uid, onclick: () => onGift?.(person) }, raw(icon('gift', 13)), 'Gift')));
+    },
+    destroy,
+  };
+
+  /* ── Score bar ── */
+  function paintHud() {
+    const b = st.battle;
+    if (!b || !session.active) { hud.classList.add('hidden'); return; }
+    hud.classList.remove('hidden');
+    const { teams, ranked, ffa } = st.standings;
+    const timerText = st.phase === 'countdown' ? fmtTimer(b.durationSec) : st.phase === 'live' ? fmtTimer(st.left) : st.phase === 'ended' ? 'FINAL' : '00:00';
+    const timer = h(`span.sb-timer${st.phase === 'live' && st.left <= 10 ? '.hot' : ''}`, { 'data-battle-timer': '1', 'data-rec': '' }, timerText);
+    const end = isHost && ['countdown', 'live'].includes(st.phase) ? h('button.chip', { 'data-stage-battle-end': '1', onclick: endEarly }, 'End battle') : null;
+    const fmt = S.FORMATS[b.format]?.label || '';
+    if (!ffa && teams.length === 2) {
+      const [A, B] = teams, total = A.score + B.score, pct = total ? Math.max(10, Math.min(90, (A.score / total) * 100)) : 50;
+      mount(hud,
+        h('div.sb-bar', h('div.sb-a', { style: { flexGrow: String(pct), background: A.color }, 'data-team-score': A.key, 'data-rec': '', 'data-rec-fill': A.color }, fmtNum(A.score)),
+          h('div.sb-b', { style: { flexGrow: String(100 - pct), background: B.color }, 'data-team-score': B.key, 'data-rec': '', 'data-rec-fill': B.color }, fmtNum(B.score))),
+        h('div.sb-meta', h('span.sb-team', { style: { color: A.color }, 'data-rec': '' }, A.label), h('div.row.gap-sm', h('span.sb-fmt', fmt), timer, end), h('span.sb-team', { style: { color: B.color }, 'data-rec': '' }, B.label)));
+    } else {
+      mount(hud,
+        h('div.sb-meta', h('span.sb-fmt', `${fmt} · ${ranked.length}`), h('div.row.gap-sm', timer, end)),
+        h('div.sb-ffa', ranked.map((t, i) => h('span.sb-chip', { style: { borderColor: t.color }, 'data-team-score': t.key, 'data-rec': '', 'data-rec-fill': 'rgba(0,0,0,.5)' },
+          h('b', `${i + 1}`), h('span.truncate', t.label), h('span', { style: { color: t.color } }, fmtNum(t.score))))));
+    }
+  }
+  /* Score pops on a tile when someone's points go up. */
+  function popPoints() {
+    const p = st.battle?.points || {};
+    for (const [uid, v] of Object.entries(p)) {
+      const before = lastPoints[uid];
+      if (before != null && v > before) bump(uid, v - before, true);
+    }
+    lastPoints = { ...p };
+  }
+  function bump(uid, n, fromServer) {
+    const tile = document.querySelector(`.stage [data-seat="${uid}"]`);
+    if (!tile) return;
+    if (fromServer) { const pts = tile.querySelector('.sb-pts'); if (pts) pts.textContent = fmtNum(st.battle.points[uid] || 0); }
+    if (!fromServer) return; // the tap itself shows a burst; the number moves when the server counts it
+    const pop = h('div.score-pop', { style: { left: `${30 + Math.random() * 40}%`, top: '40%', color: tile.style.getPropertyValue('--team') || '#fff' } }, `+${fmtNum(n)}`);
+    tile.appendChild(pop); setTimeout(() => pop.remove(), 1000);
+  }
+
+  /* ── Countdown and results ── */
+  function paintOverlay() {
+    const kind = st.phase === 'countdown' ? 'countdown' : st.phase === 'ended' ? 'results' : null;
+    if (kind === 'countdown') {
+      if (overlayKind !== 'countdown') mount(overlay, h('div.countdown', { 'data-countdown': '1' }, h('span')));
+      const span = overlay.querySelector('.countdown span'), text = String(st.countdown);
+      if (span.textContent !== text) { span.textContent = text; span.style.animation = 'none'; void span.offsetWidth; span.style.animation = ''; }
+    } else if (kind === 'results') {
+      if (overlayKind !== 'results') mount(overlay, results());
+    } else if (overlayKind) mount(overlay);
+    overlayKind = kind;
+  }
+  function results() {
+    const b = st.battle, { ranked, ffa } = st.standings;
+    const w = b.winner || S.winnerOf(b.scores), draw = w === 'draw';
+    const win = ranked.find(t => t.key === w);
+    const people = win ? win.members.map(u => ({ uid: u, displayName: b.names?.[u] || 'Legend', avatar: b.avatars?.[u] || '' })) : [];
+    return h('div.sb-results', { 'data-winner': draw ? 'draw' : w, 'data-stage-results': '1' },
+      h('div.w-crown', raw(icon('crown', 52))),
+      h('h2', draw ? 'DRAW' : ffa ? 'WINNER' : 'VICTORY'),
+      draw ? h('div.muted', 'Evenly matched Legends') : h('div.col.gap-sm', { style: { alignItems: 'center' } },
+        h('div.row.gap-sm', people.map(p => avatar(p, people.length > 1 ? 'lg' : 'xl', { ring: true }))),
+        h('b', { style: { color: win.color } }, ffa ? win.label : `${win.label} · ${people.map(p => p.displayName).join(' & ')}`)),
+      h('div.sb-final', ranked.map((t, i) => h('div.sb-final-row', { 'data-final': t.key },
+        h('span.sb-rank', String(i + 1)), h('i', { style: { background: t.color } }),
+        h('span.grow.truncate', ffa ? t.label : `${t.label}: ${t.members.map(u => b.names?.[u] || 'Legend').join(', ')}`),
+        h('b', fmtNum(t.score))))),
+      isHost ? h('div.row.gap', { style: { justifyContent: 'center', marginTop: '12px' } },
+        h('button.btn.btn-sm.btn-primary', { 'data-rematch': '1', onclick: e => { e.currentTarget.disabled = true; onRematch?.(b); } }, raw(icon('battle', 16)), 'Rematch'),
+        h('button.btn.btn-sm', { 'data-new-battle': '1', onclick: () => onNewBattle?.() }, 'New battle'),
+        h('button.btn.btn-sm', { 'data-close-battle': '1', onclick: () => S.closeStageBattle(b.room) }, 'Close')) : h('div.tiny.muted', 'The live carries on.'));
+  }
+
+  function endEarly() {
+    confirmSheet({ title: 'End this battle?', message: 'The battle stops without a winner. Everyone stays on stage and the live carries on.', confirm: 'End battle', danger: true })
+      .then(ok => ok && S.cancelStageBattle(battleId).catch(e => toast(errMsg(e), { type: 'error' })));
+  }
+
+  function destroy() {
+    if (destroyed) return;
+    destroyed = true; session.destroy(); hud.remove(); overlay.remove();
+  }
+  return ctl;
+}

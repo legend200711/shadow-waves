@@ -219,6 +219,8 @@ const videosPlaying = page => page.evaluate(() => [...document.querySelectorAll(
   ok(await until(async () => (await H.adminGet(`liveRooms/${host.uid}`)).battleId === battleId), 'challenger room linked');
   ok(await until(() => V[3].page.$('[data-countdown]'), 8000), 'viewers see countdown');
   ok(await until(async () => (await videosPlaying(V[3].page)) >= 2, 40000), 'battle split shows both hosts');
+  const guestsNow = Object.keys((await H.adminGet(`liveRooms/${host.uid}`)).seats || {}).length;
+  ok(await until(() => V[3].page.evaluate(n => [...document.querySelectorAll('[data-duel-guest] video')].filter(v => v.readyState >= 2 && v.videoWidth > 0).length === n, guestsNow), 30000), `this live's ${guestsNow} co-hosts stay on screen during the duel`);
   if ((await videosPlaying(V[3].page)) < 2) { console.log('   uids:', U.map(u => u.name + '=' + u.uid.slice(0, 4)).join(' ')); await dumpAll(); }
   await until(() => V[3].page.evaluate(() => !document.querySelector('[data-countdown]')), 10000);
   await V[3].page.screenshot({ path: `${OUT}/25-battle-viewer.png` });
@@ -239,6 +241,7 @@ const videosPlaying = page => page.evaluate(() => [...document.querySelectorAll(
   await V[3].page.screenshot({ path: `${OUT}/27-battle-winner.png` });
   ok(await until(async () => !(await H.adminGet(`liveRooms/${host.uid}`)).battleId, 20000), 'room unlinked after battle');
   ok(await until(() => host.page.evaluate(() => !document.querySelector('.stage').classList.contains('hidden')), 10000), 'stage returns after battle');
+  ok(Object.keys((await H.adminGet(`liveRooms/${host.uid}`)).seats || {}).length === guestsNow && await until(async () => (await videosPlaying(V[3].page)) === guestsNow + 1, 30000), `after the duel the co-hosts are still on stage and seen (${await videosPlaying(V[3].page)} videos)`);
   await H.go(host.page, '/legend'); // host leaves room screen → live ends
   ok(await until(async () => (await H.adminGet(`liveRooms/${host.uid}`)).status === 'ended'), 'leaving the room ends the live');
   ok(await until(() => V[0].page.evaluate(() => /ended/i.test(document.body.innerText))), 'viewers see live ended');
