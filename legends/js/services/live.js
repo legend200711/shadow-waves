@@ -15,6 +15,7 @@ import {
 import { COL, APP } from '../core/config.js';
 import { store } from '../core/store.js';
 import { notify } from './notifications.js';
+import { watchIndexed, desc } from '../core/index-fallback.js';
 
 export const roomNameFor = hostUid => `legends_${hostUid}`;
 const roomRef = hostUid => doc(db, COL.liveRooms, hostUid);
@@ -44,8 +45,9 @@ export const heartbeat = hostUid => updateDoc(roomRef(hostUid), { heartbeatAt: D
 export const roomHref = r => r.engine === 'livekit' ? `#/live/${r.hostId}` : `live.html?room=${encodeURIComponent(r.id)}`;
 
 export function watchLiveRooms(cb, max = 60) {
-  return onSnapshot(query(collection(db, COL.liveRooms), where('status', '==', 'live'), orderBy('viewers', 'desc'), limit(max)),
-    s => cb(s.docs.map(d => normalizeRoom(d.id, d.data())).filter(r => !store.get().blocked.has(r.hostId) && !isStale(r))),
+  const live = [collection(db, COL.liveRooms), where('status', '==', 'live')];
+  return watchIndexed('Live feed', query(...live, orderBy('viewers', 'desc'), limit(max)), query(...live, limit(max * 3)), desc('viewers', { missingFirst: false }),
+    docs => cb(docs.slice(0, max).map(d => normalizeRoom(d.id, d.data())).filter(r => !store.get().blocked.has(r.hostId) && !isStale(r))),
     e => { console.error('[live] rooms', e); cb([], e); });
 }
 export function watchRoom(hostUid, cb) {

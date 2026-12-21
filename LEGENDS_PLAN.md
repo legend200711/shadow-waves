@@ -267,18 +267,28 @@ gifts and are never counted in any coin total.
 | TEST coins | Publish the updated `firestore-wave.rules` and redeploy the Worker. Then grant an account in the Firebase console (section 7). `platformSettings/gifts.testCoinsEnabled: false` switches TEST coins off |
 | THE DAILY FLAME | Publish the updated `firestore-wave.rules` (Firebase console → Firestore → Rules). Until then the app says the Daily Flame isn't set up yet instead of pretending to work. Optional: `siteSettings/dailyFlame` (section 6). No Worker change, no new indexes |
 | Rules | `firebase deploy --only firestore:rules,storage,database --project shadow-nexus-wave` |
-| Indexes | `firebase deploy --only firestore:indexes --project shadow-nexus-wave` |
+| Indexes | `firebase deploy --only firestore:indexes --project shadow-nexus-wave`. Without a command line: Firebase console → Firestore → Indexes → Composite → Create index, one per entry in `firestore-wave.indexes.json`. Until an index exists, the screens that need it still work: the app reads the same data without the server ordering and sorts it on the device (`legends/js/core/index-fallback.js`), and the browser console names the missing index with a link that creates it. Only very long lists (hundreds of conversations, followers, gifts or battles) need the index to be complete and fully in order |
 
 The app checks these at runtime. If the Worker or the database rules are not deployed,
 the UI says exactly that instead of pretending the feature works.
 
 The new Worker code is in `legends/worker/legends-api.js` and is bundled into
 `wave-worker.js` by wrangler (`npx wrangler deploy --config wrangler-wave.jsonc`).
-Without a command line, paste `legends/worker/dist/wave-worker.bundle.js` into the Cloudflare
+If the Worker is connected to this repository in Cloudflare (Workers Builds), each push to
+`main` deploys it with `wrangler.jsonc`, the same configuration under the name a plain
+`npx wrangler deploy` reads. Without a command line or Git deploys, paste `legends/worker/dist/wave-worker.bundle.js` into the Cloudflare
 dashboard's Worker editor and deploy. That file is a generated single-file build of the same
 sources; it is rebuilt with esbuild whenever the Worker code changes.
 `LEGENDS_EMULATOR` must **never** be set on the deployed Worker: it switches token
 verification to the emulator's unsigned tokens.
+
+The Worker verifies Firebase ID tokens (RS256) against Google's JWK key set for
+`securetoken@system.gserviceaccount.com`, kept per isolate (and in Cloudflare's edge cache) for
+as long as Google's `Cache-Control` allows, and checks expiry, issue time, audience, issuer and
+uid. A token naming an unknown key refetches the set at most once a minute; if Google can't be
+reached, keys already trusted keep working. (Google's
+X.509 certificate list can't be used: Cloudflare's Web Crypto rejects a certificate as an
+SPKI key, which once made every signed-in call answer 401.)
 
 ## 9. Testing
 
@@ -287,10 +297,10 @@ Everything below runs locally against emulators. No production data is touched.
 | Piece | How it runs in tests |
 |---|---|
 | Firebase | `firebase emulators:start --project shadow-nexus-wave --config firebase.test.json` (auth 9099, firestore 8080, database 9000, storage 9199) using the real rules files |
-| Worker | `node legends/tests/worker-dev.mjs` bundles the real `wave-worker.js` and serves it on :8787 with `LEGENDS_EMULATOR=1` |
+| Worker | `node legends/tests/worker-dev.mjs` bundles the real `wave-worker.js` and serves it on :8787 with `LEGENDS_EMULATOR=1`. `worker-prod-auth.cjs` instead runs the bundle in production mode inside Cloudflare's runtime (workerd) |
 | App | any static server on the repo root (e.g. `python3 -m http.server 5173`), opened with `?emulator=1` |
 
-Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with the `firebase@12.18.0` npm package and `esbuild`):
+Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with the `firebase@12.18.0` npm package, `esbuild` and, for `worker-prod-auth.cjs`, `workerd`):
 
 * `legends/tests/api-gifts.cjs`: Worker gift transaction, idempotency, catalog overrides, blocks, battle scoring, CORS (28 checks)
 * `legends/tests/api-test-coins.cjs`: TEST coins at the Worker and in the rules (74 checks). It covers:
@@ -314,6 +324,13 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
   * a normal viewer's paid gift unchanged;
   * the TEST history in Insights, kept apart from real gifts;
   * the host's "TEST gift (no coins)" notifications.
+* `legends/tests/verify-id-token.cjs`: the Worker's ID token check on its own, in Node, with locally signed tokens (13 checks; no emulator)
+* `legends/tests/worker-prod-auth.cjs`: the Worker as deployed: production mode, inside workerd, with RS256-signed ID tokens and a local stand-in for Google's keys and OAuth (42 checks, about 2 minutes). It covers:
+  * a correctly signed token sending TEST and paid gifts, getting ICE servers, uploading through both photo routes and deleting its own file;
+  * forged, tampered, expired, future, wrong-project, wrong-issuer, unknown-key, unsigned, HS256, anonymous and uid-less tokens refused with 401, with nothing written;
+  * Google's key set fetched once and cached, with junk key ids unable to force refetches;
+  * key rotation (new key accepted, retired key refused) and Google's key endpoint briefly failing.
+* `legends/tests/e2e-index-fallback.cjs`: the app on a database without the composite indexes LEGENDS added (19 checks). A test-only wrapper around the Firestore SDK refuses those queries the way production does. Messages, followers/following, gift history, battle history, the topic feed, #tag search, weekly flames and the live feed still load the right data in the right order, and no other screen depends on a missing index.
 * `legends/tests/e2e-social.cjs`: register, text/photo/video posts, feed autoplay, flames, Daily Flame, comments, follow, notifications, DMs with read receipts, privacy enforcement, followers-only posts, profile edit, search, gifting, responsive screenshots
 * `legends/tests/e2e-live.cjs`: 7 browsers, phone-to-phone video: go live, viewers, signaling rules, rogue-publisher rejection, viewer capacity, chat, flames, gifts, 6-person stage (request + invites), moderation (force-mute stops audio on other phones), layout changes, battle with flames + gifts, winner, history, end live
 * `legends/tests/e2e-r2-upload.cjs`: image uploads to R2, generic upload/delete auth
@@ -361,4 +378,5 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
 * THE DAILY FLAME lives inside the LIVE room: the button and panel are in the live, and the rules check that the creator is live when a Daily Flame is sent. Outside a live, creators see their community in Insights → Daily Flame. Viewers see their progress the next time they join that creator's live.
 * Up to 6 reward records are written per Daily Flame (enough for any single level-up). If a configuration change unlocks more at once, the rest are recorded the next time the viewer opens the panel.
 * Private accounts hide the post grid and lists from non-followers and make new posts followers-only; there is no follow-request approval step.
+* Without the LEGENDS composite indexes, lists are sorted on the device from what one read returns (up to 300 conversations, gifts or battles; one page of followers or posts). Longer lists need the indexes to be complete and in order across pages.
 

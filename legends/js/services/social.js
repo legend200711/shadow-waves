@@ -13,6 +13,7 @@ import { COL } from '../core/config.js';
 import { store, myUid } from '../core/store.js';
 import { notify } from './notifications.js';
 import { getUser } from './users.js';
+import { getDocsIndexed, desc } from '../core/index-fallback.js';
 
 const edgeId = (a, b) => `${a}_${b}`;
 
@@ -66,11 +67,13 @@ export function watchMyGraph(uid) {
 }
 
 async function listEdges(field, uid, otherField, cursor, max = 30) {
-  const parts = [collection(db, COL.follows), where(field, '==', uid), orderBy('createdAt', 'desc'), limit(max)];
-  if (cursor) parts.push(startAfter(cursor));
-  const s = await getDocs(query(...parts));
-  const users = (await Promise.all(s.docs.map(d => getUser(d.data()[otherField])))).filter(Boolean);
-  return { users, cursor: s.docs.at(-1) || null, done: s.docs.length < max };
+  const edges = [collection(db, COL.follows), where(field, '==', uid)];
+  const page = cursor ? [startAfter(cursor), limit(max)] : [limit(max)];
+  // Newest first needs the follows (field, createdAt) index; without it, each page is sorted on the device.
+  const { docs, last } = await getDocsIndexed(`Connections (${field})`,
+    query(...edges, orderBy('createdAt', 'desc'), ...page), query(...edges, ...page), desc('createdAt'));
+  const users = (await Promise.all(docs.map(d => getUser(d.data()[otherField])))).filter(Boolean);
+  return { users, cursor: last, done: docs.length < max };
 }
 export const listFollowers = (uid, cursor) => listEdges('followee', uid, 'follower', cursor);
 export const listFollowing = (uid, cursor) => listEdges('follower', uid, 'followee', cursor);

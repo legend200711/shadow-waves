@@ -15,6 +15,7 @@ import { COL } from '../core/config.js';
 import { myUid, store } from '../core/store.js';
 import { utcDayMillis } from '../core/format.js';
 import { notify } from './notifications.js';
+import { countIndexed } from '../core/index-fallback.js';
 
 const mine = new Map(); // postId -> boolean (cache of my flames)
 
@@ -79,7 +80,10 @@ export async function creatorFlameStats(creatorId) {
   const [all, td, wk, dAll, dToday] = await Promise.all([
     count(query(fl, where('creatorId', '==', creatorId))),
     count(query(fl, where('creatorId', '==', creatorId), where('day', '==', today))),
-    count(query(fl, where('creatorId', '==', creatorId), where('day', '>=', week))),
+    // The 7-day range needs the flames (creatorId, day) index; without it, add up the 7 single days.
+    countIndexed('Weekly flames', query(fl, where('creatorId', '==', creatorId), where('day', '>=', week)),
+      Array.from({ length: 7 }, (_, i) => query(fl, where('creatorId', '==', creatorId), where('day', '==', today - i * 86400000))))
+      .catch(e => { console.warn('[stats]', e.code); return 0; }),
     count(query(df, where('creatorId', '==', creatorId))),
     count(query(df, where('creatorId', '==', creatorId), where('day', '==', today))),
   ]);

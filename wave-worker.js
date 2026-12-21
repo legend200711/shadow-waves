@@ -155,13 +155,21 @@ async function verifyUploaderToken(env, idToken) {
 }
 
 // Google publishes the Firebase token keys as JWKs at this address (the x509 list holds
-// certificates, which WebCrypto cannot import as keys). Cached per isolate for an hour.
+// certificates, which WebCrypto cannot import as keys). Kept per isolate for as long as Google's
+// Cache-Control allows (Firebase's rule: keys can rotate when it runs out), and the edge cache
+// follows the same max-age. A token naming a key we don't hold refetches at most once a minute,
+// so junk tokens can't make every request call Google; if Google can't be reached, the keys
+// already trusted keep working.
 const FIREBASE_JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
-let firebaseJwks = null; // { keys: Map(kid → CryptoKey), exp }
+let firebaseJwks = null; // { keys: Map(kid → CryptoKey), exp, fetchedAt }
 async function firebaseKey(kid) {
-  if (!firebaseJwks || firebaseJwks.exp < Date.now() || !firebaseJwks.keys.has(kid)) {
-    const r = await fetch(FIREBASE_JWKS_URL, { cf: { cacheTtl: 3600, cacheEverything: true } });
-    if (!r.ok) return null;
+  const now = Date.now();
+  const fresh = firebaseJwks && firebaseJwks.exp > now;
+  if (fresh && firebaseJwks.keys.has(kid)) return firebaseJwks.keys.get(kid);
+  if (fresh && now - firebaseJwks.fetchedAt < 60000) return null; // unknown key, and the set is current
+  try {
+    const r = await fetch(FIREBASE_JWKS_URL, { cf: { cacheEverything: true } });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const { keys = [] } = await r.json();
     const map = new Map();
     for (const k of keys) {
@@ -169,9 +177,14 @@ async function firebaseKey(kid) {
       map.set(k.kid, await crypto.subtle.importKey('jwk', { kty: 'RSA', n: k.n, e: k.e, alg: 'RS256', ext: true },
         { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']));
     }
-    firebaseJwks = { keys: map, exp: Date.now() + 3600 * 1000 };
+    if (!map.size) throw new Error('no RSA keys in the set');
+    const maxAge = Number(/max-age=(\d+)/.exec(r.headers.get('cache-control') || '')?.[1]);
+    const ttl = Number.isFinite(maxAge) ? Math.min(Math.max(maxAge - (Number(r.headers.get('age')) || 0), 60), 6 * 3600) : 3600;
+    firebaseJwks = { keys: map, exp: now + ttl * 1000, fetchedAt: now };
+  } catch (e) {
+    console.error('[auth] Firebase keys unavailable:', e.message); // keep using the keys already trusted
   }
-  return firebaseJwks.keys.get(kid) || null;
+  return firebaseJwks?.keys.get(kid) || null;
 }
 const b64urlBytes = s => {
   const b = s.replace(/-/g, '+').replace(/_/g, '/');

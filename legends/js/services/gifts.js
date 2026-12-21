@@ -17,6 +17,7 @@ import { db, auth } from '../core/firebase.js';
 import { doc, onSnapshot, collection, query, where, orderBy, limit, getDocs } from '../core/fb.js';
 import { COL, WORKER_URL } from '../core/config.js';
 import { store } from '../core/store.js';
+import { getDocsIndexed, desc } from '../core/index-fallback.js';
 
 const TEST_ENT = COL.testEntitlements || 'testEntitlements';
 const TEST_TX = COL.testGiftTx || 'testGiftTransactions';
@@ -70,12 +71,16 @@ export async function testGiftHistory(uid, max = 50) {
  */
 export async function sendGift(giftId, recipientUid, context, { test = false } = {}) {
   const user = auth.currentUser; if (!user) throw Object.assign(new Error('auth'), { userMessage: 'Sign in to send gifts.' });
+  // One id per gift: the Worker treats a repeat of the same id as the same gift, so a retry can't send twice.
+  const clientTxId = crypto.randomUUID();
+  const post = async (freshToken) => fetch(`${WORKER_URL}/legends/gift`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ idToken: await user.getIdToken(freshToken), giftId, recipientUid, context, clientTxId, ...(test ? { mode: 'test' } : {}) }),
+  });
   let res;
   try {
-    res = await fetch(`${WORKER_URL}/legends/gift`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idToken: await user.getIdToken(), giftId, recipientUid, context, clientTxId: crypto.randomUUID(), ...(test ? { mode: 'test' } : {}) }),
-    });
+    res = await post(false);
+    if (res.status === 401) res = await post(true); // sign-in refused: retry once with a freshly issued token
   } catch {
     throw Object.assign(new Error('network'), { userMessage: 'Gift service unreachable. The Legends Worker may not be deployed yet.' });
   }
@@ -96,6 +101,7 @@ export async function sendGift(giftId, recipientUid, context, { test = false } =
       battle_not_running: 'The battle isn\'t running any more.',
       busy: 'Too many gifts at once. Try again.',
       gift_failed: 'The server could not save the gift. Nothing was sent or charged. Try again.',
+      service_auth_failed: 'The gift server could not sign in to the database (check the Worker\'s service account secrets). Nothing was sent or charged.',
     };
     const reasons = {
       live_not_found: 'This live could not be found. It may have ended.',
@@ -112,8 +118,11 @@ export async function sendGift(giftId, recipientUid, context, { test = false } =
 
 export async function giftHistory(uid, dir = 'received', max = 50) {
   const field = dir === 'received' ? 'recipientId' : 'senderId';
-  const s = await getDocs(query(collection(db, COL.giftTx), where(field, '==', uid), orderBy('createdAt', 'desc'), limit(max)));
-  return s.docs.map(d => ({ id: d.id, ...d.data() }));
+  const mine = [collection(db, COL.giftTx), where(field, '==', uid)];
+  // Newest first needs the giftTransactions (field, createdAt) index; without it, sort on the device.
+  const { docs } = await getDocsIndexed(`Gift history (${dir})`,
+    query(...mine, orderBy('createdAt', 'desc'), limit(max)), query(...mine, limit(Math.max(max, 300))), desc('createdAt'));
+  return docs.slice(0, max).map(d => ({ id: d.id, ...d.data() }));
 }
 
 /** Buying coins reuses the existing PayPal worker contract from snx-gifts.js. */

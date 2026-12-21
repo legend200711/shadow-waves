@@ -580,9 +580,13 @@ async function verifyUploaderToken(env, idToken) {
 var FIREBASE_JWKS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 var firebaseJwks = null;
 async function firebaseKey(kid) {
-  if (!firebaseJwks || firebaseJwks.exp < Date.now() || !firebaseJwks.keys.has(kid)) {
-    const r = await fetch(FIREBASE_JWKS_URL, { cf: { cacheTtl: 3600, cacheEverything: true } });
-    if (!r.ok) return null;
+  const now = Date.now();
+  const fresh = firebaseJwks && firebaseJwks.exp > now;
+  if (fresh && firebaseJwks.keys.has(kid)) return firebaseJwks.keys.get(kid);
+  if (fresh && now - firebaseJwks.fetchedAt < 6e4) return null;
+  try {
+    const r = await fetch(FIREBASE_JWKS_URL, { cf: { cacheEverything: true } });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const { keys = [] } = await r.json();
     const map = /* @__PURE__ */ new Map();
     for (const k of keys) {
@@ -595,9 +599,14 @@ async function firebaseKey(kid) {
         ["verify"]
       ));
     }
-    firebaseJwks = { keys: map, exp: Date.now() + 3600 * 1e3 };
+    if (!map.size) throw new Error("no RSA keys in the set");
+    const maxAge = Number(/max-age=(\d+)/.exec(r.headers.get("cache-control") || "")?.[1]);
+    const ttl = Number.isFinite(maxAge) ? Math.min(Math.max(maxAge - (Number(r.headers.get("age")) || 0), 60), 6 * 3600) : 3600;
+    firebaseJwks = { keys: map, exp: now + ttl * 1e3, fetchedAt: now };
+  } catch (e) {
+    console.error("[auth] Firebase keys unavailable:", e.message);
   }
-  return firebaseJwks.keys.get(kid) || null;
+  return firebaseJwks?.keys.get(kid) || null;
 }
 var b64urlBytes = (s) => {
   const b = s.replace(/-/g, "+").replace(/_/g, "/");

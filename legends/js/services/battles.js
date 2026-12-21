@@ -14,6 +14,7 @@ import {
 import { COL, APP } from '../core/config.js';
 import { store } from '../core/store.js';
 import { notify } from './notifications.js';
+import { getDocsIndexed, desc } from '../core/index-fallback.js';
 
 export const battleRef = id => doc(db, COL.battles, id);
 
@@ -94,8 +95,11 @@ export async function finalizeBattle(id) {
 }
 
 export async function battleHistory(uid, max = 30) {
-  const s = await getDocs(query(collection(db, COL.battles), where('participants', 'array-contains', uid), where('status', '==', 'ended'), orderBy('endsAt', 'desc'), limit(max)));
-  const list = s.docs.map(d => ({ id: d.id, ...d.data() }));
+  const mine = [collection(db, COL.battles), where('participants', 'array-contains', uid)];
+  // Needs the battles (participants, status, endsAt) index; without it, read this Legend's battles and filter here.
+  const { docs } = await getDocsIndexed('Battle history',
+    query(...mine, where('status', '==', 'ended'), orderBy('endsAt', 'desc'), limit(max)), query(...mine, limit(300)), desc('endsAt', { missingFirst: false }));
+  const list = docs.filter(d => d.get('status') === 'ended').slice(0, max).map(d => ({ id: d.id, ...d.data() }));
   const record = list.reduce((r, b) => { if (b.winner === 'draw') r.draws++; else if (b.winner === uid) r.wins++; else r.losses++; return r; }, { wins: 0, losses: 0, draws: 0 });
   return { list, record };
 }
