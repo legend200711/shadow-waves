@@ -8,10 +8,18 @@
  * Sending is done by the Worker (/legends/gift): it verifies the Firebase ID token,
  * re-reads the price, and atomically debits the wallet, credits the creator,
  * records the transaction and adds battle points. Clients never write balances.
+ *
+ * TEST coins: an account granted testEntitlements/{uid} in the Firebase console sends
+ * free TEST gifts. They show in lives like any gift, but move no coins: the Worker records
+ * them only in testGiftTransactions/{uid}/gifts, never in wallets, earnings or giftTransactions.
  */
 import { db, auth } from '../core/firebase.js';
 import { doc, onSnapshot, collection, query, where, orderBy, limit, getDocs } from '../core/fb.js';
 import { COL, WORKER_URL } from '../core/config.js';
+import { store } from '../core/store.js';
+
+const TEST_ENT = COL.testEntitlements || 'testEntitlements';
+const TEST_TX = COL.testGiftTx || 'testGiftTransactions';
 
 import { GIFTS } from '../../shared/gift-catalog.js';
 export { GIFTS };
@@ -36,14 +44,37 @@ export function watchWallet(uid, cb) {
   return onSnapshot(doc(db, COL.wallets, uid), s => cb(s.exists() ? (s.data().shadowCoins || 0) : 0), () => cb(null));
 }
 
-/** context: { type: 'post'|'live'|'battle'|'profile', id, battleId?, side? } */
-export async function sendGift(giftId, recipientUid, context) {
+/**
+ * cb(true) while this account has unlimited TEST coins: an admin-granted testEntitlements/{uid}
+ * with unlimitedGiftCoins: true that names the account's current username. The Worker checks
+ * the same on every gift, so this only decides what the gift panel shows.
+ */
+export function watchTestCoins(uid, cb) {
+  return onSnapshot(doc(db, TEST_ENT, uid), s => {
+    const d = s.exists() ? s.data() : null;
+    const mine = String(store.get().profile?.username || '').toLowerCase();
+    cb(!!(d && d.unlimitedGiftCoins === true && mine && String(d.username || '').trim().replace(/^@/, '').toLowerCase() === mine));
+  }, () => cb(false));
+}
+
+/** This account's TEST gift ledger, newest first (TEST gifts only; real gifts are in giftHistory). */
+export async function testGiftHistory(uid, max = 50) {
+  const s = await getDocs(query(collection(db, TEST_TX, uid, 'gifts'), orderBy('createdAt', 'desc'), limit(max)));
+  return s.docs.map(d => ({ id: d.id, ...d.data() }));
+}
+
+/**
+ * context: { type: 'post'|'live'|'battle'|'profile', id, battleId?, side? }
+ * test: the panel shows TEST coins, so the Worker must send a TEST gift or refuse; it never
+ * falls back to spending real coins.
+ */
+export async function sendGift(giftId, recipientUid, context, { test = false } = {}) {
   const user = auth.currentUser; if (!user) throw Object.assign(new Error('auth'), { userMessage: 'Sign in to send gifts.' });
   let res;
   try {
     res = await fetch(`${WORKER_URL}/legends/gift`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idToken: await user.getIdToken(), giftId, recipientUid, context, clientTxId: crypto.randomUUID() }),
+      body: JSON.stringify({ idToken: await user.getIdToken(), giftId, recipientUid, context, clientTxId: crypto.randomUUID(), ...(test ? { mode: 'test' } : {}) }),
     });
   } catch {
     throw Object.assign(new Error('network'), { userMessage: 'Gift service unreachable. The Legends Worker may not be deployed yet.' });
@@ -56,10 +87,12 @@ export async function sendGift(giftId, recipientUid, context) {
       not_configured: 'Gifting isn\'t configured on the server yet (service account secrets missing).',
       self_gift: 'You can\'t gift yourself.',
       gifting_disabled: 'Gifting is currently disabled by the platform.',
+      test_coins_unavailable: 'TEST coins aren\'t available for this account right now. Nothing was sent or charged.',
+      blocked: 'You can\'t send gifts to this Legend.',
     };
     throw Object.assign(new Error(data.error || 'gift'), { userMessage: map[data.error] || data.message || 'Gift could not be sent.', code: data.error });
   }
-  return data; // { ok, txId, balance }
+  return data; // { ok, txId, test, balance (null for TEST gifts), coins }
 }
 
 export async function giftHistory(uid, dir = 'received', max = 50) {

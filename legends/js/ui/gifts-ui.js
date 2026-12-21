@@ -4,6 +4,7 @@ import { icon } from './icons.js';
 import { openSheet } from './sheet.js';
 import { toast, errMsg } from './toast.js';
 import { getCatalog, loadCatalog, watchWallet, sendGift, giftById, startCoinPurchase } from '../services/gifts.js';
+import * as G from '../services/gifts.js';
 import { store } from '../core/store.js';
 import { fmtNum } from '../core/format.js';
 
@@ -25,11 +26,13 @@ export function giftArt(gift, cls = 'gift-art') {
     <g style="color:${c1}">${ART[gift.glyph] || ART.flame}</g></svg>`);
 }
 
-export function playGiftFx(giftOrId, senderName = '') {
+/** username shows under the name as @username; test adds a TEST tag (a free gift that moved no coins). */
+export function playGiftFx(giftOrId, senderName = '', { username = '', test = false } = {}) {
   const g = typeof giftOrId === 'string' ? giftById(giftOrId) : giftOrId;
   if (!g) return;
-  const fx = h(`div.gift-fx.tier${g.tier}`, g.tier >= 2 ? h('div.gfx-ring') : null,
-    h('div.gfx-core', giftArt(g), h('div.gfx-label', senderName ? `${senderName} sent ${g.name}` : g.name)));
+  const fx = h(`div.gift-fx.tier${g.tier}`, { 'data-gift-fx': g.id }, g.tier >= 2 ? h('div.gfx-ring') : null,
+    h('div.gfx-core', giftArt(g), h('div.gfx-label', senderName ? `${senderName} sent ${g.name}` : g.name),
+      username || test ? h('div.gfx-sub', username ? `@${username}` : null, test ? h('span.test-pill', 'TEST') : null) : null));
   document.body.appendChild(fx);
   setTimeout(() => fx.remove(), 2700);
 }
@@ -42,37 +45,60 @@ export async function openGiftPanel(target, context, { onSent } = {}) {
   const me = store.get().user;
   if (!me) return toast('Sign in to send gifts.');
   if (target.uid === me.uid) return toast('You can\'t gift yourself.');
-  let balance = null, selected = null, sending = false;
-  const balEl = h('span.coin', raw(icon('coin', 16)), '…');
+  // testCoins: this account has admin-granted unlimited TEST coins (free gifts that move no coins).
+  let balance = null, selected = null, sending = false, testCoins = false;
+  let testKnown = typeof G.watchTestCoins !== 'function'; // wait for the grant check before showing a balance
+  const balLabel = h('div.label', 'Shadow Coins');
+  const balEl = h('span.coin', { 'data-balance': '1' }, raw(icon('coin', 16)), '…');
+  const getCoins = h('button.btn.btn-sm', { onclick: () => buyCoinsSheet() }, raw(icon('plus', 14)), 'Get coins');
+  const testNote = h('p.tiny.test-note.hidden', { 'data-test-note': '1' },
+    'TEST coins are unlimited and free, for testing gifts. They are not real coins: the creator receives no coins or earnings from TEST gifts.');
   const grid = h('div.gift-grid');
   const sendBtn = h('button.btn.btn-gold.btn-block', { disabled: true, 'data-send-gift': '1' }, 'Select a gift');
   const status = h('div.error-text');
-  let unsub = null, catalog = getCatalog();
-  const s = openSheet({ title: `Gift ${target.name}`, onClose: () => unsub?.(), content: [
-    h('div.wallet-row', h('div', h('div.label', 'Shadow Coins'), balEl),
-      h('button.btn.btn-sm', { onclick: () => buyCoinsSheet() }, raw(icon('plus', 14)), 'Get coins')),
-    grid, h('div', { style: { height: '14px' } }), status, sendBtn,
-    h('p.tiny.muted', { style: { textAlign: 'center', marginTop: '10px' } }, context.type === 'battle' ? 'Gifts add their coin value to this side\'s battle score.' : '90% of every gift goes to the creator.'),
+  const foot = h('p.tiny.muted', { style: { textAlign: 'center', marginTop: '10px' } });
+  let unsub = null, unsubTest = null, catalog = getCatalog();
+  const s = openSheet({ title: `Gift ${target.name}`, onClose: () => { unsub?.(); unsubTest?.(); }, content: [
+    h('div.wallet-row', h('div', balLabel, balEl), getCoins),
+    testNote, grid, h('div', { style: { height: '14px' } }), status, sendBtn, foot,
   ] });
-  unsub = watchWallet(me.uid, b => { balance = b; mount(balEl, raw(icon('coin', 16)), b == null ? '—' : fmtNum(b)); paint(); });
+  unsub = watchWallet(me.uid, b => { balance = b; paint(); });
+  unsubTest = G.watchTestCoins?.(me.uid, on => { testCoins = on; testKnown = true; paint(); }) || null;
 
   loadCatalog().then(c => { catalog = c; paint(); }).catch(() => {});
   function paint() {
-    mount(grid, ...catalog.map(g => h(`button.gift-item${selected?.id === g.id ? '.selected' : ''}${balance != null && balance < g.coins ? '.unaffordable' : ''}`,
+    if (!testKnown) {
+      mount(balEl, raw(icon('coin', 16)), '…');
+    } else if (testCoins) {
+      mount(balLabel, 'TEST coins ', h('span.test-pill', 'TEST'));
+      mount(balEl, raw(icon('coin', 16)), h('span', { 'aria-label': 'unlimited' }, '∞'));
+    } else {
+      mount(balLabel, 'Shadow Coins');
+      mount(balEl, raw(icon('coin', 16)), balance == null ? '—' : fmtNum(balance));
+    }
+    balEl.dataset.test = testCoins ? '1' : '';
+    getCoins.classList.toggle('hidden', testCoins);
+    testNote.classList.toggle('hidden', !testCoins);
+    foot.textContent = testCoins
+      ? (context.type === 'battle' ? 'TEST gifts add their value to this side\'s battle score. The creator receives no coins.' : 'TEST gift: it shows in the live like any gift. The creator receives no coins.')
+      : (context.type === 'battle' ? 'Gifts add their coin value to this side\'s battle score.' : '90% of every gift goes to the creator.');
+    const short = g => testKnown && !testCoins && balance != null && balance < g.coins;
+    mount(grid, ...catalog.map(g => h(`button.gift-item${selected?.id === g.id ? '.selected' : ''}${short(g) ? '.unaffordable' : ''}`,
       { 'data-gift': g.id, onclick: () => { selected = g; paint(); } },
       giftArt(g), h('span.g-name', g.name), h('span.coin.g-cost', raw(icon('coin', 12)), g.coins))));
-    sendBtn.disabled = !selected || sending;
-    sendBtn.textContent = sending ? 'Sending…' : selected ? `Send ${selected.name} · ${selected.coins}` : 'Select a gift';
+    sendBtn.disabled = !selected || sending || !testKnown;
+    sendBtn.textContent = sending ? 'Sending…' : selected ? `Send ${selected.name} · ${testCoins ? 'TEST' : selected.coins}` : 'Select a gift';
   }
   paint();
   sendBtn.addEventListener('click', async () => {
-    if (!selected) return;
-    if (balance != null && balance < selected.coins) { status.textContent = 'Not enough Shadow Coins — get more to send this gift.'; return; }
+    if (!selected || !testKnown) return;
+    if (!testCoins && balance != null && balance < selected.coins) { status.textContent = 'Not enough Shadow Coins — get more to send this gift.'; return; }
     sending = true; status.textContent = ''; paint();
     try {
-      await sendGift(selected.id, target.uid, context);
-      playGiftFx(selected, store.get().profile?.displayName);
-      onSent?.(selected);
+      const res = await sendGift(selected.id, target.uid, context, { test: testCoins });
+      const p = store.get().profile;
+      playGiftFx(selected, p?.displayName, { username: p?.username, test: !!res?.test });
+      onSent?.(selected, res);
       s.close();
     } catch (e) { status.textContent = errMsg(e); }
     sending = false; paint();

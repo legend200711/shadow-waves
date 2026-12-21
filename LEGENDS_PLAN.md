@@ -77,11 +77,13 @@ Search, Messages and Notifications sit in the top bar.
 | `waveBlocks/{a}_{b}` | a blocked b | a |
 | `waveDMs/{a_b}` + `/msgs` | conversations and messages, read status, media | participants |
 | `notifications/{uid}/items` | flame, follow, message, comment, mention, live_invite, battle_invite, gift | any user (as `fromUid`); owner reads |
-| `liveRooms/{hostUid}` | live room: engine `livekit` (historical marker for in-app rooms; video is phone-to-phone), title, category, seats{}, mutedUids, battleId, viewers, flames | host; viewers/flames counters |
+| `liveRooms/{hostUid}` | live room: engine `livekit` (historical marker for in-app rooms; video is phone-to-phone), title, category, seats{}, mutedUids, battleId, viewers, flames, giftCount (gifts received this live) | host; viewers/flames counters; giftCount by backend |
 | `liveRooms/{hostUid}/liveMessages` | live chat | signed-in, non-muted |
 | `liveRooms/{hostUid}/invites/{uid}` | co-host invites and requests | host / invitee |
 | `battles/{id}` | two hosts, status, startsAt/endsAt, scoreA/B, winner | hosts; flame points by viewers (bounded); gift points by backend |
 | `giftCatalog`, `wallets`, `giftTransactions`, `creatorEarnings` | existing monetisation collections | backend only |
+| `testEntitlements/{uid}` | TEST coins grant: `unlimitedGiftCoins` (true), `username` (section 7) | Firebase console only; the account and founders can read it |
+| `testGiftTransactions/{uid}/gifts/{id}` | the TEST gift ledger: one record per TEST gift, labelled TEST | backend only; the account and founders can read it |
 | `reports` | user, post, live, message reports | any signed-in user |
 | `dailyFlameCommunities/{creatorId}/members/{viewerId}` | THE DAILY FLAME: one viewer's progression with one creator (xp, level, streak, bestStreak, lastDay, total …) | that viewer, one Daily Flame per UTC day, validated by the rules (section 6) |
 | `…/members/{viewerId}/claims/{day}` | XP history: one record per Daily Flame (award, streak, XP and level before/after) | that viewer, in the same transaction |
@@ -206,13 +208,63 @@ requests: exactly one succeeded. Chat messages may carry `dfLevel` only if it eq
 No one else can list a creator's community. Member records hold only public profile fields (name, username, picture), never email.
 No composite indexes are needed (all queries use one field).
 
-## 7. What requires backend configuration (cannot be done from code)
+## 7. TEST coins (gift testing without real money)
+
+An administrator can give one account unlimited **TEST coins** so it can test every gift, as
+often as needed, without buying coins. TEST coins are not currency. They are never stored as a
+balance, involve no payment, receipt or purchase, and never become anyone else's coins.
+
+**Granting: Firebase console only.** No screen in the app can grant, change or remove TEST
+coins. The rules refuse every client write to `testEntitlements`, from the account itself and
+from founders too.
+1. Find the account's user ID. In Firestore → `usernames` → the document named after its
+   username, copy the `uid` field. That is the authenticated user ID; never pick an account by
+   display name.
+2. Firestore → start collection `testEntitlements` → Document ID: that uid. Add the fields
+   `unlimitedGiftCoins` (boolean) `true` and `username` (string, the account's username).
+3. To end it, set `unlimitedGiftCoins` to `false` or delete the document. To switch TEST coins
+   off for every account, set `platformSettings/gifts` → `testCoinsEnabled` (boolean) `false`.
+
+**How the Worker checks it.** On every gift, inside the gift transaction, the Worker reads the
+sender's `testEntitlements/{uid}`. It uses TEST coins only when all of these hold:
+* `unlimitedGiftCoins` is `true`;
+* the record's `username` is the sender's current profile username;
+* `usernames/{username}` belongs to that same uid.
+
+A renamed account stops being a test account until its record is updated. While the app shows
+TEST coins, it asks the Worker for a TEST gift (`mode: 'test'`). If the grant no longer applies,
+the Worker refuses with `test_coins_unavailable` instead of charging real coins. An account with
+a valid grant always sends TEST gifts and never spends its real coins.
+
+| | Paid gift | TEST gift |
+|---|---|---|
+| Sender | wallet debited | wallet untouched; the gift panel shows ∞ TEST coins and hides "Get coins" |
+| Recipient | `creatorEarnings` (90%), `giftCoinsReceived`, post `giftCoins` | nothing: no coins, no earnings, nothing withdrawable |
+| Record | `giftTransactions/lg_…` | only `testGiftTransactions/{sender}/gifts/test_…`, see below |
+| In the live | animation, chat line with the coins | the same animation and chat line, with the sender's @username and a TEST tag in place of coins |
+| Live gift count (`liveRooms.giftCount`) | +1 | +1 |
+| Battle points | + gift value | + gift value (a battle score is not currency) |
+| Notification | "sent you Wolf (100 coins)" | "sent you Wolf · TEST gift (no coins)" |
+
+Each TEST ledger record holds:
+* `label: 'TEST'`, `test: true`, `status: 'TEST_COMPLETED'` and `currency: 'TEST_COINS'`;
+* the sender and the recipient (name and @username);
+* the gift, its tier and its value (`coinValue`);
+* where it was sent: `contentType` / `contentId`;
+* the live: `liveId` and `liveStartedAt`, plus `battleId` for battles;
+* `createdAt`, the date and time (server time).
+
+The tester sees these records in Insights → Gifts → "TEST gifts". They are listed apart from real
+gifts and are never counted in any coin total.
+
+## 8. What requires backend configuration (cannot be done from code)
 | Feature | Needs |
 |---|---|
 | Live video | Deploy the Realtime Database rules (`database-wave.rules.json`, adds `legendsMesh`). Optional: Cloudflare TURN secrets `TURN_KEY_ID` / `TURN_KEY_API_TOKEN` on the Worker so phones on strict networks can connect |
 | Gifts | Worker secrets `WAVE_SA_CLIENT_EMAIL`/`WAVE_SA_PRIVATE_KEY` (already used by the social bridge) and a Worker redeploy. Coins are bought through the existing external PayPal worker |
 | Video upload | Existing R2 multipart path in the Worker (already deployed); DM videos use it too. Photos (posts, avatars, covers, thumbnails, DM images) go to R2 via the Worker's authenticated `POST /legends/upload` (images only, 10 MB, stored under `legends/{folder}/{uid}/`) and are served by the Worker's GET route. Needs the Worker's `BUCKET` R2 binding; Firebase Storage is not used in production |
 | Gift kill switch (optional) | Create `platformSettings/gifts` with `enabled: false` to pause gifting; per-gift price/enable overrides go in `giftCatalog/{giftId}` |
+| TEST coins | Publish the updated `firestore-wave.rules` and redeploy the Worker. Then grant an account in the Firebase console (section 7). `platformSettings/gifts.testCoinsEnabled: false` switches TEST coins off |
 | THE DAILY FLAME | Publish the updated `firestore-wave.rules` (Firebase console → Firestore → Rules). Until then the app says the Daily Flame isn't set up yet instead of pretending to work. Optional: `siteSettings/dailyFlame` (section 6). No Worker change, no new indexes |
 | Rules | `firebase deploy --only firestore:rules,storage,database --project shadow-nexus-wave` |
 | Indexes | `firebase deploy --only firestore:indexes --project shadow-nexus-wave` |
@@ -222,10 +274,13 @@ the UI says exactly that instead of pretending the feature works.
 
 The new Worker code is in `legends/worker/legends-api.js` and is bundled into
 `wave-worker.js` by wrangler (`npx wrangler deploy --config wrangler-wave.jsonc`).
+Without a command line, paste `legends/worker/dist/wave-worker.bundle.js` into the Cloudflare
+dashboard's Worker editor and deploy. That file is a generated single-file build of the same
+sources; it is rebuilt with esbuild whenever the Worker code changes.
 `LEGENDS_EMULATOR` must **never** be set on the deployed Worker: it switches token
 verification to the emulator's unsigned tokens.
 
-## 8. Testing
+## 9. Testing
 
 Everything below runs locally against emulators. No production data is touched.
 
@@ -238,6 +293,27 @@ Everything below runs locally against emulators. No production data is touched.
 Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with the `firebase@12.18.0` npm package and `esbuild`):
 
 * `legends/tests/api-gifts.cjs`: Worker gift transaction, idempotency, catalog overrides, blocks, battle scoring, CORS (28 checks)
+* `legends/tests/api-test-coins.cjs`: TEST coins at the Worker and in the rules (74 checks). It covers:
+  * every gift, then 126 TEST gifts in a row against a real balance of 30;
+  * no wallet, earnings, `giftCoinsReceived`, post coins or `giftTransactions` change;
+  * the ledger's fields;
+  * chat lines, notifications, the live gift count and battle points;
+  * idempotent retries;
+  * co-hosts, posts and profiles;
+  * paid gifts for other accounts unchanged, and other balances untouched;
+  * a renamed account, a username owned by someone else, malformed or removed grants, and the platform switch;
+  * the usual checks (blocked, disabled gift, self gift, live ended, signed out);
+  * nobody can grant, change, remove or forge TEST coins or records from the app.
+* `legends/tests/e2e-test-coins.cjs`: TEST coins in browsers (39 checks). It covers:
+  * the gift panel showing ∞ TEST coins, with no "Get coins";
+  * every gift sent twice;
+  * the host seeing each animation and chat line with the @username, gift name and TEST tag;
+  * the live gift count;
+  * no real coins moving;
+  * the message shown when TEST coins are switched off;
+  * a normal viewer's paid gift unchanged;
+  * the TEST history in Insights, kept apart from real gifts;
+  * the host's "TEST gift (no coins)" notifications.
 * `legends/tests/e2e-social.cjs`: register, text/photo/video posts, feed autoplay, flames, Daily Flame, comments, follow, notifications, DMs with read receipts, privacy enforcement, followers-only posts, profile edit, search, gifting, responsive screenshots
 * `legends/tests/e2e-live.cjs`: 7 browsers, phone-to-phone video: go live, viewers, signaling rules, rogue-publisher rejection, viewer capacity, chat, flames, gifts, 6-person stage (request + invites), moderation (force-mute stops audio on other phones), layout changes, battle with flames + gifts, winner, history, end live
 * `legends/tests/e2e-r2-upload.cjs`: image uploads to R2, generic upload/delete auth
@@ -273,7 +349,7 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
   * live ended;
   * chat, flames, gifts and battles still working.
 
-## 9. Known limitations
+## 10. Known limitations
 
 * Notifications are in-app (real-time badges and list); device push notifications are not wired up.
 * Buying coins goes through the existing external PayPal worker, which can't be run locally, so it was not exercised in tests. Gifting itself was tested with wallets seeded in the emulator.

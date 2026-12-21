@@ -44,6 +44,8 @@ export const COL = {
   wallets: 'wallets',
   dfCommunities: 'dailyFlameCommunities', // THE DAILY FLAME (live loyalty levels per creator)
   siteSettings: 'siteSettings',
+  testEntitlements: 'testEntitlements',       // TEST gift coins, granted in the Firebase console only
+  testGiftTx: 'testGiftTransactions',         // TEST gift ledger: {uid}/gifts/{txId} (never real coins)
 };
 
 export const APP = {

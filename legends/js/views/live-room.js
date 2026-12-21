@@ -36,6 +36,8 @@ export async function render(root, { params }) {
   const stageEl = h('div.stage.n1', { 'aria-label': 'Live stage' });
   const chatEl = h('div.room-chat', { 'aria-live': 'polite' });
   const viewersChip = h('span.pill.pill-dark', { 'data-viewers': '1' }, raw(icon('eye', 12)), '0');
+  // Gifts received in this live (counted by the Worker; TEST gifts included, they move no coins).
+  const giftsChip = h('span.pill.pill-dark', { 'data-gift-count': '1', title: 'Gifts this live' }, raw(icon('gift', 12)), '0');
   const hostChip = h('div.host-chip');
   const topRight = h('div.row.gap-sm');
   const bar = h('div.room-bar');
@@ -43,7 +45,7 @@ export async function render(root, { params }) {
   const overlay = h('div');
   const battleLayer = h('div', { style: { display: 'contents' } });
   const wrap = h('div.room', stageEl, battleLayer,
-    h('div.room-top', hostChip, viewersChip, h('div.grow'), topRight,
+    h('div.room-top', hostChip, viewersChip, giftsChip, h('div.grow'), topRight,
       h('button.round-btn', { 'aria-label': 'Leave live', 'data-leave': '1', onclick: leave }, raw(icon('close', 20)))),
     chatEl, tools, bar, overlay);
   root.append(wrap);
@@ -67,6 +69,7 @@ export async function render(root, { params }) {
     if (prev && lastFlames != null && r.flames > lastFlames) floatFlames(Math.min(8, r.flames - lastFlames));
     lastFlames = r.flames;
     mount(viewersChip, raw(icon('eye', 12)), fmtNum(r.viewers));
+    mount(giftsChip, raw(icon('gift', 12)), fmtNum(r.giftCount || 0));
     const nextRole = isHost ? 'host' : r.seats[me] ? 'guest' : 'viewer';
     if (nextRole !== role) switchRole(nextRole, role);
     if (role === 'guest') applyForceMute(!!r.seats[me]?.forceMuted);
@@ -97,7 +100,7 @@ export async function render(root, { params }) {
     lastMsgs = msgs; paintChat();
     msgs.filter(m => m.type === 'gift').forEach(m => {
       if (seenGift.has(m.id)) return; seenGift.add(m.id);
-      if (!firstChat && m.userId !== me) playGiftFx(m.giftId, m.name);
+      if (!firstChat && m.userId !== me) playGiftFx(m.giftId, m.name, { username: m.username, test: !!m.test });
     });
     // Daily Flames landing in this live (the sender sees their own celebration in the panel).
     let freshDf = false;
@@ -114,7 +117,10 @@ export async function render(root, { params }) {
   }));
   function chatLine(m) {
     if (m.type === 'system') return h('div.chat-line.system', m.text);
-    if (m.type === 'gift') return h('div.chat-line.gift', h('b', m.name), `sent ${m.giftName || 'a gift'} `, h('span.coin', `${m.coins || ''}`));
+    // A TEST gift (free, moved no coins) shows a TEST tag in place of a coin amount.
+    if (m.type === 'gift') return h(`div.chat-line.gift${m.test ? '.test' : ''}`, { 'data-gift-line': m.giftId || '' }, h('b', m.name),
+      m.username ? h('span.chat-at', `@${m.username}`) : null, `sent ${m.giftName || 'a gift'} `,
+      m.test ? h('span.test-pill', 'TEST') : h('span.coin', `${m.coins || ''}`));
     if (m.type === 'dailyFlame') return dfChatLine(m, dfCfg, () => chatUserMenu(m));
     // A Daily Flame level (checked by the rules) unlocks a chat badge and name colours with this host.
     const perks = m.dfLevel ? DF.perksFor(m.dfLevel, dfCfg) : null;

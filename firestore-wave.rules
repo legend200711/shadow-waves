@@ -40,6 +40,8 @@ rules_version = '2';
 //   /profileMusic/{songId}                — profile music songs (Wave music system)
 //   /profilePlaylists/{plId}              — profile playlists (Wave music system)
 //   /dailyFlameCommunities/{creatorId}    — LEGENDS The Daily Flame (60-level viewer loyalty)
+//   /testEntitlements/{uid}               — admin-granted TEST gift coins (Firebase console only)
+//   /testGiftTransactions/{uid}/gifts     — TEST gift ledger (Worker only; never real coins)
 //
 
 service cloud.firestore {
@@ -913,6 +915,25 @@ service cloud.firestore {
       allow read: if isOwner(uid) || isFounder();
       allow create, update: if isOwner(uid);
       allow delete: if isOwner(uid) || isFounder();
+    }
+
+    // ── TEST coins (gift testing; never real currency) ──────────────────────
+    //
+    //   /testEntitlements/{uid}                — granted only in the Firebase console:
+    //        { unlimitedGiftCoins: true, username: "<the account's current username>" }
+    //   /testGiftTransactions/{uid}/gifts/{id} — the TEST gift ledger, written only by the Worker
+    //
+    // No one can grant, change or remove an entitlement from the app, the account itself and
+    // founders included. The Worker checks it on every gift with its service account; a TEST
+    // gift never touches wallets, creatorEarnings, giftTransactions or giftCoinsReceived.
+    match /testEntitlements/{uid} {
+      allow read: if isOwner(uid) || isFounder();
+      allow write: if false;
+    }
+
+    match /testGiftTransactions/{uid}/gifts/{txId} {
+      allow read: if isOwner(uid) || isFounder();
+      allow write: if false;
     }
 
     // ── Founder Stats ───────────────────────────────────────────────────────

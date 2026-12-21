@@ -20,6 +20,7 @@ var json = (c, status, body) => new Response(JSON.stringify(body), {
 var isEmu = (env) => env.LEGENDS_EMULATOR === "1" && !!env.FIRESTORE_EMULATOR_HOST;
 var UID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 var DOC_ID_RE = /^[A-Za-z0-9_-]{1,160}$/;
+var USERNAME_RE = /^[a-z0-9_.]{3,24}$/;
 function decodePart(p) {
   return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(p.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((p.length + 3) % 4)), (ch) => ch.charCodeAt(0))));
 }
@@ -203,6 +204,16 @@ async function handleModerate(request, env, c) {
   }
   return json(c, 200, { ok: true });
 }
+async function testCoinsActive(env, c, root, transaction, bearer, uid, D) {
+  const ent = D.ent;
+  if (!ent || ent.unlimitedGiftCoins !== true || D.settings?.testCoinsEnabled === false) return false;
+  const name = String(ent.username || "").trim().replace(/^@/, "").toLowerCase();
+  const profileName = String(D.sender?.usernameLower || D.sender?.username || "").toLowerCase();
+  if (!USERNAME_RE.test(name) || name !== profileName) return false;
+  const got = await fs(env, c, "POST", `${root}:batchGet`, { documents: [`${root}/usernames/${name}`], transaction }, bearer);
+  const owner = got.find((x) => x.found)?.found;
+  return !!owner && decFields(owner.fields).uid === uid;
+}
 async function handleGift(request, env, c) {
   const body = await request.json().catch(() => null);
   if (!body) return json(c, 400, { error: "invalid_json" });
@@ -210,6 +221,7 @@ async function handleGift(request, env, c) {
   if (!claims) return json(c, 401, { error: "unauthenticated" });
   const uid = claims.sub;
   const { giftId, recipientUid, context = {}, clientTxId } = body;
+  const wantTest = body.mode === "test";
   const base = GIFTS.find((g) => g.id === giftId);
   if (!base) return json(c, 400, { error: "unknown_gift" });
   if (!UID_RE.test(recipientUid || "")) return json(c, 400, { error: "invalid_recipient" });
@@ -226,6 +238,7 @@ async function handleGift(request, env, c) {
   }
   const root = dbRoot(env, c);
   const txId = `lg_${uid}_${clientTxId}`;
+  const testTxId = `test_${uid}_${clientTxId}`;
   const paths = {
     tx: `giftTransactions/${txId}`,
     cat: `giftCatalog/${giftId}`,
@@ -234,11 +247,14 @@ async function handleGift(request, env, c) {
     recipient: `users/${recipientUid}`,
     blockA: `waveBlocks/${recipientUid}_${uid}`,
     blockB: `waveBlocks/${uid}_${recipientUid}`,
-    settings: "platformSettings/gifts"
+    settings: "platformSettings/gifts",
+    ent: `testEntitlements/${uid}`,
+    testTx: `testGiftTransactions/${uid}/gifts/${testTxId}`
   };
   if (context.type === "post") paths.post = `videos/${context.id}`;
   if (context.type === "live" || context.type === "battle") paths.room = `liveRooms/${context.id}`;
   if (context.type === "battle") paths.battle = `battles/${context.battleId}`;
+  if (context.type === "battle" && recipientUid !== context.id) paths.recipientRoom = `liveRooms/${recipientUid}`;
   for (let attempt = 0; attempt < 4; attempt++) {
     const { transaction } = await fs(env, c, "POST", `${root}:beginTransaction`, {}, bearer);
     const got = await fs(env, c, "POST", `${root}:batchGet`, { documents: Object.values(paths).map((p) => `${root}/${p}`), transaction }, bearer);
@@ -254,13 +270,19 @@ async function handleGift(request, env, c) {
       await rollback();
       return json(c, 200, { ok: true, duplicate: true, txId, balance: D.wallet?.shadowCoins ?? null });
     }
+    if (D.testTx) {
+      await rollback();
+      return json(c, 200, { ok: true, duplicate: true, txId: testTxId, test: true, balance: null });
+    }
     if (D.settings && D.settings.enabled === false) return fail(403, "gifting_disabled");
     if (D.cat && D.cat.enabled === false) return fail(400, "gift_disabled");
     const price = typeof D.cat?.coins === "number" && D.cat.coins > 0 ? Math.floor(D.cat.coins) : base.coins;
     if (!D.recipient) return fail(404, "recipient_not_found");
     if (D.blockA || D.blockB) return fail(403, "blocked");
+    const test = await testCoinsActive(env, c, root, transaction, bearer, uid, D);
+    if (wantTest && !test) return fail(403, "test_coins_unavailable");
     const balance = typeof D.wallet?.shadowCoins === "number" ? D.wallet.shadowCoins : 0;
-    if (balance < price) return fail(402, "insufficient_coins", { balance, price });
+    if (!test && balance < price) return fail(402, "insufficient_coins", { balance, price });
     let side = null;
     if (context.type === "profile" && context.id !== recipientUid) return fail(400, "bad_context");
     if (context.type === "post" && (!D.post || D.post.creatorId !== recipientUid)) return fail(400, "bad_context");
@@ -275,67 +297,101 @@ async function handleGift(request, env, c) {
       if (!D.room || context.id !== b.a && context.id !== b.b) return fail(400, "bad_context");
       side = recipientUid === b.a ? "A" : "B";
     }
-    const creatorCoins = Math.floor(price * CREATOR_PCT / 100), platformCoins = price - creatorCoins;
     const senderName = D.sender?.displayName || "A Legend", senderAvatar = D.sender?.avatar || "";
+    const senderUsername = String(D.sender?.username || D.sender?.usernameLower || "");
     const recipientName = D.recipient.displayName || "Legend";
-    const newBalance = balance - price;
-    const writes = [
-      setDoc(env, c, paths.wallet, { uid, shadowCoins: newBalance }, { merge: true, inc: { totalSpent: price }, serverTime: ["lastGiftAt"] }),
-      setDoc(env, c, `creatorEarnings/${recipientUid}`, { uid: recipientUid }, {
-        merge: true,
-        inc: { pendingCoins: creatorCoins, availableCoins: creatorCoins, lifetimeCoins: creatorCoins, platformCoins },
-        serverTime: ["lastGiftAt"]
-      }),
-      setDoc(env, c, paths.tx, {
-        txId,
+    const isLive = context.type === "live" || context.type === "battle";
+    const writes = [];
+    let newBalance = null;
+    if (test) {
+      writes.push(setDoc(env, c, paths.testTx, {
+        label: "TEST",
+        test: true,
+        status: "TEST_COMPLETED",
+        currency: "TEST_COINS",
+        txId: testTxId,
         senderId: uid,
         senderName,
-        senderAvatar,
+        senderUsername,
         recipientId: recipientUid,
-        creatorId: recipientUid,
         recipientName,
+        recipientUsername: String(D.recipient.username || D.recipient.usernameLower || ""),
         giftId,
         giftName: base.name,
-        coinAmount: price,
-        creatorCoins,
-        platformCoins,
-        creatorPct: CREATOR_PCT,
-        platformPct: 100 - CREATOR_PCT,
+        giftTier: base.tier || null,
+        coinValue: price,
         contentType: context.type,
         contentId: context.id,
-        postId: context.type === "post" ? context.id : null,
+        liveId: isLive ? context.id : null,
+        liveStartedAt: isLive && D.room?.startedAt ? new Date(D.room.startedAt) : null,
         battleId: context.battleId || null,
         side,
-        isLive: context.type === "live" || context.type === "battle",
-        source: "legends",
-        status: "completed"
-      }, { mustNotExist: true, serverTime: ["createdAt"] }),
-      setDoc(env, c, paths.recipient, {}, { merge: true, inc: { giftCoinsReceived: price } }),
-      setDoc(env, c, `notifications/${recipientUid}/items/${autoId()}`, {
-        type: "gift",
-        fromUid: uid,
-        fromName: senderName,
-        fromAvatar: senderAvatar,
-        read: false,
-        giftId,
-        giftName: base.name,
-        coins: price,
-        ...context.type === "post" ? { postId: context.id } : context.type === "profile" ? {} : { hostUid: context.id },
-        ...context.battleId ? { battleId: context.battleId } : {}
-      }, { serverTime: ["ts"] })
-    ];
-    if (context.type === "post") writes.push(setDoc(env, c, paths.post, {}, { merge: true, inc: { giftCoins: price } }));
+        note: "TEST gift: no coins were spent and the recipient received no coins or earnings."
+      }, { mustNotExist: true, serverTime: ["createdAt"] }));
+    } else {
+      const creatorCoins = Math.floor(price * CREATOR_PCT / 100), platformCoins = price - creatorCoins;
+      newBalance = balance - price;
+      writes.push(
+        setDoc(env, c, paths.wallet, { uid, shadowCoins: newBalance }, { merge: true, inc: { totalSpent: price }, serverTime: ["lastGiftAt"] }),
+        setDoc(env, c, `creatorEarnings/${recipientUid}`, { uid: recipientUid }, {
+          merge: true,
+          inc: { pendingCoins: creatorCoins, availableCoins: creatorCoins, lifetimeCoins: creatorCoins, platformCoins },
+          serverTime: ["lastGiftAt"]
+        }),
+        setDoc(env, c, paths.tx, {
+          txId,
+          senderId: uid,
+          senderName,
+          senderAvatar,
+          recipientId: recipientUid,
+          creatorId: recipientUid,
+          recipientName,
+          giftId,
+          giftName: base.name,
+          coinAmount: price,
+          creatorCoins,
+          platformCoins,
+          creatorPct: CREATOR_PCT,
+          platformPct: 100 - CREATOR_PCT,
+          contentType: context.type,
+          contentId: context.id,
+          postId: context.type === "post" ? context.id : null,
+          battleId: context.battleId || null,
+          side,
+          isLive,
+          source: "legends",
+          status: "completed"
+        }, { mustNotExist: true, serverTime: ["createdAt"] }),
+        setDoc(env, c, paths.recipient, {}, { merge: true, inc: { giftCoinsReceived: price } })
+      );
+      if (context.type === "post") writes.push(setDoc(env, c, paths.post, {}, { merge: true, inc: { giftCoins: price } }));
+    }
+    const amount = test ? { test: true, testValue: price } : { coins: price };
+    writes.push(setDoc(env, c, `notifications/${recipientUid}/items/${autoId()}`, {
+      type: "gift",
+      fromUid: uid,
+      fromName: senderName,
+      fromAvatar: senderAvatar,
+      fromUsername: senderUsername,
+      read: false,
+      giftId,
+      giftName: base.name,
+      ...amount,
+      ...context.type === "post" ? { postId: context.id } : context.type === "profile" ? {} : { hostUid: context.id },
+      ...context.battleId ? { battleId: context.battleId } : {}
+    }, { serverTime: ["ts"] }));
     const chatLine = {
       type: "gift",
       userId: uid,
       name: senderName,
+      username: senderUsername,
       avatar: senderAvatar,
       giftId,
       giftName: base.name,
-      coins: price,
+      ...amount,
       toUid: recipientUid,
       toName: recipientName,
-      text: `sent ${base.name}`,
+      text: `sent ${base.name}${test ? " (TEST)" : ""}`,
       ...side ? { side } : {}
     };
     if (context.type === "live") writes.push(setDoc(env, c, `liveRooms/${context.id}/liveMessages/${autoId()}`, chatLine, { serverTime: ["createdAt"] }));
@@ -343,12 +399,14 @@ async function handleGift(request, env, c) {
       writes.push(setDoc(env, c, paths.battle, {}, { merge: true, inc: { [side === "A" ? "scoreA" : "scoreB"]: price } }));
       for (const host of [D.battle.a, D.battle.b]) writes.push(setDoc(env, c, `liveRooms/${host}/liveMessages/${autoId()}`, chatLine, { serverTime: ["createdAt"] }));
     }
+    const statRoom = context.type === "live" || recipientUid === context.id ? paths.room : D.recipientRoom ? paths.recipientRoom : null;
+    if (isLive && statRoom) writes.push(setDoc(env, c, statRoom, {}, { merge: true, inc: { giftCount: 1 } }));
     try {
       await fs(env, c, "POST", `${root}:commit`, { writes, transaction }, bearer);
-      return json(c, 200, { ok: true, txId, balance: newBalance, coins: price, side });
+      return json(c, 200, { ok: true, txId: test ? testTxId : txId, test, balance: newBalance, coins: price, side });
     } catch (e) {
       if (e.fsStatus === "ABORTED" || e.status === 409) continue;
-      if (e.fsStatus === "ALREADY_EXISTS") return json(c, 200, { ok: true, duplicate: true, txId });
+      if (e.fsStatus === "ALREADY_EXISTS") return json(c, 200, { ok: true, duplicate: true, txId: test ? testTxId : txId, test, ...test ? { balance: null } : {} });
       console.error("[legends/gift] commit failed", e.message, e.detail);
       return json(c, 500, { error: "gift_failed" });
     }
