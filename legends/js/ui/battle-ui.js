@@ -22,9 +22,10 @@ import { burst } from './flame.js';
 
 const WINNER_MS = 9000;
 
-export function mountBattle(container, { battleId, hostUid, me, isHost, getParticipants, getPeople, onActiveChange, onGift }) {
+export function mountBattle(container, { battleId, hostUid, me, isHost, getParticipants, getPeople, getLink, onActiveChange, onGift }) {
   let battle = null, phase = 'none', destroyed = false, active = false;
   let oppStage = null, oppParts = [], oppUid = null, oppNote = '';
+  let borrowed = null, unBorrow = [];
   let finalizing = false, unlinkTimer = null, endedSeenAt = 0;
   const audioEls = new Map();
   const ctl = { id: battleId, get active() { return active; }, refresh: () => paintSides(), destroy,
@@ -132,7 +133,16 @@ export function mountBattle(container, { battleId, hostUid, me, isHost, getParti
   }
 
   async function connectOpponent() {
-    if (oppStage || !oppUid || destroyed) return;
+    if (oppStage || borrowed || !oppUid || destroyed) return;
+    // Battling the live this one co-hosts with: use the link's connection to them (nothing
+    // new opens, nothing closes when the battle ends). If the link ends mid-battle, connect.
+    const link = getLink?.(oppUid);
+    if (link) {
+      borrowed = link; oppParts = link.parts();
+      unBorrow = [link.onParts(ps => { oppParts = ps; paintSides(); }), link.onGone(() => { unBorrow.forEach(f => f()); unBorrow = []; borrowed = null; oppParts = []; connectOpponent(); })];
+      paintSides();
+      return;
+    }
     oppStage = new LiveStage({ onUpdate: ps => { oppParts = ps; paintSides(); } });
     try {
       await oppStage.connect(L.roomNameFor(oppUid), { publish: false });
@@ -266,6 +276,7 @@ export function mountBattle(container, { battleId, hostUid, me, isHost, getParti
     destroyed = true;
     unsub(); clearInterval(iv); clearTimeout(unlinkTimer);
     oppStage?.disconnect();
+    unBorrow.forEach(f => f()); unBorrow = []; borrowed = null;
     for (const { track, el } of audioEls.values()) { try { track.detach(el); } catch {} el.remove(); }
     audioEls.clear();
     root.remove();

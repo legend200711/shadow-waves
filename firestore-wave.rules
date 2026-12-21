@@ -671,6 +671,26 @@ service cloud.firestore {
           && request.resource.data.status in ['accepted', 'declined', 'cancelled'];
         allow delete: if isSignedIn() && (request.auth.uid == uid || request.auth.uid == guestUid);
       }
+
+      // LEGENDS: co-hosting with another live. Host fromUid asks this room's host to link
+      // their two lives (each host then writes `link` on their own room, allowed above).
+      match /links/{fromUid} {
+        allow read: if isSignedIn() && (request.auth.uid == uid || request.auth.uid == fromUid);
+        allow create: if nonAnon()
+          && request.auth.uid == fromUid && fromUid != uid
+          && request.resource.data.keys().hasOnly(['from', 'name', 'avatar', 'status', 'createdAt'])
+          && request.resource.data.from == fromUid
+          && request.resource.data.status == 'pending'
+          && request.resource.data.get('name', '').size() <= 80
+          && get(/databases/$(database)/documents/liveRooms/$(uid)).data.get('status', '') == 'live'
+          && get(/databases/$(database)/documents/liveRooms/$(fromUid)).data.get('status', '') == 'live';
+        // the invited host accepts or declines
+        allow update: if isSignedIn() && request.auth.uid == uid
+          && resource.data.status == 'pending'
+          && changed().hasOnly(['status', 'respondedAt'])
+          && request.resource.data.status in ['accepted', 'declined'];
+        allow delete: if isSignedIn() && (request.auth.uid == uid || request.auth.uid == fromUid);
+      }
     }
 
     // ── LEGENDS collections ─────────────────────────────────────────────────

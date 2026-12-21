@@ -639,6 +639,10 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .stage.fit .tile-live .tl-status span { width: 22px; height: 22px; }
 .stage.fit .tile-live .tl-slot { top: 6px; left: 6px; }
 .stage.fit .tile-live .tl-manage { top: 3px; left: 40px; width: 30px; height: 30px; }
+/* The linked live's host (co-hosting with another live). */
+.tile-live .tl-slot.tl-linked { background: linear-gradient(90deg, #ff3b6b, #9a55ff); color: #fff; letter-spacing: .08em; }
+.tile-live .tl-link-actions { position: absolute; z-index: 5; right: 6px; top: 58%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.tile-live .tl-link-actions .chip { padding: 4px 10px; font-size: 11px; background: rgba(0,0,0,.6); border-color: rgba(255,255,255,.2); }
 .room:has(.stage.fit) .room-chat { max-height: var(--chat-max, 38%); width: var(--chat-w, min(72%, 380px)); }
 
 /* ════════ STAGE BATTLES (js/ui/stage-battle-ui.js) ════════ */
