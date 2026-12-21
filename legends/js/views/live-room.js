@@ -87,7 +87,9 @@ export async function render(root, { params }) {
     const nextRole = isHost ? 'host' : r.seats[me] ? 'guest' : 'viewer';
     if (nextRole !== role) switchRole(nextRole, role);
     if (role === 'guest') applyForceMute(!!r.seats[me]?.forceMuted);
+    wrap.dataset.liveMode = L.liveMode(r);
     if ((r.battleId || null) !== (battleCtl?.id || null)) syncBattle(r.battleId, r.battleKind);
+    stopBattleIfSideLeft();
     stage?.reconcile?.(); // seats changed → who may send video changed
     paintStage(); paintBar();
     recorder?.sync(r);
@@ -582,7 +584,7 @@ export async function render(root, { params }) {
     battleBanner?.remove();
     if (kind === 'stage') {
       battleCtl = mountStageBattle(battleLayer, { battleId: id, me, isHost,
-        onChange: () => { paintStage(); paintBar(); },
+        onChange: () => { stopBattleIfSideLeft(); paintStage(); paintBar(); },
         onGift: person => openGiftPanel({ uid: person.uid, name: person.name, displayName: person.name, avatar: person.avatar }, { type: 'battle', id: hostUid, battleId: id }),
         onRematch: b => SB.rematch(b, stagePeople()).catch(e => toast(errMsg(e), { type: 'error' })),
         onNewBattle: () => battleSheet(),
@@ -600,6 +602,19 @@ export async function render(root, { params }) {
   function stagePeople() {
     const seats = Object.entries(room?.seats || {}).map(([uid, s]) => ({ uid, ...s })).sort((a, b) => a.slot - b.slot);
     return [{ uid: hostUid, name: room?.hostName || 'Host', avatar: room?.hostAvatar || '', host: true }, ...seats.map(s => ({ uid: s.uid, name: s.name, avatar: s.avatar || '', slot: s.slot }))];
+  }
+  /* Co-hosting doesn't depend on a battle, but a battle depends on its people: when guests
+     leave or are removed and fewer than two sides are left on stage, the host's app ends the
+     battle (cancelled, no winner). Everyone still on stage carries on co-hosting. */
+  function stopBattleIfSideLeft() {
+    const sb = battleCtl?.kind === 'stage' ? battleCtl : null, b = sb?.battle;
+    if (!isHost || !b || b.status !== 'active' || !['countdown', 'live'].includes(sb.phase) || sb.stopping) return;
+    const here = new Set(stagePeople().map(p => p.uid));
+    const sides = new Set(Object.entries(b.teamOf || {}).filter(([uid]) => here.has(uid)).map(([, t]) => t));
+    if (sides.size >= 2) return;
+    sb.stopping = true;
+    SB.cancelStageBattle(b.id).then(() => toast('Battle ended: not enough people left on stage. Co-hosting carries on.'))
+      .catch(e => { sb.stopping = false; toast(errMsg(e), { type: 'error' }); });
   }
   const endCurrentBattle = () => (room?.battleKind === 'stage' ? SB.cancelStageBattle(room.battleId) : B.cancelBattle(room.battleId));
   /** Gifts to someone battling on this stage count for them while the battle runs. */
