@@ -25,6 +25,10 @@ const lvlOf = v => Math.max(1, Math.min(DF.MAX_LEVEL, parseInt(v, 10) || 1));
 let defsDone = false;
 function ensureDefs() {
   if (defsDone) return; defsDone = true;
+  // A tab opened before the Daily Flame update still has the older stylesheet: add the current one.
+  if (!getComputedStyle(document.documentElement).getPropertyValue('--df-styles').trim()) {
+    document.head.appendChild(h('link', { rel: 'stylesheet', href: `${new URL('../../css/legends.css', import.meta.url).href}?v=${Date.now()}` }));
+  }
   const stops = cs => cs.map((c, i) => `<stop offset="${(cs.length < 2 ? 0 : i / (cs.length - 1)).toFixed(2)}" stop-color="${c}"/>`).join('');
   document.body.insertAdjacentHTML('beforeend', `<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
 <linearGradient id="dfFlameGrad" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#1f5fff"/><stop offset=".5" stop-color="#3aa8ff"/><stop offset="1" stop-color="#b6f4ff"/></linearGradient>
