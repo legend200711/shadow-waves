@@ -24,6 +24,7 @@ require('fs').mkdirSync(OUT, { recursive: true });
 let fails = 0, passes = 0;
 const ok = (c, m) => { console.log(`${c ? 'PASS' : 'FAIL'} ${m}`); c ? passes++ : fails++; };
 const wait = ms => new Promise(r => setTimeout(r, ms));
+const modeOf = page => page.evaluate(() => document.querySelector('.room')?.dataset.liveMode || null);
 async function until(fn, ms = 10000, step = 300) { const t = Date.now(); while (Date.now() - t < ms) { try { const v = await fn(); if (v) return v; } catch {} await wait(step); } return null; }
 
 /** Playing videos on stage tiles (by seat uid). */
@@ -77,6 +78,7 @@ const battle = id => H.adminGet(`battles/${id}`);
   await host.page.click('[data-start-live]');
   await host.page.waitForFunction(uid => location.hash === `#/live/${uid}`, host.uid, { timeout: 20000 });
   ok(await until(async () => (await roomDoc(host.uid))?.status === 'live'), 'host is live');
+  ok(await until(async () => await modeOf(host.page) === 'solo'), 'NORMAL LIVE: host broadcasts alone (mode solo)');
   for (const x of [...G, V]) await H.go(x.page, `/live/${host.uid}`);
   await wait(1500);
   // rejected request: the viewer asks, the host declines
@@ -98,6 +100,21 @@ const battle = id => H.adminGet(`battles/${id}`);
   ok(await until(async () => Object.keys((await roomDoc(host.uid)).seats || {}).length === 5, 20000), 'five guests on stage (2 requests accepted, 3 invites accepted)');
   ok(await until(async () => (await playing(V.page)).length === 6, 90000), `viewer sees all 6 cameras (${(await playing(V.page)).length})`);
   ok(await until(async () => (await playing(host.page)).length === 6, 60000), 'host sees all 6 cameras');
+  // CO-HOSTING: inviting guests is a live feature on its own. Nothing about battles appears.
+  await wait(4000);
+  const noBattleUi = page => page.evaluate(() => !document.querySelector('.sb-hud, .sb-timer, [data-countdown], [data-points], [data-team], [data-team-score], [data-stage-flame], [data-stage-results], .duel, .stage.battling'));
+  {
+    const r = await roomDoc(host.uid);
+    ok(!r.battleId && !r.battleKind, 'CO-HOSTING: five guests joined and no battle started on its own');
+    const docs = await host.page.evaluate(async h => { const { db } = await import('/legends/js/core/firebase.js'); const { collection, query, where, getDocs } = await import('/legends/js/core/fb.js'); return (await getDocs(query(collection(db, 'battles'), where('room', '==', h)))).size; }, host.uid).catch(e => 'ERR ' + e.message);
+    ok(docs === 0, `CO-HOSTING: no battle record exists for this live (${docs})`);
+    const modes = await Promise.all([host, G[0], G[4], V].map(x => modeOf(x.page)));
+    ok(modes.every(m => m === 'cohost'), `CO-HOSTING: host, guests and viewers are all in co-hosting mode (${modes})`);
+    const clean = await Promise.all([host, G[0], V].map(x => noBattleUi(x.page)));
+    ok(clean.every(Boolean), `CO-HOSTING: no timer, scores, teams, points or battle buttons on anyone's screen (${clean})`);
+    const guestNoBattleBtn = await G[0].page.evaluate(() => !document.querySelector('[data-battle-btn]'));
+    ok(guestNoBattleBtn && await host.page.$('[data-battle-btn]'), 'only the host has the Battle button; guests just talk');
+  }
   ok(await until(async () => (await playing(G[2].page)).length === 6, 60000), 'a guest sees all 6 cameras');
 
   /* ── 2. Six cameras fit (phone) ── */
@@ -141,6 +158,7 @@ const battle = id => H.adminGet(`battles/${id}`);
   ok(!!b1 && (await roomDoc(host.uid)).battleId === b1 && (await roomDoc(host.uid)).battleKind === 'stage', 'host starts a 1v1 stage battle');
   ok(await until(() => V.page.$('[data-countdown]'), 8000), 'countdown shown');
   ok(await until(() => V.page.$('.sb-hud .sb-timer'), 8000), 'battle timer shown');
+  ok(await until(async () => await modeOf(V.page) === 'battle' && await modeOf(G[3].page) === 'battle'), 'BATTLE: the battle runs inside the same live (mode battle)');
   await until(() => V.page.evaluate(() => !document.querySelector('[data-countdown]')), 10000);
   ok(await until(async () => (await playing(V.page)).length === 6), 'during the battle every camera is still on screen');
   L = await layout(V.page);
@@ -177,6 +195,7 @@ const battle = id => H.adminGet(`battles/${id}`);
   await wait(1500);
   const sessions2 = await allConnected('after the cancelled battle');
   ok(sessions2.every((s, i) => s === sessions0[i]), 'still the original connections');
+  ok(await modeOf(V.page) === 'cohost' && await noBattleUi(V.page) && Object.keys((await roomDoc(host.uid)).seats).length === 5, 'after ending a battle the live is back to co-hosting with all 5 guests');
 
   /* ── 5. 2v2 from the Battle sheet ── */
   await host.page.click('[data-battle-btn]');
@@ -200,7 +219,7 @@ const battle = id => H.adminGet(`battles/${id}`);
   await until(async () => !(await roomDoc(host.uid)).battleId, 10000);
 
   /* ── 6. 2v2, 3v3, free-for-all to the end ── */
-  const play = async (label, format, teamOf, taps, expectWinner) => {
+  const play = async (label, format, teamOf, taps, expectWinner, autoClose = false) => {
     const id = await start(format, teamOf);
     await liveNow(id);
     for (const [uid, n] of taps) for (let i = 0; i < n; i++) { await V.page.click(`[data-stage-flame="${uid}"]`); await wait(50); }
@@ -213,8 +232,14 @@ const battle = id => H.adminGet(`battles/${id}`);
     ok(e && e.winner === expectWinner, `${label}: finished, winner ${expectWinner} (${e?.winner})`);
     ok(await until(() => V.page.evaluate(w => document.querySelector('[data-stage-results]')?.dataset.winner === w, expectWinner), 8000), `${label}: results show the winner`);
     await V.page.screenshot({ path: `${OUT}/46-battle-${format}-results.png` });
-    await host.page.click('[data-close-battle]');
-    await until(async () => !(await roomDoc(host.uid)).battleId, 10000);
+    if (autoClose) {
+      // nobody taps anything: the results close themselves (RESULTS_MS) and co-hosting carries on
+      ok(await until(async () => !(await roomDoc(host.uid)).battleId, 35000, 500), `${label}: results close on their own after the battle`);
+    } else {
+      await host.page.click('[data-close-battle]');
+      await until(async () => !(await roomDoc(host.uid)).battleId, 10000);
+    }
+    ok(await until(async () => await modeOf(V.page) === 'cohost' && await noBattleUi(V.page), 8000), `${label}: finished battle → back to co-hosting, no battle left on screen`);
     return id;
   };
   await play('2v2', '2v2', { [host.uid]: 't0', [G[1].uid]: 't0', [G[0].uid]: 't1', [G[2].uid]: 't1' }, [[G[0].uid, 3], [G[2].uid, 4], [host.uid, 2]], 't1');
@@ -222,7 +247,7 @@ const battle = id => H.adminGet(`battles/${id}`);
   await play('3v3', '3v3', { [host.uid]: 't0', [G[0].uid]: 't0', [G[1].uid]: 't0', [G[2].uid]: 't1', [G[3].uid]: 't1', [G[4].uid]: 't1' }, [[G[1].uid, 6], [G[4].uid, 2]], 't0');
   await allConnected('after the 3v3');
   const ffaTeams = Object.fromEntries([host, ...G].map((x, i) => [x.uid, `t${i}`]));
-  await play('six-person free-for-all', 'ffa', ffaTeams, [[G[3].uid, 7], [G[1].uid, 3], [host.uid, 1]], 't4');
+  await play('six-person free-for-all', 'ffa', ffaTeams, [[G[3].uid, 7], [G[1].uid, 3], [host.uid, 1]], 't4', true);
   const sessions3 = await allConnected('after the free-for-all');
   ok(sessions3.every((s, i) => s === sessions0[i]), 'five battles later, every phone still has its original connection');
 
@@ -258,10 +283,16 @@ const battle = id => H.adminGet(`battles/${id}`);
   await until(async () => !(await roomDoc(host.uid)).battleId, 10000);
 
   /* ── 8. Remove one guest, another leaves ── */
+  // The guest removed below is battling the host: the battle can't go on with one side, so it
+  // ends (no winner) and everyone left keeps co-hosting.
+  const b8 = await start('1v1', { [host.uid]: 't0', [G[4].uid]: 't1' }, 60);
+  await liveNow(b8);
   await host.page.click('[data-invite]');
   await host.page.locator(`[data-guest-remove="${G[4].uid}"]`).click({ timeout: 10000 });
   await host.page.keyboard.press('Escape');
   ok(await until(async () => !(await roomDoc(host.uid)).seats[G[4].uid]), 'host removes one guest');
+  ok(await until(async () => (await battle(b8)).status === 'cancelled' && !(await roomDoc(host.uid)).battleId, 10000), 'removing the only person on the other side ends that battle (no winner)');
+  ok(await until(async () => await modeOf(V.page) === 'cohost' && await noBattleUi(V.page), 8000) && (await roomDoc(host.uid)).status === 'live', 'the live goes on as co-hosting with the other 4 guests');
   ok(await until(async () => (await playing(V.page)).length === 5, 20000), 'viewers now see 5 cameras');
   await wait(1500);
   const sessions4 = await allConnected('after removing a guest');
@@ -303,6 +334,12 @@ const battle = id => H.adminGet(`battles/${id}`);
   /* ── 10. History ── */
   const hist = await G[1].page.evaluate(async uid => (await import('/legends/js/services/battles.js')).battleHistory(uid).then(r => r.record), G[1].uid);
   ok(hist && hist.wins + hist.losses + hist.draws === 3, `battle history counts stage battles (${JSON.stringify(hist)})`);
+
+  /* ── 11. Guests leave → back to a normal live ── */
+  for (const g of G) await g.page.click('[data-leave-stage]').catch(() => {});
+  ok(await until(async () => !Object.keys((await roomDoc(host.uid)).seats).length, 15000), 'every guest leaves the stage');
+  ok(await until(async () => await modeOf(V.page) === 'solo' && await modeOf(host.page) === 'solo', 8000) && (await roomDoc(host.uid)).status === 'live', 'NORMAL LIVE again: the host carries on alone, the live never stopped');
+  ok(await until(async () => (await playing(V.page)).length === 1, 20000), 'viewers see just the host');
 
   // end the live
   await host.page.click('[data-end-live]'); await host.page.click('[data-confirm]');

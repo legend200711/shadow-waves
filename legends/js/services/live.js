@@ -44,6 +44,15 @@ export function normalizeRoom(id, d = {}) {
   };
 }
 /** A Legends room (engine "livekit" is the historical marker for in-app rooms) whose host stopped sending heartbeats (crash / lost network). */
+/**
+ * The live's state, derived from two independent fields of the room:
+ *   'solo'   – the host broadcasts alone
+ *   'cohost' – the host and guests (seats) broadcast together, no battle
+ *   'battle' – an optional battle runs on top of the live (battleId), started only from the Battle button
+ * Seats never depend on battleId and battles never touch seats, so moving between these
+ * states never disconnects anyone.
+ */
+export const liveMode = r => r?.battleId ? 'battle' : Object.keys(r?.seats || {}).length ? 'cohost' : 'solo';
 export const isStale = r => r.engine === 'livekit' && r.heartbeatAt && Date.now() - r.heartbeatAt > 180000;
 export const heartbeat = hostUid => updateDoc(roomRef(hostUid), { heartbeatAt: Date.now() }).catch(() => {});
 /** URL to open a room: Legends rooms open in-app, legacy rooms in the classic player. */
