@@ -10,6 +10,7 @@ import {
 import { COL, APP } from '../core/config.js';
 import { store } from '../core/store.js';
 import { parseTags } from '../core/format.js';
+import { getDocsIndexed, desc } from '../core/index-fallback.js';
 
 export function normalizePost(id, d = {}) {
   const mediaType = d.mediaType || (d.videoUrl || d.r2Key || d.cloudflareVideoId ? 'video' : (d.photoUrls?.length ? 'photo' : 'text'));
@@ -51,24 +52,22 @@ const visible = p => READY.has(p.status) && !store.get().blocked.has(p.creatorId
  */
 export async function feedPage(mode, cursor = null, topic = null) {
   const base = collection(db, COL.posts);
-  let parts;
+  const filters = [where('status', '==', 'published'), where('visibility', '==', 'public')];
   if (mode === 'legends') {
     const ids = [...store.get().following].slice(0, 30);
     if (!ids.length) return { posts: [], cursor: null, done: true, empty: 'no-following' };
-    parts = [where('creatorId', 'in', ids), where('status', '==', 'published'), where('visibility', '==', 'public'), orderBy('createdAt', 'desc')];
-  } else if (mode === 'trending') {
-    parts = [where('status', '==', 'published'), where('visibility', '==', 'public'), orderBy('views', 'desc')];
-  } else {
-    parts = [where('status', '==', 'published'), where('visibility', '==', 'public'), orderBy('createdAt', 'desc')];
+    filters.unshift(where('creatorId', 'in', ids));
   }
-  if (topic) parts.unshift(where('topic', '==', topic));
-  parts.push(limit(APP.feedPageSize));
-  if (cursor) parts.push(startAfter(cursor));
-  const snap = await getDocs(query(base, ...parts));
+  if (topic) filters.unshift(where('topic', '==', topic));
+  const sort = mode === 'trending' ? 'views' : 'createdAt';
+  const page = cursor ? [startAfter(cursor), limit(APP.feedPageSize)] : [limit(APP.feedPageSize)];
+  // Each ordering needs its videos index; without it, a page is sorted on the device.
+  const { docs, last } = await getDocsIndexed(`Feed (${mode}${topic ? ', topic' : ''})`,
+    query(base, ...filters, orderBy(sort, 'desc'), ...page), query(base, ...filters, ...page), desc(sort, { missingFirst: sort !== 'views' }));
   return {
-    posts: snap.docs.map(d => normalizePost(d.id, d.data())).filter(visible),
-    cursor: snap.docs.at(-1) || null,
-    done: snap.docs.length < APP.feedPageSize,
+    posts: docs.map(d => normalizePost(d.id, d.data())).filter(visible),
+    cursor: last,
+    done: docs.length < APP.feedPageSize,
   };
 }
 
@@ -173,8 +172,10 @@ export async function searchPosts(term, max = 24) {
   const t = term.trim().toLowerCase().replace(/^#/, '');
   if (!t) return [];
   const base = collection(db, COL.posts);
+  const tagged = [base, where('status', '==', 'published'), where('visibility', '==', 'public'), where('tags', 'array-contains', t)];
   const [byTag, byTitle] = await Promise.all([
-    getDocs(query(base, where('status', '==', 'published'), where('visibility', '==', 'public'), where('tags', 'array-contains', t), orderBy('views', 'desc'), limit(max))).catch(e => { console.warn(e); return { docs: [] }; }),
+    getDocsIndexed('Tag search', query(...tagged, orderBy('views', 'desc'), limit(max)), query(...tagged, limit(max * 4)), desc('views', { missingFirst: false }))
+      .then(r => ({ docs: r.docs.slice(0, max) })).catch(e => { console.warn(e); return { docs: [] }; }),
     getDocs(query(base, where('status', '==', 'published'), where('visibility', '==', 'public'), where('titleLower', '>=', t), where('titleLower', '<=', t + '\uf8ff'), limit(max))).catch(e => { console.warn(e); return { docs: [] }; }),
   ]);
   const map = new Map();

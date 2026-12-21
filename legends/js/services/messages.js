@@ -13,13 +13,16 @@ import { COL } from '../core/config.js';
 import { store } from '../core/store.js';
 import { notify } from './notifications.js';
 import { getUser } from './users.js';
+import { watchIndexed, desc } from '../core/index-fallback.js';
 
 export const convIdFor = (a, b) => [a, b].sort().join('_');
 
 export function watchConversations(uid, cb) {
-  return onSnapshot(query(collection(db, COL.dms), where('participants', 'array-contains', uid), orderBy('updatedAt', 'desc'), limit(100)),
-    async s => {
-      const convs = s.docs.map(d => ({ id: d.id, ...d.data() }))
+  const mine = [collection(db, COL.dms), where('participants', 'array-contains', uid)];
+  // Newest first needs the waveDMs (participants, updatedAt) index; without it, sort on the device.
+  return watchIndexed('Messages', query(...mine, orderBy('updatedAt', 'desc'), limit(100)), query(...mine, limit(300)), desc('updatedAt'),
+    async docs => {
+      const convs = docs.slice(0, 100).map(d => ({ id: d.id, ...d.data() }))
         .filter(c => !(c.hiddenFor || []).includes(uid));
       const withUsers = await Promise.all(convs.map(async c => {
         const other = c.participants.find(p => p !== uid) || uid;
