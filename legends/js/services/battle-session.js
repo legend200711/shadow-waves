@@ -16,18 +16,19 @@
  *     teams          number of teams;  names / avatars { uid: … }
  *     status         'active' → 'ended' | 'cancelled'   (countdown / live phases come from startsAt / endsAt)
  *     startsAt, endsAt (ms), durationSec, round (rematch counter)
- *     points         { uid: n }  each person's battle points (flames + gift value)
- *     scores         { t0: n, … } each team's points (always the sum of its members' points)
+ *     points         { uid: n }  each person's battle points: the viewers' taps on them
+ *     scores         { t0: n, … } each team's points (always the sum of its members' taps)
  *     winner         't0'…'t5' | 'draw', written when the host finalises
  *
- * Points: a viewer's flame tap is 1 point for that person and their team (batched, at most 25 a
- * write, checked by the rules); a gift during the battle adds its coin value (written by the
- * gift endpoint, TEST gifts included as in duels).
+ * Points: viewers' taps only. A tap on a battling person's Flame button is 1 point for that
+ * person and their team (batched, at most 25 a write, checked by the rules), so teammates' taps
+ * add up. Gifts never change points or scores: they are still sent, paid, shown and recorded,
+ * but the gift endpoint doesn't touch battles. The winner is the team with the most taps.
  */
 import { db } from '../core/firebase.js';
 import { doc, addDoc, updateDoc, collection, onSnapshot, serverTimestamp, increment, runTransaction } from '../core/fb.js';
 import { COL, APP } from '../core/config.js';
-import { phaseOf } from './battles.js';
+import { phaseOf, TAP_WINDOW_MS } from './battles.js';
 
 export { phaseOf };
 export const TEAM_KEYS = ['t0', 't1', 't2', 't3', 't4', 't5'];
@@ -113,7 +114,7 @@ export const cancelStageBattle = id => updateDoc(battleRef(id), { status: 'cance
 /** Host takes the battle off the stage (results closed). */
 export const closeStageBattle = hostUid => updateDoc(roomRef(hostUid), { battleId: null, battleKind: null });
 
-/** Winner from the scores: the team with the most points, or 'draw' when the top is shared. */
+/** Winner from the scores (team tap totals): the team with the most taps, or 'draw' when the top is shared. */
 export function winnerOf(scores = {}) {
   const e = Object.entries(scores);
   if (!e.length) return 'draw';
@@ -121,7 +122,7 @@ export function winnerOf(scores = {}) {
   const lead = e.filter(([, v]) => (v || 0) === top);
   return lead.length === 1 ? lead[0][0] : 'draw';
 }
-/** Host finalises once time is up. Idempotent. */
+/** Host finalises once time is up and the last taps are in (see TAP_WINDOW_MS). Idempotent. */
 export async function finalizeStageBattle(id) {
   await runTransaction(db, async tx => {
     const s = await tx.get(battleRef(id));
@@ -162,9 +163,14 @@ async function flushTaps() {
   const batch = [...taps]; taps.clear();
   for (const [uid, n] of batch) {
     const t = team[uid]; if (!t) continue;
-    await updateDoc(battleRef(id), { [`points.${uid}`]: increment(Math.min(25, n)), [`scores.${t}`]: increment(Math.min(25, n)), tap: uid })
+    // At most 25 a write (the rules' limit); taps beyond that go in the next write, so none is lost.
+    const k = Math.min(25, n);
+    if (n > k && tapBattle === id) taps.set(uid, (taps.get(uid) || 0) + n - k);
+    // The person's points and their team's score grow by the same number of taps.
+    await updateDoc(battleRef(id), { [`points.${uid}`]: increment(k), [`scores.${t}`]: increment(k), tap: uid })
       .catch(e => console.warn('[stage battle] points', e.code || e));
   }
+  if (taps.size && !tapTimer) tapTimer = setTimeout(flushTaps, 900);
 }
 
 /**
@@ -203,7 +209,8 @@ export class BattleSession {
     if (this.destroyed) return;
     const prev = this.phase, b = this.battle, now = Date.now();
     this.phase = b ? phaseOf(b, now) : 'none';
-    if (this.phase === 'finishing' && this.isHost && !this.finalizing) {
+    // The host decides the winner once the last taps are in (sent every 0.9 s, accepted until 2 s after the end).
+    if (this.phase === 'finishing' && this.isHost && !this.finalizing && now >= b.endsAt + TAP_WINDOW_MS) {
       this.finalizing = true;
       finalizeStageBattle(this.id).catch(e => console.warn('[stage battle] finalize', e.code || e))
         .finally(() => setTimeout(() => { this.finalizing = false; }, 3000));

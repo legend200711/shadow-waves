@@ -3,8 +3,10 @@
  *   battles/{id}: a, b (host uids), participants[a,b], names/avatars,
  *                 status invited → active → ended (or declined / cancelled); countdown/live phases derive from startsAt/endsAt
  *                 startsAt / endsAt (ms epoch), durationSec, scoreA, scoreB, winner
- * Score sources: flame taps from viewers (1 pt each, rules-bounded) + gift coin value
- * (written by the backend gift endpoint).
+ * Scoring: viewers' taps only. Each tap on a side's Flame button is 1 point for that side
+ * (sent in batches, at most 25 a write, checked by the rules). Gifts never change a score:
+ * they are still sent, paid, shown and recorded, but the gift endpoint doesn't touch battles.
+ * The winner is the side with more taps.
  */
 import { db } from '../core/firebase.js';
 import {
@@ -72,20 +74,33 @@ export function phaseOf(b, now = Date.now()) {
   return 'finishing';
 }
 
-/** Viewers' flame taps add battle points for a side (batched; rules cap each write at 25). */
+/**
+ * How long after a battle's end its last taps may still arrive: taps are sent every 0.9 s and
+ * the rules accept them until 2 s after the end. The winner is decided once this has passed,
+ * so a tap made in the last second still counts.
+ */
+export const TAP_WINDOW_MS = 2500;
+
+/** Viewers' flame taps: 1 point per tap for a side (batched; the rules cap each write at 25). */
 const pend = { A: 0, B: 0 }; let t = null, bid = null;
 export function battleFlame(id, side) {
-  bid = id; pend[side]++;
-  if (!t) t = setTimeout(() => {
-    const patch = {};
-    if (pend.A) patch.scoreA = increment(Math.min(25, pend.A));
-    if (pend.B) patch.scoreB = increment(Math.min(25, pend.B));
-    pend.A = pend.B = 0; t = null;
-    if (Object.keys(patch).length) updateDoc(battleRef(bid), patch).catch(e => console.warn('[battle] points', e.code));
-  }, 900);
+  if (bid !== id) { pend.A = pend.B = 0; bid = id; }
+  pend[side]++;
+  if (!t) t = setTimeout(flushDuelTaps, 900);
+}
+function flushDuelTaps() {
+  t = null;
+  // At most 25 a write (the rules' limit); taps beyond that go in the next write, so none is lost.
+  const a = Math.min(25, pend.A), b = Math.min(25, pend.B);
+  pend.A -= a; pend.B -= b;
+  const patch = {};
+  if (a) patch.scoreA = increment(a);
+  if (b) patch.scoreB = increment(b);
+  if (Object.keys(patch).length) updateDoc(battleRef(bid), patch).catch(e => console.warn('[battle] points', e.code));
+  if ((pend.A || pend.B) && !t) t = setTimeout(flushDuelTaps, 900);
 }
 
-/** Either host finalises once time is up. Idempotent. */
+/** Either host finalises once time is up (and the last taps are in). The winner: more taps. Idempotent. */
 export async function finalizeBattle(id) {
   await runTransaction(db, async tx => {
     const s = await tx.get(battleRef(id));

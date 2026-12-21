@@ -15,13 +15,14 @@
  *     through Firestore REST *as the caller*, so security rules still apply).
  *   • Gifts run as one Firestore transaction with the Wave service account:
  *     price re-read from the catalog, wallet debited, creator credited, immutable
- *     transaction recorded, post/battle/room counters updated. Idempotent per
- *     (sender, clientTxId).
+ *     transaction recorded, post/room counters updated. Idempotent per
+ *     (sender, clientTxId). A gift never changes a battle's score: battle points come
+ *     only from viewers' taps (written by the app, bounded by the security rules).
  *   • TEST coins: an account with an admin-granted testEntitlements/{uid} record
  *     (unlimitedGiftCoins: true, username: its current username) sends TEST gifts:
  *     no wallet debit, no creator earnings, no giftTransactions / giftCoinsReceived.
- *     The gift still shows in the live (animation, chat line, notification, live and
- *     battle stats) and is recorded in testGiftTransactions/{uid}/gifts, labelled TEST.
+ *     The gift still shows in the live (animation, chat line, notification, live
+ *     stats) and is recorded in testGiftTransactions/{uid}/gifts, labelled TEST.
  *     Nobody can grant it from the app: the record is written in the Firebase console.
  *
  * Required Worker secrets: LIVEKIT_API_KEY, LIVEKIT_API_SECRET (+ LIVEKIT_URL var),
@@ -309,7 +310,7 @@ async function handleGift(request, env, c) {
       if (!((r.hostId || context.id) === recipientUid || r.seats?.[recipientUid])) return fail(400, 'bad_context', { reason: 'recipient_not_in_live' });
     }
     // A stage battle (kind 'stage'): the people on one live's stage battle each other. The
-    // recipient must be battling in it, and the points go to them and to their team.
+    // recipient must be battling in it; the gift is recorded with their team as its side.
     const stage = context.type === 'battle' && D.battle?.kind === 'stage';
     if (context.type === 'battle') {
       const b = D.battle, now = Date.now();
@@ -374,14 +375,13 @@ async function handleGift(request, env, c) {
     const chatLine = { type: 'gift', userId: uid, name: senderName, username: senderUsername, avatar: senderAvatar, giftId, giftName: base.name, ...amount,
       toUid: recipientUid, toName: recipientName, text: `sent ${base.name}${test ? ' (TEST)' : ''}`, ...(side ? { side } : {}) };
     if (context.type === 'live') writes.push(setDoc(env, c, `liveRooms/${context.id}/liveMessages/${autoId()}`, chatLine, { serverTime: ['createdAt'] }));
+    // Battles are scored by viewers' taps only: a gift (paid or TEST) is never written to a
+    // battle's points or scores. It still shows, is paid and is recorded like any gift.
     if (stage) {
-      // Stage battle: the recipient's points and their team's score (field names quoted: uids may start with a digit).
-      writes.push(setDoc(env, c, paths.battle, {}, { merge: true, inc: { [`points.\`${recipientUid}\``]: price, [`scores.${side}`]: price } }));
+      // Stage battle: the gift line shows in this live.
       writes.push(setDoc(env, c, `liveRooms/${context.id}/liveMessages/${autoId()}`, chatLine, { serverTime: ['createdAt'] }));
     } else if (context.type === 'battle') {
-      // Battle points are the game's score, not currency: TEST gifts count too, so battles can be tested.
-      writes.push(setDoc(env, c, paths.battle, {}, { merge: true, inc: { [side === 'A' ? 'scoreA' : 'scoreB']: price } }));
-      // Both battling rooms see the gift line.
+      // Duel: both battling rooms see the gift line.
       for (const host of [D.battle.a, D.battle.b]) writes.push(setDoc(env, c, `liveRooms/${host}/liveMessages/${autoId()}`, chatLine, { serverTime: ['createdAt'] }));
     }
     // Live gift statistics: gifts received by this live (in a duel, by the recipient's room; in a

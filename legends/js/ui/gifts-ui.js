@@ -79,9 +79,10 @@ export async function openGiftPanel(target, context, { onSent } = {}) {
     balEl.dataset.test = testCoins ? '1' : '';
     getCoins.classList.toggle('hidden', testCoins);
     testNote.classList.toggle('hidden', !testCoins);
+    // Battles are scored by viewers' taps only: say so on a battle gift, so nobody pays for points.
     foot.textContent = testCoins
-      ? (context.type === 'battle' ? 'TEST gifts add their value to this side\'s battle score. The creator receives no coins.' : 'TEST gift: it shows in the live like any gift. The creator receives no coins.')
-      : (context.type === 'battle' ? 'Gifts add their coin value to this side\'s battle score.' : '90% of every gift goes to the creator.');
+      ? (context.type === 'battle' ? 'TEST gift: it shows in the live like any gift. It doesn\'t change the battle score (only taps do). The creator receives no coins.' : 'TEST gift: it shows in the live like any gift. The creator receives no coins.')
+      : (context.type === 'battle' ? '90% of every gift goes to the creator. Gifts don\'t change the battle score: only taps do.' : '90% of every gift goes to the creator.');
     const short = g => testKnown && !testCoins && balance != null && balance < g.coins;
     mount(grid, ...catalog.map(g => h(`button.gift-item${selected?.id === g.id ? '.selected' : ''}${short(g) ? '.unaffordable' : ''}`,
       { 'data-gift': g.id, onclick: () => { selected = g; paint(); } },

@@ -61,8 +61,25 @@ const post = (p, b) => fetch(W + p, { method: 'POST', headers: { 'Content-Type':
   r = await post('/legends/gift', { idToken: a.idToken, giftId: 'shadow_lightning', recipientUid: b.uid, context: { type: 'battle', id: c.uid, battleId: 'bt1', side: 'A' }, clientTxId: 'test-tx-0010' });
   ok(r.status === 200 && r.body.side === 'B', `battle gift side decided by server (${JSON.stringify(r.body)})`);
   const bt = await adminGet('battles/bt1');
-  ok(bt.scoreB === 28 && bt.scoreA === 0, 'battle score +25 to recipient side');
-  ok((await adminList(`liveRooms/${b.uid}/liveMessages`)).some(l => l.type === 'gift'), 'gift line in both battle rooms');
+  // Battles are scored by taps only: the gift leaves both sides' scores where they were.
+  ok(bt.scoreB === 3 && bt.scoreA === 0, `a gift in a duel doesn't change the score (${bt.scoreA}–${bt.scoreB}, was 0–3)`);
+  ok(r.body.balance === 30 && (await adminGet(`wallets/${a.uid}`)).shadowCoins === 30, `the duel gift is still paid: 25 coins (balance ${r.body.balance})`);
+  const btx = await adminGet(`giftTransactions/lg_${a.uid}_test-tx-0010`);
+  ok(btx && btx.coinAmount === 25 && btx.creatorCoins === 22 && btx.battleId === 'bt1' && btx.side === 'B' && btx.recipientId === b.uid && btx.status === 'completed', 'the duel gift transaction is recorded (25 coins, 22 to the creator, battle and side kept)');
+  ok((await adminGet(`users/${b.uid}`)).giftCoinsReceived === 75 && (await adminGet(`creatorEarnings/${b.uid}`)).lifetimeCoins === 67, 'the recipient is credited as before (+25 received, +22 earnings)');
+  ok((await adminList(`liveRooms/${b.uid}/liveMessages`)).some(l => l.type === 'gift' && l.side === 'B') && (await adminList(`liveRooms/${c.uid}/liveMessages`)).some(l => l.type === 'gift' && l.side === 'B'), 'gift line in both battle rooms');
+  ok((await adminList(`notifications/${b.uid}/items`)).some(n => n.type === 'gift' && n.battleId === 'bt1'), 'the recipient is notified of the battle gift');
+  // Stage battle (people on one live's stage): the gift is paid, shown and recorded, never scored.
+  await adminSet(`liveRooms/${c.uid}`, { hostId: c.uid, status: 'live', engine: 'livekit', seats: { [b.uid]: { name: 'Bex', slot: 1 } }, battleId: 'sb1', battleKind: 'stage', giftCount: 1 });
+  await adminSet('battles/sb1', { kind: 'stage', room: c.uid, a: c.uid, participants: [c.uid, b.uid], format: '1v1', teamOf: { [c.uid]: 't0', [b.uid]: 't1' }, teams: 2,
+    points: { [c.uid]: 4, [b.uid]: 2 }, scores: { t0: 4, t1: 2 }, status: 'active', startsAt: now - 1000, endsAt: now + 60000, durationSec: 61, winner: null });
+  r = await post('/legends/gift', { idToken: a.idToken, giftId: 'black_cat', recipientUid: b.uid, context: { type: 'battle', id: c.uid, battleId: 'sb1' }, clientTxId: 'test-tx-0012' });
+  ok(r.status === 200 && r.body.side === 't1' && r.body.coins === 15 && r.body.balance === 15, `stage battle gift accepted and paid (${JSON.stringify(r.body)})`);
+  const sb = await adminGet('battles/sb1');
+  ok(sb.points[c.uid] === 4 && sb.points[b.uid] === 2 && sb.scores.t0 === 4 && sb.scores.t1 === 2, `a gift in a stage battle doesn't change anyone's points or team score (${JSON.stringify(sb.points)} ${JSON.stringify(sb.scores)})`);
+  const stx = await adminGet(`giftTransactions/lg_${a.uid}_test-tx-0012`);
+  ok(stx && stx.coinAmount === 15 && stx.battleId === 'sb1' && stx.side === 't1' && stx.status === 'completed', 'the stage battle gift transaction is recorded (battle and team kept)');
+  ok((await adminList(`liveRooms/${c.uid}/liveMessages`)).some(l => l.type === 'gift' && l.side === 't1' && l.coins === 15) && (await adminGet(`liveRooms/${c.uid}`)).giftCount === 2, 'the stage battle gift shows in the live and counts in its gift stats');
   await adminSet('battles/bt2', { a: c.uid, b: b.uid, participants: [c.uid, b.uid], status: 'active', startsAt: now - 90000, endsAt: now - 10000, scoreA: 0, scoreB: 0, durationSec: 80 });
   r = await post('/legends/gift', { idToken: a.idToken, giftId: 'black_cat', recipientUid: b.uid, context: { type: 'battle', id: b.uid, battleId: 'bt2' }, clientTxId: 'test-tx-0011' });
   ok(r.body.error === 'battle_not_running', 'no gifts after battle end');

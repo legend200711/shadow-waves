@@ -6,10 +6,13 @@
  *      (two by request, three by invite)
  *   2. all six cameras fit on screen: inside the screen, not overlapping each other, not under
  *      the top bar / buttons / bottom bar / chat, whole video shown (contain), camera's shape kept
- *   3. 1v1 battle: flames + a gift score, timer, results, winner · nobody disconnects
+ *   3. 1v1 battle: only taps score (1 point a tap); a gift is paid, shown and recorded but
+ *      adds nothing; taps in the last second still count; timer, results, winner by taps ·
+ *      nobody disconnects
  *   4. another battle with no new invites (Rematch) · ended early → back to normal, still connected
  *   5. 2v2 started from the Battle sheet (format + teams) · teams side by side
- *   6. 2v2, 3v3 and six-person free-for-all battles played to the end, with team / personal scores
+ *   6. 2v2, 3v3 and six-person free-for-all battles played to the end: teammates' taps add up
+ *      to the team's total, a gift to the trailing team changes nothing, the most taps wins
  *   7. rules: no one but the host starts / ends a battle, points can't be forged, winner must match
  *   8. a guest is removed and another leaves during the broadcast · the rest stay connected
  *   9. phone, tablet and desktop layouts (with and without a battle)
@@ -166,17 +169,39 @@ const battle = id => H.adminGet(`battles/${id}`);
   const tileOrder = await V.page.evaluate(() => [...document.querySelectorAll('.stage .tile-live')].slice(0, 2).map(t => [t.dataset.seat, Math.round(t.getBoundingClientRect().left), Math.round(t.getBoundingClientRect().top)]));
   ok(tileOrder[0][0] === host.uid && tileOrder[1][0] === G[0].uid && tileOrder[0][1] < tileOrder[1][1] && Math.abs(tileOrder[0][2] - tileOrder[1][2]) < 2, '1v1 is side by side');
   await V.page.screenshot({ path: `${OUT}/41-battle-1v1.png` });
+  // Taps are the only score: each tap is one point for that person and their team.
   for (let i = 0; i < 5; i++) { await V.page.click(`[data-stage-flame="${G[0].uid}"]`); await wait(60); }
-  ok(await until(async () => { const b = await battle(b1); return b.points[G[0].uid] === 5 && b.scores.t1 === 5 && b; }), 'flames: +5 to Gia and her team');
+  for (let i = 0; i < 3; i++) { await V.page.click(`[data-stage-flame="${host.uid}"]`); await wait(60); }
+  ok(await until(async () => { const b = await battle(b1); return b.points[G[0].uid] === 5 && b.scores.t1 === 5 && b.points[host.uid] === 3 && b.scores.t0 === 3 && b; }), 'taps: exactly +1 a tap (Gia 5, host 3) for the person and their team');
+  ok(await until(() => Promise.all([host, V, G[0]].map(x => x.page.evaluate(u => [document.querySelector('[data-team-score="t0"]')?.textContent, document.querySelector('[data-team-score="t1"]')?.textContent, document.querySelector(`[data-points="${u}"]`)?.textContent].join(' '), G[0].uid)))
+    .then(v => v.every(t => t === '3 5 5')), 8000), 'everyone (host, viewer, Gia) sees the live team tap totals and Gia\'s taps on her tile');
+  // A gift to the host: paid, animated, shown and recorded, but no points.
+  const coins1 = (await H.adminGet(`wallets/${V.uid}`)).shadowCoins;
+  await host.page.evaluate(() => { window.__fx = []; new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => n.nodeType === 1 && n.dataset.giftFx && window.__fx.push(n.dataset.giftFx)))).observe(document.body, { childList: true }); });
   await V.page.click(`[data-stage-gift="${host.uid}"]`);
   await V.page.waitForSelector('.gift-item'); await V.page.click('[data-gift="blue_flame"]'); await V.page.click('[data-send-gift]');
-  ok(await until(async () => { const b = await battle(b1); return b.points[host.uid] === 50 && b.scores.t0 === 50; }), 'gift: +50 (coin value) to the host and his team');
+  ok(await until(async () => (await H.adminGet(`wallets/${V.uid}`)).shadowCoins === coins1 - 50), `the battle gift is still paid (${coins1} → ${coins1 - 50})`);
   await V.page.keyboard.press('Escape');
-  ok(await until(() => host.page.evaluate(() => document.querySelector('[data-team-score="t0"]')?.textContent === '50'), 8000), 'score bar updates live');
-  ok(await until(() => V.page.evaluate(u => document.querySelector(`[data-points="${u}"]`)?.textContent === '5', G[0].uid), 8000), 'personal points shown on the tile');
+  const tx1 = await until(async () => (await H.adminList('giftTransactions')).find(t => t.battleId === b1 && t.recipientId === host.uid));
+  ok(tx1 && tx1.coinAmount === 50 && tx1.side === 't0' && tx1.status === 'completed', 'the battle gift transaction is recorded (50 coins, Team Blue)');
+  ok(await until(async () => (await H.adminList(`liveRooms/${host.uid}/liveMessages`)).some(m => m.type === 'gift' && m.giftId === 'blue_flame' && m.side === 't0')), 'the gift line shows in the live');
+  ok(await until(() => host.page.evaluate(() => window.__fx.includes('blue_flame')), 8000), 'the gift animation plays for the host');
+  await wait(2500);
+  const g1 = await battle(b1);
+  ok(g1.points[host.uid] === 3 && g1.scores.t0 === 3 && g1.points[G[0].uid] === 5 && g1.scores.t1 === 5, `the gift doesn't change any points or team score (${JSON.stringify(g1.points)} ${JSON.stringify(g1.scores)})`);
+  ok(await host.page.evaluate(() => document.querySelector('[data-team-score="t0"]')?.textContent) === '3', 'the score bar still shows the taps only');
+  // Taps in the very last second still count: they are sent after the end, and the winner waits for them.
+  const late1 = await V.page.evaluate(async ({ u, endsAt }) => {
+    while (Date.now() < endsAt - 700) await new Promise(r => setTimeout(r, 20));
+    for (let i = 0; i < 2; i++) document.querySelector(`[data-stage-flame="${u}"]`).click();
+    return endsAt - Date.now();
+  }, { u: G[0].uid, endsAt: g1.endsAt });
   const e1 = await until(async () => { const b = await battle(b1); return b.status === 'ended' && b; }, 45000, 1000);
-  ok(e1 && e1.winner === 't0', `battle finished by the timer, winner Team Blue (host) (${e1?.winner})`);
+  ok(e1 && e1.points[G[0].uid] === 7 && e1.scores.t1 === 7 && e1.scores.t0 === 3, `2 taps ${late1} ms before the end still count (final ${JSON.stringify(e1?.scores)}, expected t0 3, t1 7)`);
+  ok(e1 && e1.winner === 't1', `battle finished by the timer: the team with more taps wins (Gia), not the team that got the gift (${e1?.winner})`);
   ok(await until(() => V.page.$('[data-stage-results]'), 8000), 'results shown to viewers');
+  const finals1 = await V.page.evaluate(() => [...document.querySelectorAll('[data-final]')].map(r => `${r.dataset.final}=${r.querySelector('b')?.textContent}`).join(' '));
+  ok(finals1 === 't1=7 taps t0=3 taps', `the results show each team's taps (${finals1})`);
   await V.page.screenshot({ path: `${OUT}/42-battle-1v1-results.png` });
   await wait(2500);
   const sessions1 = await allConnected('after the 1v1');
@@ -220,12 +245,28 @@ const battle = id => H.adminGet(`battles/${id}`);
   await until(async () => !(await roomDoc(host.uid)).battleId, 10000);
 
   /* ── 6. 2v2, 3v3, free-for-all to the end ── */
-  const play = async (label, format, teamOf, taps, expectWinner, autoClose = false) => {
+  const play = async (label, format, teamOf, taps, expectWinner, autoClose = false, gift = null) => {
     const id = await start(format, teamOf);
     await liveNow(id);
     for (const [uid, n] of taps) for (let i = 0; i < n; i++) { await V.page.click(`[data-stage-flame="${uid}"]`); await wait(50); }
     const want = taps.reduce((m, [uid, n]) => ({ ...m, [teamOf[uid]]: (m[teamOf[uid]] || 0) + n }), {});
-    ok(await until(async () => { const b = await battle(id); return Object.entries(want).every(([t, n]) => b.scores[t] === n); }, 10000), `${label}: scores counted per ${format === 'ffa' ? 'person' : 'team'} (${JSON.stringify(want)})`);
+    const wantPts = Object.fromEntries(taps);
+    const counted = b => Object.entries(want).every(([t, n]) => b.scores[t] === n) && Object.keys(b.scores).every(t => b.scores[t] === (want[t] || 0))
+      && Object.keys(teamOf).every(u => (b.points?.[u] || 0) === (wantPts[u] || 0));
+    ok(await until(async () => counted(await battle(id)), 10000), `${label}: each person's taps counted, teammates' taps added up per ${format === 'ffa' ? 'person' : 'team'} (${JSON.stringify(want)})`);
+    const shown = await until(() => V.page.evaluate(w => Object.entries(w).every(([t, n]) => document.querySelector(`[data-team-score="${t}"]`)?.textContent.trim().endsWith(String(n))), want), 8000);
+    ok(!!shown, `${label}: the live tap totals are on screen`);
+    if (gift) {
+      // A gift to someone on the trailing side: paid, but not a single point.
+      const [to, giftId, coins] = gift, before = (await H.adminGet(`wallets/${V.uid}`)).shadowCoins;
+      await V.page.click(`[data-stage-gift="${to}"]`);
+      await V.page.waitForSelector('.gift-item'); await V.page.click(`[data-gift="${giftId}"]`); await V.page.click('[data-send-gift]');
+      ok(await until(async () => (await H.adminGet(`wallets/${V.uid}`)).shadowCoins === before - coins), `${label}: a ${coins}-coin gift to the trailing ${format === 'ffa' ? 'person' : 'team'} is paid`);
+      await V.page.keyboard.press('Escape');
+      await wait(2500);
+      const g = await battle(id);
+      ok(counted(g), `${label}: …and changes no points or team score (${JSON.stringify(g.scores)})`);
+    }
     L = await layout(V.page);
     ok(!L.problems.length, `${label}: everyone fully visible during the battle (${L.problems.join('; ') || 'ok'})`);
     await V.page.screenshot({ path: `${OUT}/45-battle-${format}.png` });
@@ -246,9 +287,9 @@ const battle = id => H.adminGet(`battles/${id}`);
     ok(await until(async () => await modeOf(V.page) === 'cohost' && await noBattleUi(V.page), 8000), `${label}: finished battle → back to co-hosting, no battle left on screen`);
     return id;
   };
-  await play('2v2', '2v2', { [host.uid]: 't0', [G[1].uid]: 't0', [G[0].uid]: 't1', [G[2].uid]: 't1' }, [[G[0].uid, 3], [G[2].uid, 4], [host.uid, 2]], 't1');
+  await play('2v2', '2v2', { [host.uid]: 't0', [G[1].uid]: 't0', [G[0].uid]: 't1', [G[2].uid]: 't1' }, [[G[0].uid, 3], [G[2].uid, 4], [host.uid, 2]], 't1', false, [host.uid, 'stay_legendary', 300]);
   await allConnected('after the 2v2');
-  await play('3v3', '3v3', { [host.uid]: 't0', [G[0].uid]: 't0', [G[1].uid]: 't0', [G[2].uid]: 't1', [G[3].uid]: 't1', [G[4].uid]: 't1' }, [[G[1].uid, 6], [G[4].uid, 2]], 't0');
+  await play('3v3', '3v3', { [host.uid]: 't0', [G[0].uid]: 't0', [G[1].uid]: 't0', [G[2].uid]: 't1', [G[3].uid]: 't1', [G[4].uid]: 't1' }, [[G[1].uid, 6], [G[0].uid, 1], [G[4].uid, 2], [G[2].uid, 3]], 't0', false, [G[3].uid, 'blue_flame', 50]);
   await allConnected('after the 3v3');
   const ffaTeams = Object.fromEntries([host, ...G].map((x, i) => [x.uid, `t${i}`]));
   await play('six-person free-for-all', 'ffa', ffaTeams, [[G[3].uid, 7], [G[1].uid, 3], [host.uid, 1]], 't4', true);
@@ -280,7 +321,13 @@ const battle = id => H.adminGet(`battles/${id}`);
   ok(r7.tapTooMany === 'permission-denied' && r7.tapWrongTeam === 'permission-denied' && r7.tapNotBattling === 'permission-denied' && r7.tapTwoPeople === 'permission-denied',
     `forged points refused (${r7.tapTooMany}, ${r7.tapWrongTeam}, ${r7.tapNotBattling}, ${r7.tapTwoPeople})`);
   ok(r7.tapOk === 'WROTE', `a normal flame tap is accepted (${r7.tapOk})`);
-  // a guest who isn't battling can't be gifted battle points
+  // A burst of 30 taps at once through the app: more than one write may carry (25), the rest goes in the next one.
+  await liveNow(b7);
+  const before7 = await battle(b7);
+  await V.page.evaluate(u => { const b = document.querySelector(`[data-stage-flame="${u}"]`); for (let i = 0; i < 30; i++) b.click(); }, G[0].uid);
+  ok(await until(async () => { const b = await battle(b7); return b.points[G[0].uid] === before7.points[G[0].uid] + 30 && b.scores.t0 === before7.scores.t0 + 30; }, 10000),
+    `a burst of 30 taps counts 30 for the person and their team, none dropped (${JSON.stringify((await battle(b7)).scores)}, was ${JSON.stringify(before7.scores)})`);
+  // a guest who isn't battling can't be sent a battle gift
   const giftRes = await V.page.evaluate(async ({ to, h, id }) => { const G = await import('/legends/js/services/gifts.js'); try { await G.sendGift('blue_flame', to, { type: 'battle', id: h, battleId: id }); return 'SENT'; } catch (e) { return e.code || e.message; } }, { to: G[4].uid, h: host.uid, id: b7 });
   ok(giftRes !== 'SENT', `battle gift to someone not battling is refused (${giftRes})`);
   await host.page.click('[data-stage-battle-end]'); await host.page.click('[data-confirm]');
@@ -305,8 +352,11 @@ const battle = id => H.adminGet(`battles/${id}`);
   await G[3].page.click('[data-leave-stage]');
   ok(await until(async () => !(await roomDoc(host.uid)).seats[G[3].uid]), 'a guest leaves the stage on their own');
   ok(await until(async () => (await playing(V.page)).length === 4, 20000) && (await roomDoc(host.uid)).status === 'live', 'the broadcast goes on with 4 on stage');
+  // When someone leaves, the stage re-makes its tiles, places them on the next frame and they
+  // glide into place (0.25 s): read the grid once two reads 300 ms apart agree.
+  const gridNow = () => V.page.evaluate(() => { const r = [...document.querySelectorAll('.stage .tile-live')].map(t => t.getBoundingClientRect()); return { xs: new Set(r.map(x => Math.round(x.left))).size, ys: new Set(r.map(x => Math.round(x.top))).size, minW: Math.round(Math.min(...r.map(x => x.width))), at: r.map(x => [Math.round(x.left), Math.round(x.top), Math.round(x.width), Math.round(x.height)]).join(' ') }; });
+  const grid4 = (await until(async () => { const a = await gridNow(); await wait(300); const b = await gridNow(); return a.at === b.at && b.minW > 0 && b; }, 6000, 100)) || await gridNow();
   L = await layout(V.page);
-  const grid4 = await V.page.evaluate(() => { const r = [...document.querySelectorAll('.stage .tile-live')].map(t => t.getBoundingClientRect()); return { xs: new Set(r.map(x => Math.round(x.left))).size, ys: new Set(r.map(x => Math.round(x.top))).size }; });
   ok(L.n === 4 && !L.problems.length && /\bn4\b/.test(L.cls) && grid4.xs === 2 && grid4.ys === 2, `grid reorganised to 4 as 2×2 (${L.n} tiles, ${grid4.xs}×${grid4.ys}, ${L.cls}, ${L.problems.join('; ') || 'ok'})`);
   // bring them back for the layout tests
   for (const g of [G[3], G[4]]) {

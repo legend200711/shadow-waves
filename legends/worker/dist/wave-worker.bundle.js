@@ -609,10 +609,8 @@ async function handleGift(request, env, c) {
     };
     if (context.type === "live") writes.push(setDoc(env, c, `liveRooms/${context.id}/liveMessages/${autoId()}`, chatLine, { serverTime: ["createdAt"] }));
     if (stage) {
-      writes.push(setDoc(env, c, paths.battle, {}, { merge: true, inc: { [`points.\`${recipientUid}\``]: price, [`scores.${side}`]: price } }));
       writes.push(setDoc(env, c, `liveRooms/${context.id}/liveMessages/${autoId()}`, chatLine, { serverTime: ["createdAt"] }));
     } else if (context.type === "battle") {
-      writes.push(setDoc(env, c, paths.battle, {}, { merge: true, inc: { [side === "A" ? "scoreA" : "scoreB"]: price } }));
       for (const host of [D.battle.a, D.battle.b]) writes.push(setDoc(env, c, `liveRooms/${host}/liveMessages/${autoId()}`, chatLine, { serverTime: ["createdAt"] }));
     }
     const statRoom = context.type === "live" || stage || recipientUid === context.id ? paths.room : D.recipientRoom ? paths.recipientRoom : null;
