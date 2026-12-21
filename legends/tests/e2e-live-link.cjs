@@ -93,6 +93,35 @@ async function hearing(page, hostUid, peer) {
   ok(await until(async () => { const p = await playing(VB.page); return p.length === 2 && p.includes(A.uid); }, 60000), `Chris's viewer sees Chris and Anna (${await playing(VB.page)})`);
   ok(await until(async () => (await playing(GA.page)).includes(B.uid), 30000) && await until(async () => (await playing(A.page)).includes(B.uid), 30000) && await until(async () => (await playing(B.page)).includes(A.uid), 30000), 'Anna, Gia and Chris see each other');
   ok(await VA.page.$(`[data-seat="${B.uid}"] .tl-linked`) && await A.page.$(`[data-seat="${B.uid}"] [data-link-battle]`) && !(await VA.page.$('[data-link-battle]')), 'Chris\'s tile is marked CO-HOST LIVE; only Anna gets Battle / End on it');
+  // Battle / End sit in a corner of Chris's camera, below the middle of the picture (the face) and clear of his name.
+  const lf = await until(() => A.page.evaluate(uid => {
+    const t = document.querySelector(`.stage [data-seat="${uid}"]`), v = t?.querySelector('video'), a = t?.querySelector('.tl-link-actions'), nm = t?.querySelector('.tl-name');
+    if (!t || !v?.videoWidth || !a || !nm) return null;
+    const vr = v.getBoundingClientRect(), k = Math.min(vr.width / v.videoWidth, vr.height / v.videoHeight), pw = v.videoWidth * k, ph = v.videoHeight * k;
+    const x0 = vr.left + (vr.width - pw) / 2, y0 = vr.top + (vr.height - ph) / 2;
+    const face = { left: x0 + 0.25 * pw, right: x0 + 0.75 * pw, top: y0 + 0.16 * ph, bottom: y0 + 0.66 * ph };
+    const n = nm.getBoundingClientRect(), T = t.getBoundingClientRect();
+    const hit = (p, q) => p.left < q.right - 1 && p.right > q.left + 1 && p.top < q.bottom - 1 && p.bottom > q.top + 1;
+    const chips = [...a.querySelectorAll('.chip')].map(c => c.getBoundingClientRect());
+    return { face: chips.some(r => hit(r, face)), name: chips.some(r => hit(r, n)), inside: chips.length === 2 && chips.every(r => r.left >= T.left - 1 && r.right <= T.right + 1 && r.top >= T.top - 1 && r.bottom <= T.bottom + 1),
+      at: `${chips.map(r => `${Math.round(r.left - T.left)},${Math.round(r.top - T.top)} ${Math.round(r.width)}×${Math.round(r.height)}`).join(' + ')} in ${Math.round(T.width)}×${Math.round(T.height)}, name ${Math.round(n.width)}px` };
+  }, B.uid), 8000);
+  ok(lf && !lf.face && !lf.name && lf.inside, `Anna's Battle / End sit in a corner of Chris's camera, off his face and name (${lf?.at})`);
+  // The CO-HOST LIVE badge stays visible on his camera, however small, in the top corner above his face.
+  for (const [who, pg] of [['Anna', A.page], ["Anna's viewer", VA.page]]) {
+    const bd = await pg.evaluate(uid => {
+      const t = document.querySelector(`.stage [data-seat="${uid}"]`), v = t?.querySelector('video'), b = t?.querySelector('.tl-linked');
+      if (!t || !v?.videoWidth || !b) return null;
+      const vr = v.getBoundingClientRect(), k = Math.min(vr.width / v.videoWidth, vr.height / v.videoHeight), pw = v.videoWidth * k, ph = v.videoHeight * k;
+      const x0 = vr.left + (vr.width - pw) / 2, y0 = vr.top + (vr.height - ph) / 2;
+      const face = { left: x0 + 0.25 * pw, right: x0 + 0.75 * pw, top: y0 + 0.16 * ph, bottom: y0 + 0.66 * ph };
+      const r = b.getBoundingClientRect(), T = t.getBoundingClientRect();
+      const hit = (p, q) => p.left < q.right - 1 && p.right > q.left + 1 && p.top < q.bottom - 1 && p.bottom > q.top + 1;
+      return { shown: r.width > 0 && r.height > 0 && getComputedStyle(b).display !== 'none', face: hit(r, face), inside: r.left >= T.left - 1 && r.right <= T.right + 1 && r.top >= T.top - 1 && r.bottom <= T.bottom + 1,
+        at: `${Math.round(r.left - T.left)},${Math.round(r.top - T.top)} ${Math.round(r.width)}×${Math.round(r.height)} in ${Math.round(T.width)}×${Math.round(T.height)}` };
+    }, B.uid);
+    ok(bd && bd.shown && !bd.face && bd.inside, `${who}: Chris's CO-HOST LIVE badge is shown in his camera's top corner, above his face (${bd?.at})`);
+  }
   const r1a = await roomDoc(A.uid), r1b = await roomDoc(B.uid);
   ok(!r1a.battleId && !r1b.battleId && await noBattleUi(VA.page) && await noBattleUi(VB.page), 'no battle started, no timer or scores anywhere');
   ok(await modeOf(VA.page) === 'cohost' && await modeOf(VB.page) === 'cohost', 'both lives are in co-hosting mode');

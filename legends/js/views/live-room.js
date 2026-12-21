@@ -322,7 +322,7 @@ export async function render(root, { params }) {
     });
     mount(stageEl, ...tiles);
     stageEl.dataset.layout = sb ? 'battle' : lay.key;
-    lastLayout = { tiles: tiles.slice(0, people.length), bench: tiles.slice(people.length), team, layout: sb ? 'auto' : lay.key };
+    lastLayout = { tiles: tiles.slice(0, people.length), bench: tiles.slice(people.length), team, layout: sb ? 'auto' : lay.key, battle: !!sb };
     relayout();
     if (videoNote && !participants.length && !people.length) {
       stageEl.appendChild(h('div', { style: { position: 'absolute', left: '12px', right: '12px', top: '45%', display: 'flex', justifyContent: 'center', pointerEvents: 'none' } },
@@ -340,7 +340,7 @@ export async function render(root, { params }) {
       const trayOn = !layoutTray.hidden;
       wrap.style.setProperty('--tray-h', trayOn ? `${layoutTray.offsetHeight - 6}px` : '0px');
       const { free, chatW, freeTop, right, left, box, aspect } = layoutStage(stageEl, lastLayout.tiles, {
-        bench: lastLayout.bench, team: lastLayout.team, layout: lastLayout.layout,
+        bench: lastLayout.bench, team: lastLayout.team, layout: lastLayout.layout, battle: lastLayout.battle,
         reserve: { top: [wrap.querySelector('.room-top'), sbHud], bottom: [bar, trayOn ? layoutTray : null], right: [tools], chat: chatEl },
       });
       // The picker's thumbnails are drawn for this screen's real free area.
