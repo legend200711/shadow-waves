@@ -106,16 +106,12 @@ export default {
 };`;
 
 /* The deployed Worker has an R2 bucket bound as BUCKET; workerd has no R2 here, so a wrapper
- * hands the real bundle an in-memory bucket. Nothing else about the bundle changes. */
+ * hands the real bundle an in-memory bucket (r2-memory.mjs, with R2's 5 MiB part minimum).
+ * Nothing else about the bundle changes. */
 const WRAPPER = `
 import worker from './worker.js';
-const objects = new Map();
-const BUCKET = {
-  async put(key, value, opts = {}) { const buf = await new Response(value).arrayBuffer(); objects.set(key, { buf, opts }); return { key, size: buf.byteLength }; },
-  async get(key) { const o = objects.get(key); return o ? { body: new Response(o.buf).body, size: o.buf.byteLength, httpMetadata: o.opts.httpMetadata || {}, customMetadata: o.opts.customMetadata || {}, httpEtag: '"' + o.buf.byteLength + '"' } : null; },
-  async head(key) { const o = objects.get(key); return o ? { size: o.buf.byteLength, httpMetadata: o.opts.httpMetadata || {}, customMetadata: o.opts.customMetadata || {} } : null; },
-  async delete(key) { objects.delete(key); },
-};
+import { createMemoryBucket } from './r2-memory.mjs';
+const BUCKET = createMemoryBucket();
 export default { fetch: (req, env, ctx) => worker.fetch(req, { ...env, BUCKET }, ctx) };`;
 
 async function buildBundle(out) {
@@ -151,6 +147,7 @@ function certFor(key, dir) {
   fs.writeFileSync(path.join(dir, 'sa.pem'), sa.privateKey.export({ type: 'pkcs8', format: 'pem' }));
   fs.writeFileSync(path.join(dir, 'google.mjs'), GOOGLE_MOCK);
   fs.writeFileSync(path.join(dir, 'wrapper.mjs'), WRAPPER);
+  fs.copyFileSync(path.join(__dirname, 'r2-memory.mjs'), path.join(dir, 'r2-memory.mjs'));
   const [mainPort, ctlPort] = [await freePort(), await freePort()];
   fs.writeFileSync(path.join(dir, 'config.capnp'), `using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
@@ -165,7 +162,7 @@ const config :Workerd.Config = (
   ],
 );
 const mainWorker :Workerd.Worker = (
-  modules = [ (name = "wrapper.mjs", esModule = embed "wrapper.mjs"), (name = "worker.js", esModule = embed "worker.js") ],
+  modules = [ (name = "wrapper.mjs", esModule = embed "wrapper.mjs"), (name = "worker.js", esModule = embed "worker.js"), (name = "r2-memory.mjs", esModule = embed "r2-memory.mjs") ],
   compatibilityDate = "2024-01-01",
   bindings = [
     (name = "WAVE_SA_CLIENT_EMAIL", text = "${saEmail}"),

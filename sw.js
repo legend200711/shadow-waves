@@ -157,6 +157,10 @@ self.addEventListener('fetch', event => {
   /* Only intercept GET */
   if (request.method !== 'GET') return;
 
+  /* Video files (posts, live replays, clips) — straight to the network: players and the clip
+     editor read them with Range requests, and whole videos must never land in the cache. */
+  if (/\.(webm|mp4|m4v|mov|m3u8|m4s|ts)$/i.test(url.pathname)) return;
+
   /* Firebase / external API hosts — always network */
   if (NETWORK_ONLY_HOSTS.some(h => url.hostname.includes(h))) {
     event.respondWith(fetch(request));

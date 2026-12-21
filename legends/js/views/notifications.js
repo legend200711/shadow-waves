@@ -28,8 +28,13 @@ const TYPES = {
   // THE DAILY FLAME: my own level-up with a creator (shown under the creator), and milestones in my community.
   df_level:       { ico: 'flame', cls: 'flame', who: n => ({ name: n.creatorName, avatar: n.creatorAvatar }), text: n => `· you reached Daily Flame Level ${n.level} (${n.tier || 'Daily Flame'})`, go: n => `/legend/${n.creatorId}`, cat: 'live' },
   df_milestone:   { ico: 'flame', cls: 'flame', text: n => `reached Daily Flame Level ${n.level} (${n.tier || 'Daily Flame'}) in your community`, go: () => '/insights?tab=dailyflame', cat: 'live' },
+  // Live replays & clips
+  clip_request:   { ico: 'scissors', cls: 'live', text: () => 'clipped a moment from your live — approve it to publish', go: () => '/replays?tab=requests', cat: 'clips' },
+  clip_new:       { ico: 'scissors', cls: 'live', text: () => 'clipped a moment from your live', go: n => `/post/${n.postId}`, cat: 'clips' },
+  clip_approved:  { ico: 'scissors', cls: 'live', text: () => 'approved your clip — it\'s live in Moments', go: n => `/post/${n.postId}`, cat: 'clips' },
+  clip_rejected:  { ico: 'scissors', cls: '', text: () => 'didn\'t approve your clip', go: () => '/replays?tab=mine', cat: 'clips' },
 };
-const FILTERS = [['all', 'All'], ['flames', 'Flames'], ['legends', 'Legends'], ['comments', 'Comments'], ['messages', 'Messages'], ['live', 'Live & Battles'], ['gifts', 'Gifts']];
+const FILTERS = [['all', 'All'], ['flames', 'Flames'], ['legends', 'Legends'], ['comments', 'Comments'], ['messages', 'Messages'], ['live', 'Live & Battles'], ['clips', 'Clips'], ['gifts', 'Gifts']];
 
 export function render(root) {
   const uid = store.get().user.uid;
@@ -49,7 +54,7 @@ export function render(root) {
       return h(`button.chip${filter === f ? '.active' : ''}`, { 'data-filter': f, onclick: () => { filter = f; paint(); } }, l, unread ? h('span.pill.pill-blue', unread) : null);
     }));
     const shown = items.filter(i => TYPES[i.type] && (filter === 'all' || TYPES[i.type].cat === filter) && !store.get().blocked.has(i.fromUid));
-    if (!shown.length) return mount(list, empty({ icon: 'bell', title: 'You\'re all caught up', text: 'Flames, new Legends, comments, gifts and invites will show up here.' }));
+    if (!shown.length) return mount(list, empty({ icon: 'bell', title: 'You\'re all caught up', text: 'Flames, new Legends, comments, gifts, clips and invites will show up here.' }));
     mount(list, ...shown.map(n => {
       const T = TYPES[n.type];
       const who = T.who ? T.who(n) : { name: n.fromName, avatar: n.fromAvatar };

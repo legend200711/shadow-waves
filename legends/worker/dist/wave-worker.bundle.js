@@ -1,4 +1,4 @@
-// GENERATED single-file build of wave-worker.js + legends/worker/legends-api.js + legends/shared/gift-catalog.js.
+// GENERATED single-file build of wave-worker.js + legends/worker/legends-api.js + legends/worker/media-api.js + legends/shared/gift-catalog.js.
 // For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild from the sources.
 
 // legends/shared/gift-catalog.js
@@ -11,6 +11,208 @@ var GIFTS = [
   { id: "stay_legendary", name: "STAY LEGENDARY", coins: 300, tier: 3, fx: "legendary", glyph: "crown" }
 ];
 var CREATOR_PCT = 90;
+
+// legends/worker/media-api.js
+var KIND_FOLDER = { replay: "replays", clip: "clips" };
+var MEDIA_TYPES = { "video/webm": "webm", "video/mp4": "mp4" };
+var PART_SIZE = 8 * 1024 * 1024;
+var MAX_PART = 16 * 1024 * 1024;
+var LINK_TTL = 2 * 3600;
+var PUBLIC_YES_MS = 5e3;
+var PUBLIC_NO_MS = 3e3;
+var ID_RE = /^[A-Za-z0-9_-]{1,160}$/;
+var MEDIA_KEY_RE = /^legends\/(replays|clips)\/([A-Za-z0-9_-]{1,128})\/([A-Za-z0-9_-]{1,160})\.(webm|mp4)$/;
+var isProtectedMediaKey = (key) => key.startsWith("legends/replays/") || key.startsWith("legends/clips/");
+var parseMediaKey = (key) => {
+  const m = MEDIA_KEY_RE.exec(key);
+  return m ? { folder: m[1], uid: m[2], id: m[3], ext: m[4] } : null;
+};
+var partSizeOf = (env, h) => h.isEmu(env) && Number(env.MEDIA_PART_SIZE) > 0 ? Number(env.MEDIA_PART_SIZE) : PART_SIZE;
+var signing = null;
+async function signingKey(env, h) {
+  const source = h.isEmu(env) ? "emulator-only-test-secret" : env.MEDIA_URL_SECRET ? `secret:${env.MEDIA_URL_SECRET}` : env.WAVE_SA_PRIVATE_KEY ? `derived:${env.WAVE_SA_PRIVATE_KEY}` : null;
+  if (!source) return null;
+  if (signing?.source === source) return signing.key;
+  const raw = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`legends-media-link-v1
+${source}`));
+  const key = await crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+  signing = { source, key };
+  return key;
+}
+var b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+var fromB64u = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), (ch) => ch.charCodeAt(0));
+var linkInput = (key, exp) => new TextEncoder().encode(`${key}
+${exp}`);
+async function signLink(env, h, key, exp) {
+  const k = await signingKey(env, h);
+  return k ? b64u(await crypto.subtle.sign("HMAC", k, linkInput(key, exp))) : null;
+}
+async function linkValid(env, h, key, exp, sig) {
+  if (!sig || !/^[A-Za-z0-9_-]{20,100}$/.test(sig) || !(exp > Date.now() / 1e3) || exp > Date.now() / 1e3 + LINK_TTL + 60) return false;
+  const k = await signingKey(env, h);
+  if (!k) return false;
+  try {
+    return await crypto.subtle.verify("HMAC", k, fromB64u(sig), linkInput(key, exp));
+  } catch {
+    return false;
+  }
+}
+var publicCache = /* @__PURE__ */ new Map();
+async function isPublicNow(env, c, h, key) {
+  const p = parseMediaKey(key);
+  if (!p) return false;
+  const hit = publicCache.get(key);
+  if (hit && hit.until > Date.now()) return hit.ok;
+  let ok = false;
+  try {
+    const r = await fetch(`${h.apiBase(env)}${h.dbRoot(env, c)}/videos/${p.id}`);
+    if (r.ok) {
+      const d = h.decFields((await r.json()).fields);
+      ok = d.status === "published" && d.visibility === "public" && d.creatorId === p.uid && d.r2Key === key;
+    }
+  } catch (e) {
+    console.warn("[legends/media] public check", e.message);
+  }
+  if (publicCache.size > 2e3) publicCache.clear();
+  publicCache.set(key, { ok, until: Date.now() + (ok ? PUBLIC_YES_MS : PUBLIC_NO_MS) });
+  return ok;
+}
+async function checkMediaAccess(request, env, key, c, h) {
+  if (!parseMediaKey(key)) return h.json(c, 404, { error: "not_found" });
+  const q = new URL(request.url).searchParams;
+  if (await linkValid(env, h, key, Number(q.get("exp")), q.get("sig"))) return null;
+  if (await isPublicNow(env, c, h, key)) return null;
+  return h.json(c, 403, { error: "private", message: "This video is private." });
+}
+var r2Error = (c, h, e) => h.json(c, 400, { error: "upload_failed", message: String(e?.message || e).slice(0, 200) });
+async function ownKey(env, c, h, key, idToken) {
+  const claims = await h.verify(env, c, idToken);
+  if (!claims) return { err: h.json(c, 401, { error: "unauthorized" }) };
+  const p = typeof key === "string" ? parseMediaKey(key) : null;
+  if (!p || p.uid !== claims.sub) return { err: h.json(c, 403, { error: "forbidden", message: "You can only upload your own videos." }) };
+  return { claims, p };
+}
+var validUploadId = (id) => typeof id === "string" && id.length > 0 && id.length <= 1024 && !/[\s\u0000-\u001f]/.test(id);
+async function start(request, env, c, h) {
+  const b = await request.json().catch(() => ({}));
+  const claims = await h.verify(env, c, b.idToken);
+  if (!claims) return h.json(c, 401, { error: "unauthorized" });
+  const folder = KIND_FOLDER[b.kind];
+  const type = String(b.mime || "").split(";")[0].trim().toLowerCase();
+  if (!folder || !ID_RE.test(b.id || "") || !MEDIA_TYPES[type]) return h.json(c, 400, { error: "bad_request" });
+  const key = `legends/${folder}/${claims.sub}/${b.id}.${MEDIA_TYPES[type]}`;
+  try {
+    const up = await env.BUCKET.createMultipartUpload(key, {
+      httpMetadata: { contentType: type },
+      customMetadata: { uploaderUid: claims.sub, app: "legends", kind: b.kind }
+    });
+    return h.json(c, 200, { key, uploadId: up.uploadId, partSize: partSizeOf(env, h) });
+  } catch (e) {
+    return r2Error(c, h, e);
+  }
+}
+async function part(request, env, c, h) {
+  const q = new URL(request.url).searchParams;
+  const token = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  const { err } = await ownKey(env, c, h, q.get("key"), token);
+  if (err) return err;
+  const n = Number(q.get("part")), uploadId = q.get("uploadId");
+  if (!Number.isInteger(n) || n < 1 || n > 1e4 || !validUploadId(uploadId)) return h.json(c, 400, { error: "bad_request" });
+  if (Number(request.headers.get("Content-Length") || 0) > MAX_PART) return h.json(c, 413, { error: "too_large" });
+  const body = await request.arrayBuffer();
+  if (!body.byteLength || body.byteLength > MAX_PART) return h.json(c, body.byteLength ? 413 : 400, { error: body.byteLength ? "too_large" : "empty_part" });
+  try {
+    const r = await env.BUCKET.resumeMultipartUpload(q.get("key"), uploadId).uploadPart(n, body);
+    return h.json(c, 200, { partNumber: r.partNumber, etag: r.etag });
+  } catch (e) {
+    return r2Error(c, h, e);
+  }
+}
+async function complete(request, env, c, h) {
+  const b = await request.json().catch(() => ({}));
+  const { err } = await ownKey(env, c, h, b.key, b.idToken);
+  if (err) return err;
+  const parts = Array.isArray(b.parts) ? b.parts : [];
+  const okParts = parts.length >= 1 && parts.length <= 1e4 && parts.every((p) => p && Number.isInteger(p.partNumber) && p.partNumber >= 1 && p.partNumber <= 1e4 && typeof p.etag === "string" && p.etag.length <= 200);
+  if (!validUploadId(b.uploadId) || !okParts) return h.json(c, 400, { error: "bad_request" });
+  try {
+    const obj = await env.BUCKET.resumeMultipartUpload(b.key, b.uploadId).complete(parts.map((p) => ({ partNumber: p.partNumber, etag: p.etag })).sort((x, y) => x.partNumber - y.partNumber));
+    return h.json(c, 200, { ok: true, key: b.key, size: obj?.size ?? null });
+  } catch (e) {
+    return r2Error(c, h, e);
+  }
+}
+async function abort(request, env, c, h) {
+  const b = await request.json().catch(() => ({}));
+  const { err } = await ownKey(env, c, h, b.key, b.idToken);
+  if (err) return err;
+  if (!validUploadId(b.uploadId)) return h.json(c, 400, { error: "bad_request" });
+  try {
+    await env.BUCKET.resumeMultipartUpload(b.key, b.uploadId).abort();
+  } catch (e) {
+    console.warn("[legends/media] abort", e.message);
+  }
+  return h.json(c, 200, { ok: true });
+}
+async function readVideo(env, c, h, id, idToken) {
+  try {
+    return await h.getAsUser(env, c, `videos/${id}`, idToken);
+  } catch (e) {
+    if (e.status === 403) return "denied";
+    throw e;
+  }
+}
+async function link(request, env, c, h) {
+  const b = await request.json().catch(() => ({}));
+  if (!await h.verify(env, c, b.idToken)) return h.json(c, 401, { error: "unauthorized" });
+  if (!ID_RE.test(b.id || "")) return h.json(c, 400, { error: "bad_request" });
+  const v = await readVideo(env, c, h, b.id, b.idToken);
+  if (v === "denied") return h.json(c, 403, { error: "private", message: "This video is private." });
+  const p = v && typeof v.r2Key === "string" ? parseMediaKey(v.r2Key) : null;
+  if (!p || p.id !== b.id || p.uid !== v.creatorId) return h.json(c, 404, { error: "not_found" });
+  const exp = Math.floor(Date.now() / 1e3) + LINK_TTL;
+  const sig = await signLink(env, h, v.r2Key, exp);
+  if (!sig) return h.json(c, 503, { error: "signing_unavailable", message: "Private videos need MEDIA_URL_SECRET or WAVE_SA_PRIVATE_KEY on the Worker." });
+  return h.json(c, 200, { url: `${new URL(request.url).origin}/${v.r2Key}?exp=${exp}&sig=${sig}`, exp });
+}
+async function remove(request, env, c, h) {
+  const b = await request.json().catch(() => ({}));
+  const claims = await h.verify(env, c, b.idToken);
+  if (!claims) return h.json(c, 401, { error: "unauthorized" });
+  if (!ID_RE.test(b.id || "")) return h.json(c, 400, { error: "bad_request" });
+  const v = await readVideo(env, c, h, b.id, b.idToken);
+  if (v === "denied") return h.json(c, 403, { error: "forbidden" });
+  if (!v) return h.json(c, 404, { error: "not_found" });
+  const uid = claims.sub;
+  const mayDelete = v.creatorId === uid || v.kind === "clip" && v.clip?.hostId === uid;
+  if (!mayDelete) return h.json(c, 403, { error: "forbidden", message: "Only the creator (or, for a clip, the host of the live) can delete this." });
+  const p = typeof v.r2Key === "string" ? parseMediaKey(v.r2Key) : null;
+  if (p && p.uid === v.creatorId && p.id === b.id) {
+    if (v.replay?.upload?.id) {
+      try {
+        await env.BUCKET.resumeMultipartUpload(v.r2Key, v.replay.upload.id).abort();
+      } catch {
+      }
+    }
+    await env.BUCKET.delete(v.r2Key);
+    publicCache.delete(v.r2Key);
+  }
+  try {
+    await h.fs(env, c, "DELETE", `${h.dbRoot(env, c)}/videos/${b.id}`, null, b.idToken);
+  } catch (e) {
+    return h.json(c, e.status === 403 ? 403 : 502, { error: "delete_failed", message: "The video file was removed but its post could not be deleted." });
+  }
+  return h.json(c, 200, { ok: true });
+}
+var ROUTES = { start, part, complete, abort, url: link, delete: remove };
+async function handleMedia(request, env, c, h) {
+  const m = /^\/legends\/media\/([a-z]+)$/.exec(new URL(request.url).pathname);
+  if (!m) return null;
+  const route = ROUTES[m[1]];
+  if (!route) return h.json(c, 404, { error: "not_found" });
+  if (!env.BUCKET) return h.json(c, 503, { error: "not_configured", message: "R2 bucket binding BUCKET is missing on the Worker." });
+  return route(request, env, c, h);
+}
 
 // legends/worker/legends-api.js
 var json = (c, status, body) => new Response(JSON.stringify(body), {
@@ -466,6 +668,8 @@ async function handleIce(request, env, c) {
     return json(c, 200, { iceServers: STUN_SERVERS, turn: false });
   }
 }
+var MEDIA_HELPERS = { json, verify, getAsUser, fs, dbRoot, apiBase, decFields, isEmu };
+var checkMediaAccess2 = (request, env, key, c) => checkMediaAccess(request, env, key, c, MEDIA_HELPERS);
 async function handleLegends(request, env, c) {
   const path = new URL(request.url).pathname;
   if (!path.startsWith("/legends/")) return null;
@@ -476,6 +680,7 @@ async function handleLegends(request, env, c) {
     if (path === "/legends/live/moderate") return await handleModerate(request, env, c);
     if (path === "/legends/upload") return await handleUpload(request, env, c);
     if (path === "/legends/ice") return await handleIce(request, env, c);
+    if (path.startsWith("/legends/media/")) return await handleMedia(request, env, c, MEDIA_HELPERS);
   } catch (e) {
     console.error("[legends]", path, e.message, e.detail || "");
     return json(c, e.status === 500 ? 500 : 502, { error: "server_error", message: e.message });
@@ -513,7 +718,9 @@ function corsHeaders(origin) {
   return {
     "Access-Control-Allow-Origin": allowed,
     "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-User-UID, Upload-Offset, Upload-Length, Tus-Resumable",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-User-UID, Upload-Offset, Upload-Length, Tus-Resumable, Range",
+    // Content-Range lets the app read a byte range of a video (clip cutting, seeking).
+    "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges, ETag",
     "Access-Control-Max-Age": "86400",
     "Vary": "Origin"
   };
@@ -842,6 +1049,7 @@ async function handleMpuPresign(request, env, cors, sec) {
   const key = (body.key || "").replace(/\.\./g, "");
   const r2UploadId = body.r2UploadId || "";
   const partNumber = parseInt(body.partNumber || "0", 10);
+  if (isLegendsMediaKey(key)) return legendsMediaOnly(cors, sec);
   if (!key || !r2UploadId || partNumber < 1 || partNumber > 1e4) {
     return new Response(JSON.stringify({ error: "key, r2UploadId, and partNumber (1\u201310000) are required" }), {
       status: 400,
@@ -914,6 +1122,13 @@ async function handleMpuPresign(request, env, cors, sec) {
     headers: mergeHeaders(cors, sec, { "Content-Type": "application/json" })
   });
 }
+var isLegendsMediaKey = (key) => /^legends\//.test(key || "");
+function legendsMediaOnly(cors, sec) {
+  return new Response(JSON.stringify({ error: "Use /legends/media/* for LEGENDS uploads" }), {
+    status: 403,
+    headers: mergeHeaders(cors, sec, { "Content-Type": "application/json" })
+  });
+}
 async function handleMpuPart(request, env, cors, sec) {
   if (request.method !== "POST") {
     return new Response(JSON.stringify({ error: "Method not allowed" }), {
@@ -925,6 +1140,7 @@ async function handleMpuPart(request, env, cors, sec) {
   const key = decodeURIComponent(url.searchParams.get("key") || "").replace(/\.\./g, "");
   const r2UploadId = url.searchParams.get("r2UploadId") || "";
   const partNumber = parseInt(url.searchParams.get("partNumber") || "0", 10);
+  if (isLegendsMediaKey(key)) return legendsMediaOnly(cors, sec);
   if (!key || !r2UploadId || partNumber < 1 || partNumber > 1e4) {
     return new Response(JSON.stringify({ error: "key, r2UploadId, and partNumber (1-10000) are required" }), {
       status: 400,
@@ -971,6 +1187,7 @@ async function handleMpuComplete(request, env, cors, sec) {
   const key = (body.key || "").replace(/\.\./g, "");
   const r2UploadId = body.r2UploadId || "";
   const parts = body.parts;
+  if (isLegendsMediaKey(key)) return legendsMediaOnly(cors, sec);
   if (!key || !r2UploadId || !Array.isArray(parts) || parts.length === 0) {
     return new Response(JSON.stringify({ error: "key, r2UploadId, and parts[] are required" }), {
       status: 400,
@@ -1011,6 +1228,7 @@ async function handleMpuAbort(request, env, cors, sec) {
   }
   const key = (body.key || "").replace(/\.\./g, "");
   const r2UploadId = body.r2UploadId || "";
+  if (isLegendsMediaKey(key)) return legendsMediaOnly(cors, sec);
   if (!key || !r2UploadId) {
     return new Response(JSON.stringify({ error: "key and r2UploadId are required" }), {
       status: 400,
@@ -1118,6 +1336,7 @@ async function handleUploadComplete(request, env, cors, sec) {
   const fileName = fd.get("fileName") || "upload";
   let fileType = fd.get("fileType") || "application/octet-stream";
   const fileSize = parseInt(fd.get("fileSize") || "0", 10);
+  if (isLegendsMediaKey(finalKey)) return legendsMediaOnly(cors, sec);
   if (!uploadId || !finalKey || !userUid || totalChunks < 1) {
     return new Response(JSON.stringify({ error: "uploadId, key, uid, and totalChunks are required" }), {
       status: 400,
@@ -1172,9 +1391,9 @@ async function handleUploadComplete(request, env, cors, sec) {
   const totalBytes = parts.reduce((s, b) => s + b.byteLength, 0);
   const assembled = new Uint8Array(totalBytes);
   let offset = 0;
-  for (const part of parts) {
-    assembled.set(new Uint8Array(part), offset);
-    offset += part.byteLength;
+  for (const part2 of parts) {
+    assembled.set(new Uint8Array(part2), offset);
+    offset += part2.byteLength;
   }
   const cleanMime = fileType.split(";")[0].trim();
   try {
@@ -1876,6 +2095,28 @@ async function _mintFirebaseCustomToken(serviceAccountEmail, privateKeyPem, uid,
   );
   return `${sigInput}.${b64url(sigBuffer)}`;
 }
+function parseRange(header) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec((header || "").trim());
+  if (!m || m[1] === "" && m[2] === "") return null;
+  if (m[1] === "") return { suffix: Number(m[2]) };
+  const offset = Number(m[1]);
+  if (m[2] === "") return { offset };
+  const last = Number(m[2]);
+  return last < offset ? null : { offset, length: last - offset + 1 };
+}
+function rangeSpan(range, size) {
+  if (range.suffix != null) return range.suffix > 0 && size > 0 ? { start: Math.max(0, size - range.suffix), end: size - 1 } : null;
+  if (range.offset >= size) return null;
+  return { start: range.offset, end: range.length != null ? Math.min(size - 1, range.offset + range.length - 1) : size - 1 };
+}
+async function getObject(env, key, range) {
+  if (!range) return env.BUCKET.get(key);
+  const head = await env.BUCKET.head(key);
+  if (!head) return null;
+  const span = rangeSpan(range, head.size);
+  if (!span) return head;
+  return env.BUCKET.get(key, { range: { offset: span.start, length: span.end - span.start + 1 } });
+}
 function legendsCtx(cors, sec) {
   return { cors, sec, projectId: WAVE_PROJECT_ID, verifyIdToken: verifyFirebaseIdToken, signLiveKitJwt };
 }
@@ -2046,7 +2287,7 @@ var wave_worker_default = {
         });
       }
     }
-    if (request.method === "GET") {
+    if (request.method === "GET" || request.method === "HEAD") {
       const key2 = url.pathname.slice(1);
       if (!key2) {
         return new Response("Shadow Nexus Wave Worker \u2014 OK \u26A1", {
@@ -2055,20 +2296,36 @@ var wave_worker_default = {
         });
       }
       try {
-        const obj = await env.BUCKET.get(key2);
+        const isProtected = isProtectedMediaKey(key2);
+        if (isProtected) {
+          const refused = await checkMediaAccess2(request, env, key2, legendsCtx(cors, sec));
+          if (refused) return refused;
+        }
+        const range = request.method === "GET" ? parseRange(request.headers.get("Range")) : null;
+        const obj = request.method === "HEAD" ? await env.BUCKET.head(key2) : await getObject(env, key2, range);
         if (!obj) {
           return new Response("Not found", {
             status: 404,
             headers: mergeHeaders(cors, sec)
           });
         }
+        const span = range ? rangeSpan(range, obj.size) : null;
+        if (range && !span) {
+          return new Response(null, { status: 416, headers: mergeHeaders(cors, sec, { "Content-Range": `bytes */${obj.size}` }) });
+        }
         const headers = new Headers(mergeHeaders(cors, sec));
         headers.set("Content-Type", obj.httpMetadata?.contentType || "application/octet-stream");
-        headers.set("Cache-Control", "public, max-age=31536000, immutable");
+        headers.set("Cache-Control", isProtected ? "private, max-age=600" : "public, max-age=31536000, immutable");
         headers.set("Accept-Ranges", "bytes");
         if (obj.httpEtag) headers.set("ETag", obj.httpEtag);
         headers.set("X-Robots-Tag", "noindex, nofollow");
-        return new Response(obj.body, { status: 200, headers });
+        if (span) {
+          headers.set("Content-Range", `bytes ${span.start}-${span.end}/${obj.size}`);
+          headers.set("Content-Length", String(span.end - span.start + 1));
+          return new Response(obj.body, { status: 206, headers });
+        }
+        if (Number.isFinite(obj.size)) headers.set("Content-Length", String(obj.size));
+        return new Response(request.method === "HEAD" ? null : obj.body, { status: 200, headers });
       } catch (e) {
         return new Response(JSON.stringify({ error: "Fetch error: " + e.message }), {
           status: 500,

@@ -10,6 +10,7 @@ import { watchMyGraph } from './services/social.js';
 import { watchUnreadCount } from './services/notifications.js';
 import { watchUnreadMessages } from './services/messages.js';
 import { EMULATOR } from './core/config.js';
+import { toast } from './ui/toast.js';
 
 /* ── Routes (lazy-loaded views) ── */
 const v = name => () => import(`./views/${name}.js`);
@@ -33,6 +34,11 @@ route('/search', v('search'), { nav: 'home' });
 route('/messages', v('messages'), { nav: null });
 route('/messages/:uid', v('chat'), { nav: null });
 route('/notifications', v('notifications'), { nav: null });
+// Live replays & clips
+route('/replay/:id', v('replay'), { nav: 'live' });
+route('/clip/:id', v('clip-editor'), { nav: 'live' });
+route('/moments', v('moments'), { nav: 'live', immersive: true });
+route('/replays', v('replay-manager'), { nav: 'legend' });
 
 /* ── Shell ── */
 const NAV = [
@@ -66,11 +72,11 @@ setGuard((r, path) => {
 });
 document.addEventListener('legends:route', e => {
   const r = e.detail.pattern;
-  const opts = { bare: ['/auth', '/auth/:mode', '/onboarding', '/go-live', '/live/:hostUid'].includes(r), immersive: r === '/home' };
+  const opts = { bare: ['/auth', '/auth/:mode', '/onboarding', '/go-live', '/live/:hostUid'].includes(r), immersive: r === '/home' || r === '/moments' };
   topbar.classList.toggle('hidden', opts.bare);
   nav.classList.toggle('hidden', ['/auth', '/auth/:mode', '/onboarding'].includes(r));
   app.dataset.immersive = opts.immersive ? '1' : '0';
-  const active = r.startsWith('/live') ? 'live' : r.startsWith('/legend') || ['/edit-profile', '/settings', '/insights'].includes(r) ? 'legend'
+  const active = r.startsWith('/live') || ['/replay/:id', '/clip/:id', '/moments'].includes(r) ? 'live' : r.startsWith('/legend') || ['/edit-profile', '/settings', '/insights', '/replays'].includes(r) ? 'legend'
     : r.startsWith('/create') || r === '/go-live' ? 'create' : ['/home', '/post/:id', '/search'].includes(r) ? 'home' : null;
   nav.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.nav === active));
   topbar.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('on', r.startsWith('/' + b.dataset.nav)));
@@ -92,6 +98,22 @@ store.subscribe(s => {
   const a = watchUnreadCount(uid, n => { store.set({ unread: { ...store.get().unread, notifications: n } }); setBadge('notifBadge', n); });
   const b = watchUnreadMessages(uid, n => { store.set({ unread: { ...store.get().unread, messages: n } }); setBadge('msgBadge', n); });
   stopBadges = () => { a(); b(); };
+});
+
+/* ── Live replays: background saving, and replays left unfinished by a crash or closed tab ── */
+let replayUid = null;
+store.subscribe(s => {
+  const uid = s.user && s.profile ? s.user.uid : null;
+  if (uid === replayUid) return;
+  replayUid = uid;
+  if (!uid) return;
+  import('./ui/replay-ui.js').then(m => { if (!document.querySelector('[data-replay-saving]')) m.mountSavingIndicator(); }).catch(() => {});
+  // A moment after start-up, so it never slows the first screen down.
+  setTimeout(() => import('./services/replay-recorder.js').then(R => R.recoverReplays({
+    onSaved: n => toast(n === 1 ? 'The replay of your last live was saved (only you can see it). Open it from your Legend File.' : `${n} replays of your lives were saved (only you can see them).`,
+      { type: 'success', ms: 7000, action: { label: 'Open', onClick: () => navigate(`/legend/${uid}?tab=replays`) } }),
+    onFailed: () => toast('A replay of an earlier live couldn\'t be saved.', { type: 'error', ms: 6000 }),
+  })).catch(e => console.warn('[replay] recovery', e.message)), 2500);
 });
 
 /* ── Boot: wait for the first auth answer, then route ── */

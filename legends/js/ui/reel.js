@@ -13,6 +13,7 @@ import { openComments } from './comments-ui.js';
 import { openGiftPanel } from './gifts-ui.js';
 import { postMenu, sharePost } from './post-actions.js';
 import { recordView } from '../services/posts.js';
+import { clipCredit } from './replay-ui.js';
 
 let Hls = null;
 const sound = { muted: true };
@@ -101,6 +102,7 @@ export function createReel(post, { onDeleted } = {}) {
   stage.appendChild(h('div.reel-info',
     h('div.reel-creator', { onclick: () => navigate(`/legend/${post.creatorId}`) }, `@${post.creatorUsername || post.creatorName}`,
       post.dailyFlames ? h('span.daily-flame-chip', raw(icon('flame', 12)), `${post.dailyFlames} Daily`) : null),
+    clipCredit(post),
     post.mediaType !== 'text' ? captionNode(post.caption) : null,
     h('div.reel-meta', h('span', timeAgo(post.createdAt)), post.views ? h('span', `${fmtNum(post.views)} views`) : null,
       post.visibility === 'followers' ? h('span.row.gap-sm', raw(icon('lock', 12)), 'Legends only') : null, post.topic ? h('span', post.topic) : null)));
@@ -149,7 +151,13 @@ export function createReel(post, { onDeleted } = {}) {
   async function attachSrc() {
     if (!video || srcAttached || !post.videoUrl) return;
     srcAttached = true;
-    const src = safeUrl(post.videoUrl);
+    let src = safeUrl(post.videoUrl);
+    // Clips and replays that aren't public play through a short-lived signed link.
+    if (post.kind !== 'post' && !(post.status === 'published' && post.visibility === 'public')) {
+      try { const { playableUrl } = await import('../services/replays.js'); src = safeUrl(await playableUrl(post)); }
+      catch (e) { console.warn('[reel] signed link', e.message); }
+      if (!srcAttached) return; // released meanwhile
+    }
     const isHls = /\.m3u8|cloudflarestream\.com/.test(src);
     if (isHls && !video.canPlayType('application/vnd.apple.mpegurl')) {
       Hls = Hls || (await import('../../vendor/hls.light.min.mjs')).default;

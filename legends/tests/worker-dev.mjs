@@ -1,7 +1,10 @@
 /**
  * worker-dev.mjs — run wave-worker.js locally under Node for emulator testing.
  *   node legends/tests/worker-dev.mjs   (port 8787)
- * Uses the Firestore emulator (LEGENDS_EMULATOR=1) and a local `livekit-server --dev`.
+ * Uses the Firestore emulator (LEGENDS_EMULATOR=1) and an in-memory R2 bucket (r2-memory.mjs).
+ * Replay/clip uploads use MEDIA_PART_SIZE-byte parts (default 256 KiB, so a short test live
+ * spans many parts); the bucket enforces that size as R2 enforces its 5 MiB minimum.
+ * GET /__test/r2 lists the bucket (objects and unfinished uploads), for tests.
  * Testing only — never used in production.
  */
 import http from 'node:http';
@@ -9,6 +12,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs';
+import { createMemoryBucket } from './r2-memory.mjs';
 
 // esbuild comes from TOOLS_DIR (the test tooling folder) when it isn't installed in the repo.
 const { build } = await import(process.env.TOOLS_DIR ? pathToFileURL(path.join(process.env.TOOLS_DIR, 'node_modules/esbuild/lib/main.js')).href : 'esbuild');
@@ -17,23 +21,12 @@ const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lgw-')), 'worker.mj
 await build({ entryPoints: [path.join(repo, 'wave-worker.js')], bundle: true, format: 'esm', platform: 'neutral', outfile: out, logLevel: 'warning' });
 const worker = (await import(pathToFileURL(out).href)).default;
 
-// In-memory stand-in for the R2 binding (put/get/delete only — what the Legends paths use).
-const objects = new Map();
-const BUCKET = {
-  async put(key, value, opts = {}) {
-    const buf = value instanceof ArrayBuffer ? Buffer.from(value) : Buffer.from(await new Response(value).arrayBuffer());
-    objects.set(key, { buf, httpMetadata: opts.httpMetadata || {}, customMetadata: opts.customMetadata || {} });
-    return { key, size: buf.length };
-  },
-  async get(key) {
-    const o = objects.get(key); if (!o) return null;
-    return { body: new Blob([o.buf]).stream(), size: o.buf.length, httpMetadata: o.httpMetadata, customMetadata: o.customMetadata, httpEtag: `"${o.buf.length}"` };
-  },
-  async delete(key) { objects.delete(key); },
-};
+const MEDIA_PART_SIZE = Number(process.env.MEDIA_PART_SIZE || 256 * 1024);
+const BUCKET = createMemoryBucket({ minPartSize: MEDIA_PART_SIZE });
 
 const env = {
   BUCKET,
+  MEDIA_PART_SIZE: String(MEDIA_PART_SIZE),
   LEGENDS_EMULATOR: '1',
   FIRESTORE_EMULATOR_HOST: process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080',
   LIVEKIT_API_KEY: process.env.LIVEKIT_API_KEY || 'devkey',
@@ -42,6 +35,12 @@ const env = {
 };
 const port = Number(process.env.PORT || 8787);
 http.createServer(async (req, res) => {
+  if (req.url === '/__test/r2') {
+    const objects = [...BUCKET.objects].map(([key, o]) => ({ key, size: o.bytes.length, type: o.httpMetadata.contentType || '', meta: o.customMetadata }));
+    const uploads = [...BUCKET.uploads].map(([id, u]) => ({ id, key: u.key, parts: [...u.parts.keys()] }));
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ objects, uploads }));
+  }
   const chunks = []; for await (const c of req) chunks.push(c);
   const body = chunks.length ? Buffer.concat(chunks) : undefined;
   const request = new Request(`http://127.0.0.1:${port}${req.url}`, {

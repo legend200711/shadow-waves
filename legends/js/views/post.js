@@ -9,6 +9,7 @@ export async function render(root, { params }) {
   root.append(loader());
   let post = null;
   try { post = await getPost(params.id); } catch (e) { console.warn(e); }
+  if (post?.kind === 'replay') { navigate(`/replay/${post.id}`, { replace: true }); return; }
   mount(root);
   if (!post) {
     root.append(h('div.page', pageHeader('Post', { back: true }), empty({ icon: 'video', title: 'Post unavailable', text: 'It may have been deleted, or it\'s only visible to the creator\'s Legends.', action: h('button.btn', { onclick: () => navigate('/home') }, 'Go home') })));

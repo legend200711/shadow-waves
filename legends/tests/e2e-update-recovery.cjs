@@ -35,6 +35,11 @@ const NEWER_SCREEN = "import { addedInANewerVersion } from '../services/notifica
   await host.page.click('[data-end-live]');
   await host.page.click('[data-confirm]');
   await host.page.waitForFunction(() => location.hash.startsWith('#/legend'), null, { timeout: 10000 });
+  // Lives are recorded by default now: answer the "save your replay" sheet that opens after ending.
+  if (await until(() => host.page.$('[data-replay-save]'), 8000)) {
+    await host.page.click('[data-replay-save]');
+    await until(async () => !(await host.page.$('.scrim.open')), 8000);
+  }
 
   // 2. If a screen still can't load right after that reload, say so instead of reloading again.
   await host.page.route('**/legends/js/views/insights.js*', route => route.fulfill({ status: 200, contentType: 'application/javascript', body: NEWER_SCREEN }));

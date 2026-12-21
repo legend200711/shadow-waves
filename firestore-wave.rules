@@ -412,10 +412,14 @@ service cloud.firestore {
     //
     //   /videos/{videoId}
     //   status values: uploading | processing | published | failed | cancelled
+    //   LEGENDS live replays (kind 'replay': recording | processing | published | failed) and
+    //   clips cut from them (kind 'clip': published | pending | rejected) live here too; posts
+    //   have no kind. See newVideoOk / ownerVideoUpdateOk / clipReviewOk below.
 
     match /videos/{videoId} {
       allow read: if isOwner(resource.data.creatorId)
         || isModerator()
+        || isClipHost()
         || (resource.data.status == 'published'
             && (resource.data.visibility == 'public'
                 || (resource.data.visibility == 'followers'
@@ -424,16 +428,20 @@ service cloud.firestore {
                         || request.auth.uid in get(/databases/$(database)/documents/users/$(resource.data.creatorId)).data.get('followers', [])))));
 
       allow create: if isSignedIn()
-        && request.resource.data.creatorId == request.auth.uid;
+        && request.resource.data.creatorId == request.auth.uid
+        && newVideoOk(videoId);
 
       // Owners edit their post (but not its engagement counters); everyone
       // else may only move counters in lock-step with the matching docs.
+      // The host of a live reviews the clips cut from its replay.
       allow update: if (isOwner(resource.data.creatorId)
-          && numDelta('flames') == 0 && numDelta('dailyFlames') == 0 && numDelta('giftCoins') == 0)
+          && numDelta('flames') == 0 && numDelta('dailyFlames') == 0 && numDelta('giftCoins') == 0
+          && ownerVideoUpdateOk())
         || isModerator()
+        || clipReviewOk()
         || (isSignedIn() && resource.data.status == 'published' && engagementOk(videoId));
 
-      allow delete: if isOwner(resource.data.creatorId) || isFounder();
+      allow delete: if isOwner(resource.data.creatorId) || isFounder() || isClipHost();
 
       // /videos/{videoId}/comments/{commentId}
       match /comments/{commentId} {
@@ -447,6 +455,78 @@ service cloud.firestore {
               || get(/databases/$(database)/documents/videos/$(videoId)).data.creatorId == request.auth.uid
               || isModerator());
       }
+    }
+
+    // ── LEGENDS live replays and clips (videos with kind 'replay' / 'clip') ──
+    // Files: legends/replays/{uid}/{videoId}.webm|mp4 and legends/clips/{uid}/{videoId}.webm|mp4
+    // (the Worker only serves them to those allowed to read the video document).
+    function isClipHost() {
+      return isSignedIn() && resource.data.kind == 'clip' && resource.data.clip.hostId == request.auth.uid;
+    }
+    function mediaKeyOk(folder, videoId, key) {
+      let base = 'legends/' + folder + '/' + request.auth.uid + '/' + videoId;
+      return key == base + '.webm' || key == base + '.mp4';
+    }
+    function newVideoOk(videoId) {
+      let d = request.resource.data;
+      let kind = d.get('kind', 'post');
+      return kind == 'post' ? !('clip' in d) && !('replay' in d)
+        : kind == 'replay' ? newReplayOk(videoId, d)
+        : kind == 'clip' && newClipOk(videoId, d);
+    }
+    function newReplayOk(videoId, d) {
+      return d.mediaType == 'video'
+        && d.status in ['recording', 'processing', 'published', 'failed']
+        && d.visibility in ['public', 'followers', 'private']
+        && mediaKeyOk('replays', videoId, d.r2Key)
+        && !('clip' in d)
+        && d.replay is map
+        && d.replay.get('clipPolicy', 'off') in ['off', 'approval', 'open'];
+    }
+    // A clip of a replay: its creator may always clip it; anyone else only a published, public
+    // replay whose creator allows clips ('open': published at once, 'approval': pending), and
+    // not when the creator has blocked them. Up to 10 minutes long.
+    function newClipOk(videoId, d) {
+      let r = get(/databases/$(database)/documents/videos/$(d.clip.replayId)).data;
+      let me = request.auth.uid;
+      let policy = r.replay.get('clipPolicy', 'off');
+      return d.mediaType == 'video'
+        && mediaKeyOk('clips', videoId, d.r2Key)
+        && !('replay' in d)
+        && d.clip is map
+        && d.clip.start is number && d.clip.end is number
+        && d.clip.start >= 0 && d.clip.end > d.clip.start && d.clip.end - d.clip.start <= 601
+        && r.kind == 'replay'
+        && d.clip.hostId == r.creatorId
+        && (me == r.creatorId
+          ? d.status == 'published' && d.visibility in ['public', 'followers', 'private']
+          : r.status == 'published' && r.visibility == 'public' && d.visibility == 'public'
+            && !exists(/databases/$(database)/documents/waveBlocks/$(r.creatorId + '_' + me))
+            && ((policy == 'open' && d.status == 'published') || (policy == 'approval' && d.status == 'pending')));
+    }
+    // What a creator may change on their own video: never its kind, owner or clip source; a
+    // replay keeps its file and valid settings; a clip of someone else's live can't approve itself.
+    function ownerVideoUpdateOk() {
+      let o = resource.data;
+      let d = request.resource.data;
+      let keys = changed();
+      let kind = o.get('kind', 'post');
+      return !keys.hasAny(['kind', 'creatorId', 'clip'])
+        && (kind == 'replay' || !keys.hasAny(['replay']))
+        && (kind == 'post' || !keys.hasAny(['r2Key']))
+        && (kind != 'replay' || (d.status in ['recording', 'processing', 'published', 'failed']
+            && d.visibility in ['public', 'followers', 'private']
+            && d.replay is map && d.replay.get('clipPolicy', 'off') in ['off', 'approval', 'open']))
+        && (kind != 'clip' || (o.clip.hostId == request.auth.uid
+            ? d.status == 'published'
+            : !keys.hasAny(['status', 'visibility'])));
+    }
+    // The host approves, rejects or takes down a clip cut from their live.
+    function clipReviewOk() {
+      return isClipHost()
+        && changed().hasOnly(['status', 'reviewedAt', 'updatedAt'])
+        && resource.data.status in ['pending', 'published', 'rejected']
+        && request.resource.data.status in ['published', 'rejected'];
     }
 
     // Engagement counter rules for posts (LEGENDS).

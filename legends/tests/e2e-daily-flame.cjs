@@ -205,6 +205,11 @@ const shot = (page, name) => page.screenshot({ path: `${OUT}/${name}.png` }).cat
   await host.page.click('[data-end-live]');
   await host.page.click('[data-confirm]');
   await host.page.waitForFunction(() => location.hash.startsWith('#/legend'), null, { timeout: 10000 });
+  // Lives are recorded by default now: answer the "save your replay" sheet that opens after ending.
+  if (await until(() => host.page.$('[data-replay-save]'), 8000)) {
+    await host.page.click('[data-replay-save]');
+    await until(async () => !(await host.page.$('.scrim.open')), 8000);
+  }
   await H.go(host.page, '/insights?tab=dailyflame');
   ok(await until(async () => (await host.page.textContent('[data-df-stat="members"]'))?.includes('2')), 'Insights → Daily Flame: 2 members');
   ok(await until(async () => (await host.page.textContent('[data-df-stat="top"]'))?.includes('Lv 10')), 'Insights → Daily Flame: highest level 10');

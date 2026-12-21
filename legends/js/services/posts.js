@@ -1,6 +1,7 @@
 /**
  * posts.js — posts are stored in the existing `videos` collection so classic
  * Wave uploads appear in Legends.  mediaType: 'video' | 'photo' | 'text'.
+ * kind: 'post' (default), 'replay' (a saved live) or 'clip' (cut from a replay) — see replays.js.
  */
 import { db } from '../core/firebase.js';
 import {
@@ -39,6 +40,23 @@ export function normalizePost(id, d = {}) {
     width: d.width || 0, height: d.height || 0,
     duration: d.duration || 0,
     createdAt: d.createdAt || null,
+    // Live replays and clips (replays.js)
+    kind: d.kind === 'replay' || d.kind === 'clip' ? d.kind : 'post',
+    moment: d.moment || '',
+    r2Key: d.r2Key || '',
+    size: d.size || 0,
+    mimeType: d.mimeType || '',
+    replay: d.kind === 'replay' ? {
+      clipPolicy: d.replay?.clipPolicy || 'off',
+      liveStartedAt: d.replay?.liveStartedAt || null, liveEndedAt: d.replay?.liveEndedAt || null,
+      cohosts: d.replay?.cohosts || [], uploading: !!d.replay?.upload,
+    } : null,
+    clip: d.kind === 'clip' ? {
+      replayId: d.clip?.replayId || '', hostId: d.clip?.hostId || '', hostName: d.clip?.hostName || 'Legend',
+      hostUsername: d.clip?.hostUsername || '', hostAvatar: d.clip?.hostAvatar || '',
+      start: d.clip?.start || 0, end: d.clip?.end || 0, highlight: !!d.clip?.highlight,
+    } : null,
+    reviewedAt: d.reviewedAt || null,
   };
 }
 /** Total "flame power" shown on posts: a Daily Flame is worth 10. */
@@ -65,7 +83,8 @@ export async function feedPage(mode, cursor = null, topic = null) {
   const { docs, last } = await getDocsIndexed(`Feed (${mode}${topic ? ', topic' : ''})`,
     query(base, ...filters, orderBy(sort, 'desc'), ...page), query(base, ...filters, ...page), desc(sort, { missingFirst: sort !== 'views' }));
   return {
-    posts: docs.map(d => normalizePost(d.id, d.data())).filter(visible),
+    // Full live replays live in Live Feed → Replays and on Legend Files; clips show here like any video.
+    posts: docs.map(d => normalizePost(d.id, d.data())).filter(p => visible(p) && p.kind !== 'replay'),
     cursor: last,
     done: docs.length < APP.feedPageSize,
   };
@@ -151,6 +170,13 @@ export async function updatePost(id, patch) {
 
 export async function deletePost(post) {
   const uid = store.get().user?.uid;
+  // Replays and clips: the Worker removes the video file and the post (a clip's creator, or the
+  // host of the live it was cut from). They never counted towards postCount.
+  if (post.kind === 'replay' || post.kind === 'clip') {
+    if (!uid || (post.creatorId !== uid && post.clip?.hostId !== uid)) throw new Error('You can only delete your own videos.');
+    const { deleteMedia } = await import('./replays.js');
+    return deleteMedia(post);
+  }
   if (!uid || post.creatorId !== uid) throw new Error('You can only delete your own posts.');
   await deleteDoc(doc(db, COL.posts, post.id));
   await updateDoc(doc(db, COL.users, uid), { postCount: increment(-1) }).catch(() => {});

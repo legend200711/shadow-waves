@@ -27,15 +27,18 @@ export function mountBattle(container, { battleId, hostUid, me, isHost, getParti
   let oppStage = null, oppParts = [], oppUid = null, oppNote = '';
   let finalizing = false, unlinkTimer = null, endedSeenAt = 0;
   const audioEls = new Map();
-  const ctl = { id: battleId, get active() { return active; }, refresh: () => paintSides(), destroy };
+  const ctl = { id: battleId, get active() { return active; }, refresh: () => paintSides(), destroy,
+    // The opponent's audio, for the host's live replay recording.
+    audioTracks: () => oppParts.filter(p => !p.isLocal && p.audio?.mediaStreamTrack).map(p => p.audio.mediaStreamTrack) };
 
   /* ── DOM ── */
   const sideL = h('div.side.a', { 'data-side': 'left' });
   const sideR = h('div.side.b', { 'data-side': 'right' });
-  const split = h('div.battle-split', { 'data-battle': battleId }, sideL, sideR, h('div.vs', 'VS'));
-  const barA = h('div.bb-a', '0'), barB = h('div.bb-b', '0'), spark = h('div.bb-spark');
-  const timer = h('div.battle-timer', { 'data-battle-timer': '1' }, '--:--');
-  const nameL = h('span.pill.pill-dark'), nameR = h('span.pill.pill-dark');
+  // data-rec: drawn into the host's live replay recording (media/stage-recorder.js).
+  const split = h('div.battle-split', { 'data-battle': battleId }, sideL, sideR, h('div.vs', { 'data-rec': '', 'data-rec-fill': '#7a6bff' }, 'VS'));
+  const barA = h('div.bb-a', { 'data-rec': '', 'data-rec-fill': '#2f8cff' }, '0'), barB = h('div.bb-b', { 'data-rec': '', 'data-rec-fill': '#9a55ff' }, '0'), spark = h('div.bb-spark');
+  const timer = h('div.battle-timer', { 'data-battle-timer': '1', 'data-rec': '' }, '--:--');
+  const nameL = h('span.pill.pill-dark', { 'data-rec': '' }), nameR = h('span.pill.pill-dark', { 'data-rec': '' });
   const forfeitBtn = isHost ? h('button.chip', { 'data-battle-end': '1', onclick: forfeit }, 'End battle') : null;
   const hud = h('div.battle-hud', h('div.battle-bar', barA, barB, spark),
     h('div.battle-meta', nameL, h('div.row.gap-sm', timer, forfeitBtn), nameR));
