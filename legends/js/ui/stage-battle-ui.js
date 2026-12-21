@@ -20,7 +20,7 @@ import { fmtNum, fmtTimer } from '../core/format.js';
 import { burst } from './flame.js';
 import * as S from '../services/battle-session.js';
 
-export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift, onRematch, onNewBattle }) {
+export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift, onRematch }) {
   let st = { battle: null, phase: 'none', standings: { teams: [], ranked: [] } };
   let lastPoints = {}, overlayKind = null, destroyed = false;
   const hud = h('div.sb-hud', { 'data-stage-battle': battleId, 'data-rec': 'bg', 'data-rec-fill': 'rgba(2,6,18,.72)' });
@@ -131,19 +131,26 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
     const win = ranked.find(t => t.key === w);
     const people = win ? win.members.map(u => ({ uid: u, displayName: b.names?.[u] || 'Legend', avatar: b.avatars?.[u] || '' })) : [];
     return h('div.sb-results', { 'data-winner': draw ? 'draw' : w, 'data-stage-results': '1' },
-      h('div.w-crown', raw(icon('crown', 52))),
+      h('div.w-crown', raw(icon('crown', 38))),
       h('h2', draw ? 'DRAW' : ffa ? 'WINNER' : 'VICTORY'),
       draw ? h('div.muted', 'Evenly matched Legends') : h('div.col.gap-sm', { style: { alignItems: 'center' } },
-        h('div.row.gap-sm', people.map(p => avatar(p, people.length > 1 ? 'lg' : 'xl', { ring: true }))),
+        h('div.row.gap-sm', people.map(p => avatar(p, people.length > 1 ? 'md' : 'lg', { ring: true }))),
         h('b', { style: { color: win.color } }, ffa ? win.label : `${win.label} · ${people.map(p => p.displayName).join(' & ')}`)),
       h('div.sb-final', ranked.map((t, i) => h('div.sb-final-row', { 'data-final': t.key },
         h('span.sb-rank', String(i + 1)), h('i', { style: { background: t.color } }),
         h('span.grow.truncate', ffa ? t.label : `${t.label}: ${t.members.map(u => b.names?.[u] || 'Legend').join(', ')}`),
         h('b', fmtNum(t.score))))),
-      isHost ? h('div.row.gap', { style: { justifyContent: 'center', marginTop: '12px' } },
-        h('button.btn.btn-sm.btn-primary', { 'data-rematch': '1', onclick: e => { e.currentTarget.disabled = true; onRematch?.(b); } }, raw(icon('battle', 16)), 'Rematch'),
-        h('button.btn.btn-sm', { 'data-new-battle': '1', onclick: () => onNewBattle?.() }, 'New battle'),
-        h('button.btn.btn-sm', { 'data-close-battle': '1', onclick: () => S.closeStageBattle(b.room) }, 'Close')) : h('div.tiny.muted', 'The live carries on.'));
+      // The host chooses what happens next; until then the results stay up and everyone stays on stage.
+      isHost ? h('div.sb-next', { 'data-post-battle': '1' },
+        h('button.btn.btn-primary', { 'data-rematch': '1', onclick: e => choose(e, () => onRematch?.(b)) }, raw(icon('battle', 18)), 'Battle again'),
+        h('button.btn', { 'data-hang-out': '1', 'data-close-battle': '1', onclick: e => choose(e, () => S.closeStageBattle(b.room)) }, 'Just hang out'))
+        : h('div.tiny.muted', 'Battle over. Everyone stays on stage while the host decides what\'s next.'));
+  }
+  /* Both buttons lock while one choice is being saved; a failed choice unlocks them. */
+  async function choose(e, run) {
+    const btns = [...e.currentTarget.parentNode.querySelectorAll('button')];
+    btns.forEach(x => { x.disabled = true; });
+    try { await run(); } catch (x) { toast(errMsg(x), { type: 'error' }); btns.forEach(y => { y.disabled = false; }); }
   }
 
   function endEarly() {

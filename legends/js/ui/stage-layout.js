@@ -105,6 +105,8 @@ export function layoutStage(stage, tiles, { bench = [], reserve = {}, team = nul
     bench.forEach((t, i) => Object.assign(t.style, px({ left: x0 + i * (bw + GAP), top: y0, width: bw, height: bh })));
     freeTop = y0 + bh;
   }
-  return { free: Math.max(0, S.height - bottom - freeTop), chatW: Math.floor(chatW) };
+  // freeTop / right: where the space below the cameras starts and how much the rail takes, for
+  // panels that must not cover anyone (the battle results).
+  return { free: Math.max(0, S.height - bottom - freeTop), chatW: Math.floor(chatW), freeTop: Math.round(freeTop), right: Math.round(right), left: Math.round(box.x) };
 }
 const px = r => ({ left: `${Math.round(r.left)}px`, top: `${Math.round(r.top)}px`, width: `${Math.round(r.width)}px`, height: `${Math.round(r.height)}px` });

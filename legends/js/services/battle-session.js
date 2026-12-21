@@ -31,7 +31,6 @@ import { phaseOf } from './battles.js';
 
 export { phaseOf };
 export const TEAM_KEYS = ['t0', 't1', 't2', 't3', 't4', 't5'];
-export const RESULTS_MS = 20000; // results stay up this long before the stage returns to normal
 
 export const FORMATS = {
   '1v1': { label: '1 vs 1', teams: 2, per: 1 },
@@ -112,7 +111,7 @@ export function rematch(b, people) {
 /** Host ends the battle early: no winner. The live goes on. */
 export const cancelStageBattle = id => updateDoc(battleRef(id), { status: 'cancelled', endedAt: serverTimestamp() });
 /** Host takes the battle off the stage (results closed). */
-export const closeStageBattle = hostUid => updateDoc(roomRef(hostUid), { battleId: null, battleKind: null }).catch(() => {});
+export const closeStageBattle = hostUid => updateDoc(roomRef(hostUid), { battleId: null, battleKind: null });
 
 /** Winner from the scores: the team with the most points, or 'draw' when the top is shared. */
 export function winnerOf(scores = {}) {
@@ -171,7 +170,8 @@ async function flushTaps() {
 /**
  * BattleSession — runs one stage battle on this phone: follows the battle document, derives
  * the phase every 250 ms (all phones agree from startsAt / endsAt) and, on the host's phone,
- * finalises it when time is up and takes the results off the stage after RESULTS_MS.
+ * finalises it when time is up. The results then stay until the host picks Battle again or
+ * Just hang out; a cancelled battle comes off the stage at once.
  * It never touches the live connection.
  *
  *   new BattleSession({ battleId, isHost, onChange(state) })
@@ -180,7 +180,7 @@ async function flushTaps() {
 export class BattleSession {
   constructor({ battleId, isHost, onChange }) {
     this.id = battleId; this.isHost = isHost; this.onChange = onChange || (() => {});
-    this.battle = null; this.phase = 'none'; this.destroyed = false; this.finalizing = false; this.endedSeenAt = 0;
+    this.battle = null; this.phase = 'none'; this.destroyed = false; this.finalizing = false;
     this.unsub = onSnapshot(battleRef(battleId), s => {
       if (this.destroyed) return;
       this.battle = s.exists() ? { id: s.id, ...s.data() } : null;
@@ -208,12 +208,7 @@ export class BattleSession {
       finalizeStageBattle(this.id).catch(e => console.warn('[stage battle] finalize', e.code || e))
         .finally(() => setTimeout(() => { this.finalizing = false; }, 3000));
     }
-    if (this.phase === 'ended') {
-      if (!this.endedSeenAt) this.endedSeenAt = now;
-      // The host's phone takes the results off the stage; the live carries on.
-      if (this.isHost && now - this.endedSeenAt > RESULTS_MS && !this.closing) { this.closing = true; closeStageBattle(b.room); }
-    }
-    if (this.phase === 'cancelled' && this.isHost && !this.closing) { this.closing = true; closeStageBattle(b.room); }
+    if (this.phase === 'cancelled' && this.isHost && !this.closing) { this.closing = true; closeStageBattle(b.room).catch(() => { this.closing = false; }); }
     if (changed || prev !== this.phase || this.phase === 'countdown' || this.phase === 'live') this.onChange(this.state());
   }
   destroy() {

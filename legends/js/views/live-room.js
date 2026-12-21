@@ -305,7 +305,7 @@ export async function render(root, { params }) {
     layoutRaf = requestAnimationFrame(() => {
       if (!lastLayout || ended || !stageEl.classList.contains('fit')) { wrap.style.removeProperty('--chat-max'); wrap.style.removeProperty('--chat-w'); return; }
       const sbHud = battleCtl?.kind === 'stage' && battleCtl.active ? battleCtl.hud : null;
-      const { free, chatW } = layoutStage(stageEl, lastLayout.tiles, {
+      const { free, chatW, freeTop, right, left } = layoutStage(stageEl, lastLayout.tiles, {
         bench: lastLayout.bench, team: lastLayout.team,
         reserve: { top: [wrap.querySelector('.room-top'), sbHud], bottom: [bar], right: [tools], chat: chatEl },
       });
@@ -313,6 +313,11 @@ export async function render(root, { params }) {
       // Wide screens: it has its own column on the left, beside them.
       wrap.style.setProperty('--chat-max', chatW ? '62%' : `${Math.max(110, Math.round(free - 8))}px`);
       if (chatW) wrap.style.setProperty('--chat-w', `${chatW}px`); else wrap.style.removeProperty('--chat-w');
+      // Battle results go in the space below the cameras when it is big enough, so both people
+      // stay on screen while the host chooses; otherwise they sit centred beside the rail.
+      wrap.style.setProperty('--panel-l', `${left}px`); wrap.style.setProperty('--panel-r', `${right}px`);
+      wrap.style.setProperty('--below-top', `${freeTop}px`); wrap.style.setProperty('--below-h', `${Math.round(free)}px`);
+      wrap.classList.toggle('room-below-ok', free >= 250);
     });
   }
   const ro = new ResizeObserver(relayout);
@@ -586,8 +591,7 @@ export async function render(root, { params }) {
       battleCtl = mountStageBattle(battleLayer, { battleId: id, me, isHost,
         onChange: () => { stopBattleIfSideLeft(); paintStage(); paintBar(); },
         onGift: person => openGiftPanel({ uid: person.uid, name: person.name, displayName: person.name, avatar: person.avatar }, { type: 'battle', id: hostUid, battleId: id }),
-        onRematch: b => SB.rematch(b, stagePeople()).catch(e => toast(errMsg(e), { type: 'error' })),
-        onNewBattle: () => battleSheet(),
+        onRematch: b => SB.rematch(b, stagePeople()),
       });
       battleCtl.kind = 'stage';
     } else {
