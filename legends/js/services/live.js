@@ -28,6 +28,7 @@ export function normalizeRoom(id, d = {}) {
     status: d.status || (d.isLive ? 'live' : 'ended'),
     viewers: Math.max(0, d.viewers || d.viewerCount || 0),
     flames: Math.max(0, d.flames || d.likes || 0),
+    giftCount: Math.max(0, d.giftCount || 0), // gifts received this live (written by the Worker)
     seats: d.seats || {},
     mutedUids: d.mutedUids || [],
     battleId: d.battleId || null,

@@ -20,7 +20,10 @@ const TYPES = {
   live_invite:    { ico: 'live', cls: 'live', text: n => `invited you on stage in “${n.title || 'their live'}”`, go: n => `/live/${n.hostUid}`, cat: 'live' },
   cohost_request: { ico: 'users', cls: 'live', text: () => 'asked to join your live stage', go: n => `/live/${n.hostUid}`, cat: 'live' },
   battle_invite:  { ico: 'battle', cls: 'battle', text: () => 'challenged you to a Live Battle', go: () => `/live/${store.get().user.uid}`, cat: 'live' },
-  gift:           { ico: 'gift', cls: 'gift', text: n => `sent you ${giftById(n.giftId)?.name || 'a gift'} (${n.coins || ''} coins)`, go: n => n.postId ? `/post/${n.postId}` : '/insights?tab=gifts', cat: 'gifts' },
+  // A TEST gift is free and moves no coins, so it is not in the gift history: it opens the live or the sender.
+  gift:           { ico: 'gift', cls: 'gift',
+    text: n => n.test ? `sent you ${giftById(n.giftId)?.name || 'a gift'} · TEST gift (no coins)` : `sent you ${giftById(n.giftId)?.name || 'a gift'} (${n.coins || ''} coins)`,
+    go: n => n.postId ? `/post/${n.postId}` : n.test ? (n.hostUid ? `/live/${n.hostUid}` : `/legend/${n.fromUid}`) : '/insights?tab=gifts', cat: 'gifts' },
   live:           { ico: 'live', cls: 'live', text: () => 'is live now', go: n => `/live/${n.fromUid}`, cat: 'live' },
   // THE DAILY FLAME: my own level-up with a creator (shown under the creator), and milestones in my community.
   df_level:       { ico: 'flame', cls: 'flame', who: n => ({ name: n.creatorName, avatar: n.creatorAvatar }), text: n => `· you reached Daily Flame Level ${n.level} (${n.tier || 'Daily Flame'})`, go: n => `/legend/${n.creatorId}`, cat: 'live' },
