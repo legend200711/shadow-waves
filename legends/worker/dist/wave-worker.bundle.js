@@ -216,7 +216,7 @@ async function handleMedia(request, env, c, h) {
 
 // legends/shared/admin-roles.js
 var ROLES = {
-  owner: { label: "Owner", desc: "Full access. Set in the Firebase console only." },
+  owner: { label: "Owner", desc: "Full access. One permanent account; no one can give, change or remove it." },
   super_admin: { label: "Super Admin", desc: "Configurable administrative access." },
   moderator: { label: "Moderator", desc: "Moderation tools: reports, warnings, suspensions, bans, appeals, livestreams." },
   finance_admin: { label: "Finance Admin", desc: "Wallets, transactions, promotional coins and gift prices." },
@@ -319,6 +319,16 @@ var UID = /^[A-Za-z0-9_-]{1,128}$/;
 var ID = /^[A-Za-z0-9_-]{1,160}$/;
 var GIFT_ID = /^[a-z0-9_]{3,40}$/;
 var TEAM = { uid: "legends-team", name: "LEGENDS" };
+var OWNER_UID = "roEBXk6T5UYYo3P97Qy48Hg1LEC3";
+var OWNER_REC = Object.freeze({ role: "owner", permanent: true });
+function roleOf(uid, rec) {
+  if (uid === OWNER_UID) return OWNER_REC;
+  return rec && ROLES[rec.role] && rec.role !== "owner" ? rec : null;
+}
+async function adminRecords(db) {
+  const recs = (await db.query({ from: "adminRoles", limit: 300 })).filter((r) => r._id !== OWNER_UID && roleOf(r._id, r));
+  return [{ ...OWNER_REC, _id: OWNER_UID }, ...recs];
+}
 var RTDB_SCOPES = "https://www.googleapis.com/auth/firebase.database https://www.googleapis.com/auth/userinfo.email";
 var AUTH_SCOPES = "https://www.googleapis.com/auth/identitytoolkit";
 var SECURITY_DEFAULTS = { require2fa: false, idleMinutes: 30, maxHours: 12 };
@@ -637,9 +647,9 @@ async function authenticate(env, c, H, db, request, body, op, spec) {
   const uid = claims.sub;
   memRate(uid, op === "session" ? "auth" : "read");
   const m = await db.getMany([`adminRoles/${uid}`, `users/${uid}`]);
-  const rec = m.get(`adminRoles/${uid}`), user = m.get(`users/${uid}`);
+  const rec = roleOf(uid, m.get(`adminRoles/${uid}`)), user = m.get(`users/${uid}`);
   const A = { uid, claims, name: user?.displayName || claims.name || "Admin", username: user?.username || user?.usernameLower || "", ua: str(request.headers.get("User-Agent"), 140) };
-  if (!rec || !ROLES[rec.role]) {
+  if (!rec) {
     await logDenied(db, A, op, "not_admin");
     throw fail(403, "not_admin");
   }
@@ -690,10 +700,13 @@ function confirmUser(body, u) {
 function confirmWord(body, word) {
   if (String(body.confirm ?? "").trim().toUpperCase() !== word) throw fail(400, "confirmation_required", { expected: word });
 }
-function guardTarget(A, targetRec) {
-  if (!targetRec || !ROLES[targetRec.role]) return;
-  if (targetRec.role === "owner") throw fail(403, "target_is_owner");
-  if (A.role !== "owner" && RANK[A.role] <= RANK[targetRec.role]) throw fail(403, "target_outranks_you");
+function guardTarget(A, uid, raw) {
+  if (uid === OWNER_UID) {
+    if (A.uid === OWNER_UID) return;
+    throw fail(403, "target_is_owner");
+  }
+  const rec = roleOf(uid, raw);
+  if (rec && A.role !== "owner" && RANK[A.role] <= RANK[rec.role]) throw fail(403, "target_outranks_you");
 }
 var notSelf = (A, uid) => {
   if (uid === A.uid) throw fail(400, "cannot_target_yourself");
@@ -834,6 +847,7 @@ async function opSessionRevoke({ A, db, body }) {
   const s = await db.get(`adminSessions/${id}`);
   if (!s) throw fail(404, "not_found");
   if (s.uid !== A.uid && !A.perms.includes("security.manage")) throw fail(403, "forbidden", { perm: "security.manage" });
+  if (s.uid === OWNER_UID && A.uid !== OWNER_UID) throw fail(403, "target_is_owner");
   await db.commit([
     db.set(`adminSessions/${id}`, { revoked: true, revokedAt: Date.now(), revokedBy: A.uid }, { merge: true }),
     audit(db, A, "session_revoke", { targetType: "session", targetId: id.slice(0, 10), targetUid: s.uid })
@@ -882,9 +896,9 @@ async function op2faDisable({ A, db, body }) {
 async function op2faReset({ A, db, body, f }) {
   const uid = needUid(body.uid);
   const m = await db.getMany([`users/${uid}`, `adminRoles/${uid}`]);
-  const u = m.get(`users/${uid}`), rec = m.get(`adminRoles/${uid}`);
+  const u = m.get(`users/${uid}`), rec = roleOf(uid, m.get(`adminRoles/${uid}`));
   if (!u || !rec) throw fail(404, "not_found");
-  if (uid !== A.uid) guardTarget(A, rec);
+  if (uid !== A.uid) guardTarget(A, uid, rec);
   confirmUser(body, u);
   const sessions = await db.query({ from: "adminSessions", where: f.eq("uid", uid), limit: 100 });
   await db.commit([
@@ -994,7 +1008,7 @@ async function opUsersSearch({ db, body, f, svc }) {
   let rows = [];
   if (filter === "suspended" || filter === "banned") rows = await db.query({ from: "users", where: f.eq("moderation.status", filter), limit: 200 });
   else if (filter === "live_restricted") rows = await db.query({ from: "users", where: f.gt("moderation.liveUntil", /* @__PURE__ */ new Date()), limit: 200 });
-  else if (filter === "admins") rows = await db.list((await db.query({ from: "adminRoles", limit: 300 })).map((r) => `users/${r._id}`));
+  else if (filter === "admins") rows = await db.list((await adminRecords(db)).map((r) => `users/${r._id}`));
   else if (!q) rows = await db.query({ from: "users", orderBy: [["createdAt", "DESCENDING"]], limit: 40 });
   if (q) {
     const lower = q.replace(/^@/, "").toLowerCase();
@@ -1011,7 +1025,7 @@ async function opUsersSearch({ db, body, f, svc }) {
     }
   }
   const roles = await db.getMany(rows.map((u) => `adminRoles/${u._id}`));
-  return { users: rows.slice(0, 100).map((u) => ({ ...publicUser(u), adminRole: roles.get(`adminRoles/${u._id}`)?.role || null })) };
+  return { users: rows.slice(0, 100).map((u) => ({ ...publicUser(u), adminRole: roleOf(u._id, roles.get(`adminRoles/${u._id}`))?.role || null })) };
 }
 async function opUsersGet({ A, db, body, f, svc }) {
   const uid = needUid(body.uid);
@@ -1025,7 +1039,7 @@ async function opUsersGet({ A, db, body, f, svc }) {
     db.query({ from: "moderationCases", where: f.eq("uid", uid), limit: 100 }).then((r) => r.sort(byDesc("at"))).catch(() => []),
     db.query({ from: "appeals", where: f.eq("uid", uid), limit: 20 }).then((r) => r.sort(byDesc("createdAt"))).catch(() => [])
   ]);
-  const rec = m.get(`adminRoles/${uid}`);
+  const rec = roleOf(uid, m.get(`adminRoles/${uid}`));
   const w = m.get(`wallets/${uid}`), e = m.get(`creatorEarnings/${uid}`);
   return {
     user: publicUser(u),
@@ -1040,7 +1054,7 @@ async function opUsersGet({ A, db, body, f, svc }) {
       providers: (auth.providerUserInfo || []).map((p) => p.providerId)
     } : { unavailable: true, reason: auth?.error || "not found" },
     wallet: A.perms.includes("wallets.view") ? { coins: num(w?.shadowCoins), totalSpent: num(w?.totalSpent), earningsAvailable: num(e?.availableCoins), earningsLifetime: num(e?.lifetimeCoins), testCoins: m.get(`testEntitlements/${uid}`)?.unlimitedGiftCoins === true } : null,
-    adminRole: rec && ROLES[rec.role] ? { role: rec.role, label: ROLES[rec.role].label, permissions: permissionsFor(rec), twoFactor: !!m.get(`adminSecurity/${uid}`)?.totpEnabled } : null,
+    adminRole: rec ? { role: rec.role, label: ROLES[rec.role].label, permissions: permissionsFor(rec), twoFactor: !!m.get(`adminSecurity/${uid}`)?.totpEnabled, permanent: !!rec.permanent } : null,
     reportsAgainst,
     reportsFiled,
     cases,
@@ -1089,7 +1103,7 @@ async function restrict(ctx, kind) {
     const u = D(`users/${uid}`);
     if (!u) throw fail(404, "user_not_found");
     confirmUser(body, u);
-    guardTarget(A, D(`adminRoles/${uid}`));
+    guardTarget(A, uid, D(`adminRoles/${uid}`));
     const room = D(`liveRooms/${uid}`);
     if ((room?.battleId || null) !== (pre?.battleId || null)) throw Object.assign(fail(409, "conflict"), { fsStatus: "ABORTED" });
     const writes = [rateWrite(db, A, D, "sensitive")];
@@ -1133,7 +1147,7 @@ async function lift(ctx, kind) {
   const res = await db.tx([`users/${uid}`, `adminRoles/${uid}`, `adminRate/${A.uid}`], async (D) => {
     const u = D(`users/${uid}`);
     if (!u) throw fail(404, "user_not_found");
-    guardTarget(A, D(`adminRoles/${uid}`));
+    guardTarget(A, uid, D(`adminRoles/${uid}`));
     const r = restrictionOf(u);
     if (kind === "unban" && u.moderation?.status !== "banned") throw fail(409, "not_banned");
     if (kind === "restore" && u.moderation?.status !== "suspended") throw fail(409, "not_suspended");
@@ -1170,7 +1184,7 @@ async function opWarn({ A, db, body }) {
   return db.tx([`users/${uid}`, `adminRoles/${uid}`, `adminRate/${A.uid}`], async (D) => {
     const u = D(`users/${uid}`);
     if (!u) throw fail(404, "user_not_found");
-    guardTarget(A, D(`adminRoles/${uid}`));
+    guardTarget(A, uid, D(`adminRoles/${uid}`));
     return { writes: [
       rateWrite(db, A, D, "write"),
       db.set(`users/${uid}`, {}, { mask: [], inc: { "moderation.warnings": 1 } }),
@@ -1182,17 +1196,18 @@ async function opWarn({ A, db, body }) {
   });
 }
 async function opRolesList({ db }) {
-  const recs = await db.query({ from: "adminRoles", limit: 300 });
+  const recs = await adminRecords(db);
   const ids = recs.map((r) => r._id);
   const [names, secs] = await Promise.all([namesFor(db, ids), db.getMany(ids.map((u) => `adminSecurity/${u}`))]);
   return {
-    roles: recs.map((r) => ({ uid: r._id, role: r.role, label: ROLES[r.role]?.label || r.role, permissions: permissionsFor(r), custom: Array.isArray(r.permissions), grantedBy: r.grantedByName || r.grantedBy || "Firebase console", updatedAt: r.updatedAt || null, twoFactor: !!secs.get(`adminSecurity/${r._id}`)?.totpEnabled, ...names[r._id] || {} })),
+    roles: recs.map((r) => ({ uid: r._id, role: r.role, label: ROLES[r.role]?.label || r.role, permissions: permissionsFor(r), custom: Array.isArray(r.permissions), permanent: !!r.permanent, grantedBy: r.permanent ? "Permanent owner" : r.grantedByName || r.grantedBy || "Firebase console", updatedAt: r.updatedAt || null, twoFactor: !!secs.get(`adminSecurity/${r._id}`)?.totpEnabled, ...names[r._id] || {} })),
     defaults: ROLE_PERMISSIONS
   };
 }
 async function opRolesSet({ A, db, body }) {
   const uid = needUid(body.uid);
   if (uid === A.uid) throw fail(400, "cannot_change_own_role");
+  if (uid === OWNER_UID) throw fail(403, "owner_role_permanent");
   const role = String(body.role || "");
   if (!ASSIGNABLE_ROLES.includes(role)) throw fail(400, "bad_role");
   const permissions = role === "super_admin" && Array.isArray(body.permissions) ? [...new Set(body.permissions.map(String))].filter(isGrantable) : null;
@@ -1200,8 +1215,7 @@ async function opRolesSet({ A, db, body }) {
     const u = D(`users/${uid}`);
     if (!u) throw fail(404, "user_not_found");
     confirmUser(body, u);
-    const cur = D(`adminRoles/${uid}`);
-    if (cur?.role === "owner") throw fail(403, "owner_managed_in_console");
+    const cur = roleOf(uid, D(`adminRoles/${uid}`));
     if (restrictionOf(u).blocked) throw fail(409, "account_restricted");
     const rec = { role, permissions, grantedBy: A.uid, grantedByName: A.name, name: u.displayName || "", username: handleOf(u) };
     return { writes: [
@@ -1215,11 +1229,11 @@ async function opRolesSet({ A, db, body }) {
 async function opRolesRemove({ A, db, body, f }) {
   const uid = needUid(body.uid);
   if (uid === A.uid) throw fail(400, "cannot_change_own_role");
+  if (uid === OWNER_UID) throw fail(403, "owner_role_permanent");
   const sessions = await db.query({ from: "adminSessions", where: f.eq("uid", uid), limit: 100 });
   return db.tx([`users/${uid}`, `adminRoles/${uid}`, `adminRate/${A.uid}`], async (D) => {
     const cur = D(`adminRoles/${uid}`);
     if (!cur) throw fail(404, "not_admin");
-    if (cur.role === "owner") throw fail(403, "owner_managed_in_console");
     confirmUser(body, D(`users/${uid}`) || { _id: uid });
     return { writes: [
       rateWrite(db, A, D, "sensitive"),
@@ -1510,7 +1524,7 @@ async function opLiveEnd({ A, db, body }) {
     if (!liveOn(room)) throw fail(409, "not_live");
     if ((room.battleId || null) !== (pre.battleId || null)) throw Object.assign(fail(409, "conflict"), { fsStatus: "ABORTED" });
     confirmUser(body, u || { _id: host });
-    guardTarget(A, D(`adminRoles/${host}`));
+    guardTarget(A, host, D(`adminRoles/${host}`));
     return { writes: [
       rateWrite(db, A, D, "sensitive"),
       ...endLiveWrites(db, room, host, "ended_by_admin", battlePath ? D(battlePath) : null),
@@ -1685,6 +1699,7 @@ async function opContentRemove({ A, db, body }) {
   const caseId = autoId();
   return db.tx([...paths, `adminRate/${A.uid}`], async (D) => {
     const r = act(D);
+    if (r.author === OWNER_UID && A.uid !== OWNER_UID) throw fail(403, "target_is_owner");
     const writes = [rateWrite(db, A, D, "sensitive"), ...r.writes];
     if (r.author && UID.test(r.author)) {
       writes.push(db.set(`moderationCases/${caseId}`, { uid: r.author, type: "content_removed", status: "closed", reason, contentType: type, contentId: String(body.targetId), reportId, by: A.uid, byRole: A.role, byName: A.name }, { serverTime: ["at"] }));
@@ -1726,7 +1741,7 @@ async function opAppealDecide({ A, db, body }) {
     const ap = D(`appeals/${id}`), u = D(`users/${uid}`);
     if (!ap || ap.status !== "open") throw fail(409, "not_open");
     if (!u) throw fail(404, "user_not_found");
-    guardTarget(A, D(`adminRoles/${uid}`));
+    guardTarget(A, uid, D(`adminRoles/${uid}`));
     const writes = [
       rateWrite(db, A, D, "sensitive"),
       db.set(`appeals/${id}`, { status: approve ? "approved" : "denied", response, decidedBy: A.uid, decidedByName: A.name }, { merge: true, serverTime: ["decidedAt"] })
@@ -2154,7 +2169,7 @@ async function handlePing(request, env, c, H, db, f) {
   const uid = claims.sub;
   memRate(uid, "ping");
   const m = await db.getMany([`users/${uid}`, `adminRoles/${uid}`]);
-  const u = m.get(`users/${uid}`), rec = m.get(`adminRoles/${uid}`);
+  const u = m.get(`users/${uid}`), rec = roleOf(uid, m.get(`adminRoles/${uid}`));
   const [counted, announcements] = await Promise.all([recordActivity(db, uid, u).catch(() => false), activeAnnouncements(db, f)]);
   if (body.live && u) {
     const room = await db.get(`liveRooms/${uid}`).catch(() => null);
@@ -2175,7 +2190,7 @@ async function handlePing(request, env, c, H, db, f) {
     ok: true,
     counted,
     announcements,
-    admin: rec && ROLES[rec.role] ? { role: rec.role, label: ROLES[rec.role].label, permissions: permissionsFor(rec) } : null
+    admin: rec ? { role: rec.role, label: ROLES[rec.role].label, permissions: permissionsFor(rec) } : null
   });
 }
 async function handleAccountStatus(request, env, c, H, db, f) {

@@ -3,10 +3,13 @@
  * /legends/appeal, /legends/account/status) and the security rules it relies on, against the
  * emulators (no browser). Owner access, roles and permissions, unauthorized access, sessions,
  * 2FA, users, wallets, gifts, livestreams, battles, moderation, notifications, analytics,
- * settings, audit log and rate limits.
+ * settings, audit log and rate limits. The owner is the permanent one: the account signs in with
+ * the UID pinned in the Worker and the rules, and has no adminRoles record.
  */
 const crypto = require('crypto');
-const { adminSet, adminGet, adminList, resetEmulators } = require('./harness.cjs');
+const { adminSet, adminGet, adminList, adminDelete, resetEmulators } = require('./harness.cjs');
+// The permanent owner: the Firebase Auth UID of the @nthntjrn account (admin-api.js OWNER_UID).
+const OWNER_UID = 'roEBXk6T5UYYo3P97Qy48Hg1LEC3';
 const W = 'http://127.0.0.1:8787';
 const AUTH = 'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1';
 const FS = 'http://127.0.0.1:8080/v1/projects/shadow-nexus-wave/databases/(default)/documents';
@@ -17,6 +20,13 @@ const j = x => JSON.stringify(x).slice(0, 300);
 async function signUp(email) {
   const r = await fetch(`${AUTH}/accounts:signUp?key=fake`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password: 'Legend123!', returnSecureToken: true }) });
   const d = await r.json(); return { uid: d.localId, idToken: d.idToken, email };
+}
+/** An account with a chosen UID (the Auth emulator's admin API), signed in. */
+async function signUpAs(uid, email) {
+  const r = await fetch(`${AUTH}/projects/shadow-nexus-wave/accounts`, { method: 'POST', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }, body: JSON.stringify({ localId: uid, email, password: 'Legend123!' }) });
+  if (!r.ok) throw new Error(`could not create ${uid}: ${r.status}`);
+  const s = await signIn(email);
+  return { uid: s.body.localId, idToken: s.body.idToken, email };
 }
 async function signIn(email) {
   const r = await fetch(`${AUTH}/accounts:signInWithPassword?key=fake`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password: 'Legend123!', returnSecureToken: true }) });
@@ -65,10 +75,9 @@ const auditOf = async (action, targetUid) => (await adminList('adminAudit')).fil
   await resetEmulators();
   const names = ['owner', 'supa', 'moddy', 'fin', 'supp', 'ratey', 'ash', 'bex', 'cy', 'dee', 'legacymod'];
   const U = {};
-  for (const n of names) U[n] = await signUp(`${n}@test.dev`);
+  for (const n of names) U[n] = n === 'owner' ? await signUpAs(OWNER_UID, 'owner@test.dev') : await signUp(`${n}@test.dev`);
   for (const n of names) await adminSet(`users/${U[n].uid}`, { uid: U[n].uid, displayName: n[0].toUpperCase() + n.slice(1), displayNameLower: n, username: n, usernameLower: n, avatar: '', role: n === 'legacymod' ? 'moderator' : 'member', followerCount: 0, giftCoinsReceived: 0, createdAt: new Date() });
   for (const n of names) await adminSet(`usernames/${n}`, { uid: U[n].uid });
-  await adminSet(`adminRoles/${U.owner.uid}`, { role: 'owner' });
   const O = admin(U.owner), SA = admin(U.supa), MO = admin(U.moddy), FI = admin(U.fin), SU = admin(U.supp), RL = admin(U.ratey), ASH = admin(U.ash);
 
   // ── Unauthorized access ────────────────────────────────────────────────
@@ -186,6 +195,86 @@ const auditOf = async (action, targetUid) => (await adminList('adminAudit')).fil
   ok(r.status === 200 && r.body.revokedSessions >= 1, 'owner removes a role (its sessions end)');
   r = await ASH.call('users/search', { q: 'be' });
   ok(r.status === 403 && r.body.error === 'not_admin', 'a removed admin is locked out at once');
+
+  // ── The permanent owner ────────────────────────────────────────────────
+  // One account is owner: the UID pinned in the Worker (and the rules). No adminRoles record makes
+  // anyone else owner or demotes it, and no other admin can act on that account.
+  const src = f => require('fs').readFileSync(require('path').join(__dirname, f), 'utf8');
+  ok(U.owner.uid === OWNER_UID, `the owner signs in as the pinned Firebase Auth UID (${U.owner.uid})`);
+  ok(src('../worker/admin-api.js').includes(`export const OWNER_UID = '${OWNER_UID}';`) && src('../../firestore-wave.rules').includes(`return '${OWNER_UID}';`), 'the Worker and the rules pin the same UID');
+  ok((await adminGet(`adminRoles/${OWNER_UID}`)) === null, 'the owner has no adminRoles record: the role comes from the Worker alone');
+  const RR = await import(require('url').pathToFileURL(require('path').join(__dirname, '../shared/admin-roles.js')).href);
+  const everything = [...RR.PERMISSIONS, ...RR.OWNER_ONLY].map(p => p.id);
+  r = await O.call('me');
+  ok(r.status === 200 && r.body.admin.role === 'owner' && everything.every(p => r.body.admin.permissions.includes(p)), `the owner has every permission (${r.body.admin?.permissions?.length}/${everything.length})`);
+  // An owner record for another account (say, typed into the Firebase console) grants nothing.
+  await adminSet(`adminRoles/${U.dee.uid}`, { role: 'owner' });
+  const DEE = admin(U.dee);
+  r = await DEE.call('me');
+  ok(r.status === 403 && r.body.error === 'not_admin', `an owner record for another account grants nothing (${r.status} ${r.body.error})`);
+  r = await DEE.start();
+  ok(r.status === 403, '… and no admin session');
+  r = await O.call('roles/list');
+  ok(r.status === 200 && r.body.roles[0]?.uid === OWNER_UID && r.body.roles[0].permanent && r.body.roles[0].grantedBy === 'Permanent owner'
+    && r.body.roles.filter(x => x.role === 'owner').length === 1 && !r.body.roles.some(x => x.uid === U.dee.uid), 'the roles list shows one owner: the permanent one');
+  r = await O.call('roles/remove', { uid: U.dee.uid, confirm: 'dee' });
+  ok(r.status === 200 && (await adminGet(`adminRoles/${U.dee.uid}`)) === null, 'the owner can clear such a record');
+  // A record under the owner's own UID can't demote them.
+  await adminSet(`adminRoles/${OWNER_UID}`, { role: 'support_admin' });
+  r = await O.call('me');
+  ok(r.status === 200 && r.body.admin.role === 'owner' && r.body.admin.permissions.includes('roles.manage'), "a record under the owner's UID cannot demote the owner");
+  await adminDelete(`adminRoles/${OWNER_UID}`);
+  // Owner-only permissions planted in a super admin's record are dropped, so nobody else can manage roles.
+  await adminSet(`adminRoles/${U.cy.uid}`, { role: 'super_admin', permissions: ['users.view', 'roles.manage', 'security.manage', 'wallets.approve'] });
+  const CY = admin(U.cy);
+  r = await CY.start();
+  ok(r.status === 200 && r.body.admin.permissions.join() === 'users.view', `owner-only permissions in a record are ignored (${j(r.body.admin?.permissions)})`);
+  r = await CY.call('roles/set', { uid: OWNER_UID, role: 'support_admin', confirm: 'owner' });
+  ok(r.status === 403 && r.body.perm === 'roles.manage', "so no one else can change the owner's role");
+  await CY.call('session/end');
+  await adminDelete(`adminRoles/${U.cy.uid}`);
+  // No other admin acts on the owner's account.
+  const atOwner = { uid: OWNER_UID, confirm: 'owner', reason: 'testing the owner' };
+  for (const [who, a] of [['super admin', SA], ['moderator', MO]]) {
+    r = await a.call('users/warn', atOwner);
+    ok(r.status === 403 && r.body.error === 'target_is_owner', `a ${who} cannot warn the owner (${r.status} ${r.body.error})`);
+    r = await a.call('users/suspend', { ...atOwner, days: 1 });
+    ok(r.status === 403 && r.body.error === 'target_is_owner', `a ${who} cannot suspend the owner`);
+    r = await a.call('users/ban', { ...atOwner, blockSignIn: true });
+    ok(r.status === 403 && r.body.error === 'target_is_owner', `a ${who} cannot ban the owner or block their sign-in`);
+    r = await a.call('live/restrict', { ...atOwner, days: 1 });
+    ok(r.status === 403 && r.body.error === 'target_is_owner', `a ${who} cannot stop the owner going live`);
+  }
+  r = await SU.call('users/warn', atOwner);
+  ok(r.status === 403, 'nor a support admin');
+  ok(!(await adminGet(`users/${OWNER_UID}`)).moderation && (await adminList(`notifications/${OWNER_UID}/items`)).every(n => n.type !== 'admin_warning'), "the owner's account has no restriction, warning or notice");
+  const ownerAuth = await fetch(`${AUTH}/projects/shadow-nexus-wave/accounts:lookup`, { method: 'POST', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }, body: JSON.stringify({ localId: [OWNER_UID] }) }).then(x => x.json());
+  ok(ownerAuth.users?.[0] && !ownerAuth.users[0].disabled && (await signIn('owner@test.dev')).status === 200, 'and the owner can still sign in');
+  await adminSet(`liveRooms/${OWNER_UID}`, { hostId: OWNER_UID, status: 'live', isLive: true, engine: 'livekit', title: 'Owner live', seats: {}, startedAt: Date.now(), heartbeatAt: Date.now() });
+  r = await SA.call('live/end', { host: OWNER_UID, reason: 'testing the owner', confirm: 'owner' });
+  ok(r.status === 403 && r.body.error === 'target_is_owner' && (await adminGet(`liveRooms/${OWNER_UID}`)).status === 'live', "no other admin can end the owner's live");
+  await adminDelete(`liveRooms/${OWNER_UID}`);
+  await adminSet('videos/ownerpost', { creatorId: OWNER_UID, mediaType: 'text', caption: 'from the owner', status: 'published', visibility: 'public', comments: 1 });
+  await adminSet('videos/ownerpost/comments/oc1', { authorId: OWNER_UID, text: 'owner comment' });
+  const oconv = [OWNER_UID, U.bex.uid].sort().join('_');
+  await adminSet(`waveDMs/${oconv}`, { participants: [OWNER_UID, U.bex.uid].sort() });
+  await adminSet(`waveDMs/${oconv}/msgs/om1`, { senderUid: OWNER_UID, receiverUid: U.bex.uid, text: 'hello' });
+  for (const [type, targetId] of [['post', 'ownerpost'], ['comment', 'ownerpost/oc1'], ['message', `${oconv}/om1`]]) {
+    r = await MO.call('content/remove', { type, targetId, reason: 'testing the owner', confirm: 'REMOVE' });
+    ok(r.status === 403 && r.body.error === 'target_is_owner', `a moderator cannot remove the owner's ${type} (${r.status} ${r.body.error})`);
+  }
+  ok((await adminGet('videos/ownerpost')).status === 'published' && !!(await adminGet('videos/ownerpost/comments/oc1')) && !(await adminGet(`waveDMs/${oconv}/msgs/om1`)).deleted, "the owner's post, comment and message are untouched");
+  for (const p of ['videos/ownerpost/comments/oc1', 'videos/ownerpost', `waveDMs/${oconv}/msgs/om1`, `waveDMs/${oconv}`]) await adminDelete(p);
+  r = await SA.call('sessions/revoke', { id: sha256(O.session) });
+  ok(r.status === 403, `no other admin can sign the owner out (${r.status} ${r.body.error})`);
+  r = await SA.call('2fa/reset', { uid: OWNER_UID, confirm: 'owner' });
+  ok(r.status === 403, "or reset the owner's two-factor sign-in");
+  r = await SA.call('roles/remove', { uid: OWNER_UID, confirm: 'owner' });
+  ok(r.status === 403, "or remove the owner's role");
+  r = await SA.call('users/delete', { uid: OWNER_UID, confirm: 'owner' });
+  ok(r.status === 404, 'and there is no operation that deletes accounts');
+  r = await O.call('dashboard');
+  ok(r.status === 200, "the owner's admin session still works");
 
   // ── Users ──────────────────────────────────────────────────────────────
   r = await SU.call('users/search', { q: '@CY' });
@@ -489,7 +578,7 @@ const auditOf = async (action, targetUid) => (await adminList('adminAudit')).fil
   r = await O.call('analytics', { days: 7 });
   const last = r.body.series?.[6];
   ok(r.status === 200 && r.body.series.length === 7 && last.active === 4 && last.newUsers === names.length && last.gifts === 3 && last.giftCoins === 10 + 25 + 15, `analytics series (${j(last)})`);
-  ok(r.body.monthly.length === 6 && r.body.monthly[5].active === 4 && r.body.mau === 4, 'monthly activity');
+  ok(r.body.monthly.length === 6 && r.body.monthly[5].active === 4 && r.body.mau === 4, `monthly activity (${j({ month: r.body.monthly[5], mau: r.body.mau })})`);
   r = await MO.call('analytics');
   ok(r.status === 403, 'a moderator has no analytics');
 
@@ -592,6 +681,70 @@ const auditOf = async (action, targetUid) => (await adminList('adminAudit')).fil
   ok(r.status === 403, 'a moderator cannot read the audit log');
   r = await FI.start(); r = await FI.call('audit/list', { actor: U.fin.uid });
   ok(r.status === 200 && r.body.entries.every(e => e.actorUid === U.fin.uid), 'finance admin reads the audit log by admin');
+
+
+  // ── The old founder and moderator roles and the owner's account (security rules) ──
+  const F = await signUp('founder@test.dev');
+  await adminSet(`users/${F.uid}`, { uid: F.uid, displayName: 'Founder', displayNameLower: 'founder', username: 'founder', usernameLower: 'founder', avatar: '', role: 'founder', followerCount: 0, followingCount: 0 });
+  const ft = F.idToken, ot = U.owner.idToken, lm = U.legacymod.idToken;
+  ok((await userUpdate(ft, `users/${OWNER_UID}`, { displayName: 'Not the owner' })) === 403, "rules: a founder cannot edit the owner's profile");
+  ok((await userUpdate(ft, `users/${OWNER_UID}`, { role: 'suspended' })) === 403, "rules: … or change the owner's old-style role");
+  ok((await userDelete(ft, `users/${OWNER_UID}`)) === 403, "rules: … or delete the owner's profile");
+  ok((await userUpdate(ft, `users/${U.bex.uid}`, { bio: 'edited by the founder' })) === 200, 'rules: a founder still edits other profiles');
+  ok((await userUpdate(ot, `users/${OWNER_UID}`, { bio: 'my bio' })) === 200 && (await adminGet(`users/${OWNER_UID}`)).displayName === 'Owner', 'rules: the owner still edits their own profile, and nobody else did');
+  await adminSet(`notifications/${OWNER_UID}/items/n1`, { type: 'test', text: 'for the owner' });
+  await adminSet(`notifications/${U.bex.uid}/items/n1`, { type: 'test', text: 'for bex' });
+  await adminSet(`users/${OWNER_UID}/items/n1`, { type: 'test' });
+  await adminSet(`users/${U.bex.uid}/items/n1`, { type: 'test' });
+  ok((await userGet(ft, `notifications/${OWNER_UID}/items/n1`)) === 403 && (await userGet(ft, `notifications/${OWNER_UID}`)) === 403, "rules: a founder cannot read the owner's notifications");
+  ok((await userDelete(ft, `notifications/${OWNER_UID}/items/n1`)) === 403 && (await userDelete(ft, `users/${OWNER_UID}/items/n1`)) === 403, '… or delete them');
+  ok((await userGet(ft, `notifications/${U.bex.uid}/items/n1`)) === 200 && (await userDelete(ft, `users/${U.bex.uid}/items/n1`)) === 200, "rules: a founder still reads and clears others' notifications");
+  ok((await userGet(ot, `notifications/${OWNER_UID}/items/n1`)) === 200, 'rules: the owner reads their own notifications');
+  const oc = [OWNER_UID, U.ash.uid].sort().join('_'), xc = [U.ash.uid, U.cy.uid].sort().join('_');
+  await adminSet(`waveDMs/${oc}`, { participants: [OWNER_UID, U.ash.uid].sort() });
+  await adminSet(`waveDMs/${oc}/msgs/m1`, { senderUid: U.ash.uid, receiverUid: OWNER_UID, text: 'hi owner' });
+  await adminSet(`waveDMs/${xc}`, { participants: [U.ash.uid, U.cy.uid].sort() });
+  await adminSet(`waveDMs/${xc}/msgs/m1`, { senderUid: U.ash.uid, receiverUid: U.cy.uid, text: 'hi cy' });
+  ok((await userGet(ft, `waveDMs/${oc}`)) === 403 && (await userGet(ft, `waveDMs/${oc}/msgs/m1`)) === 403, "rules: a founder cannot read the owner's messages");
+  ok((await userDelete(ft, `waveDMs/${oc}/msgs/m1`)) === 403 && (await userDelete(ft, `waveDMs/${oc}`)) === 403, '… or delete them');
+  ok((await userUpdate(lm, `waveDMs/${oc}`, { flagged: true })) === 403 && (await userUpdate(lm, `waveDMs/${oc}/msgs/m1`, { text: '' })) === 403, '… and an old-style moderator cannot change them');
+  ok((await userGet(ft, `waveDMs/${xc}/msgs/m1`)) === 200 && (await userUpdate(lm, `waveDMs/${xc}`, { flagged: true })) === 200, "rules: the old roles still reach others' messages");
+  ok((await userGet(ot, `waveDMs/${oc}/msgs/m1`)) === 200, 'rules: the owner reads their own messages');
+  await adminSet('videos/fownerpost', { creatorId: OWNER_UID, mediaType: 'text', caption: 'owner post', status: 'published', visibility: 'public', comments: 1 });
+  await adminSet('videos/fownerpost/comments/c1', { authorId: OWNER_UID, text: 'owner comment' });
+  await adminSet('videos/fbexpost', { creatorId: U.bex.uid, mediaType: 'text', caption: 'bex post', status: 'published', visibility: 'public', comments: 1 });
+  await adminSet('videos/fbexpost/comments/c1', { authorId: U.bex.uid, text: 'bex comment' });
+  ok((await userDelete(ft, 'videos/fownerpost')) === 403 && (await userUpdate(lm, 'videos/fownerpost', { caption: 'changed' })) === 403, "rules: the old roles cannot delete or change the owner's posts");
+  ok((await userDelete(lm, 'videos/fownerpost/comments/c1')) === 403, "rules: … or remove the owner's comments");
+  ok((await userUpdate(lm, 'videos/fbexpost', { caption: 'changed' })) === 200 && (await userDelete(lm, 'videos/fbexpost/comments/c1')) === 200 && (await userDelete(ft, 'videos/fbexpost')) === 200, "rules: … but still moderate everyone else's");
+  const liveDoc = (host, title) => ({ hostId: host, status: 'live', isLive: true, engine: 'livekit', title, seats: {}, startedAt: Date.now(), heartbeatAt: Date.now() });
+  await adminSet(`liveRooms/${OWNER_UID}`, liveDoc(OWNER_UID, 'Owner live'));
+  await adminSet(`liveRooms/${U.cy.uid}`, liveDoc(U.cy.uid, 'Cy live'));
+  await adminSet(`liveRooms/${U.cy.uid}/liveMessages/om`, { userId: OWNER_UID, type: 'chat', text: 'owner chat' });
+  await adminSet(`liveRooms/${U.cy.uid}/liveMessages/bm`, { userId: U.bex.uid, type: 'chat', text: 'bex chat' });
+  await adminSet(`liveUsers/${OWNER_UID}`, { uid: OWNER_UID });
+  await adminSet(`liveUsers/${U.cy.uid}`, { uid: U.cy.uid });
+  await adminSet('battles/fb1', { a: OWNER_UID, b: U.ash.uid, participants: [OWNER_UID, U.ash.uid], status: 'live' });
+  await adminSet('battles/fb2', { a: U.ash.uid, b: U.cy.uid, participants: [U.ash.uid, U.cy.uid], status: 'live' });
+  ok((await userDelete(ft, `liveRooms/${OWNER_UID}`)) === 403 && (await userDelete(ft, `liveUsers/${OWNER_UID}`)) === 403, "rules: a founder cannot end the owner's live");
+  ok((await userDelete(ft, `liveRooms/${U.cy.uid}/liveMessages/om`)) === 403, "rules: … or delete the owner's live chat");
+  ok((await userDelete(ft, 'battles/fb1')) === 403, 'rules: … or delete a battle the owner is in');
+  ok((await userDelete(ft, `liveRooms/${U.cy.uid}/liveMessages/bm`)) === 200 && (await userDelete(ft, 'battles/fb2')) === 200
+    && (await userDelete(ft, `liveUsers/${U.cy.uid}`)) === 200 && (await userDelete(ft, `liveRooms/${U.cy.uid}`)) === 200, 'rules: … but still does all that to others');
+  await adminSet(`waveBlocks/${OWNER_UID}_${U.bex.uid}`, { blockerId: OWNER_UID, blockedId: U.bex.uid });
+  await adminSet(`waveBlocks/${U.ash.uid}_${U.bex.uid}`, { blockerId: U.ash.uid, blockedId: U.bex.uid });
+  await adminSet(`paypalAccounts/${OWNER_UID}`, { email: 'owner-pay@test.dev' });
+  await adminSet(`paypalAccounts/${U.ash.uid}`, { email: 'ash-pay@test.dev' });
+  ok((await userDelete(ft, `waveBlocks/${OWNER_UID}_${U.bex.uid}`)) === 403, "rules: a founder cannot undo the owner's blocks");
+  ok((await userGet(ft, `paypalAccounts/${OWNER_UID}`)) === 403 && (await userDelete(ft, `paypalAccounts/${OWNER_UID}`)) === 403, "rules: … or read or delete the owner's PayPal details");
+  ok((await userDelete(ft, `waveBlocks/${U.ash.uid}_${U.bex.uid}`)) === 200 && (await userGet(ft, `paypalAccounts/${U.ash.uid}`)) === 200, 'rules: … but still can for others');
+  ok((await userGet(ot, `paypalAccounts/${OWNER_UID}`)) === 200, 'rules: the owner reads their own PayPal details');
+  ok((await userSet(ft, 'founderStats/ownerTest', { ok: true })) === 200, 'rules: the founder role keeps its platform-wide tools');
+  // The app's check-in (here, after the activity counts are checked): an owner record shows no Admin button.
+  await adminSet(`adminRoles/${U.cy.uid}`, { role: 'owner' });
+  r = await post('/legends/ping', { idToken: U.cy.idToken });
+  ok(r.status === 200 && r.body.admin === null, "an owner record for another account shows no Admin button in that account's app");
+  await adminDelete(`adminRoles/${U.cy.uid}`);
 
   console.log(`\n${passes} passed, ${fails} failed`);
   process.exit(fails ? 1 : 0);

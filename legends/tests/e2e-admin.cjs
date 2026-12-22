@@ -19,6 +19,8 @@
  *   - Phone, tablet and desktop layouts: the drawer menu, and no sideways scrolling.
  */
 const H = require('./harness.cjs');
+// The permanent owner: the Firebase Auth UID of the @nthntjrn account (admin-api.js OWNER_UID).
+const OWNER_UID = 'roEBXk6T5UYYo3P97Qy48Hg1LEC3';
 const crypto = require('crypto');
 const path = require('path');
 const OUT = path.join(__dirname, 'output');
@@ -116,14 +118,17 @@ const noSideScroll = page => page.evaluate(() => document.documentElement.scroll
   const tom = await H.newUser(browser, { name: 'tom', viewport: phone });
   const rae = await H.newUser(browser, { name: 'rae', viewport: phone });
   const mia = await H.newUser(browser, { name: 'mia', viewport: phone });
-  await H.register(owner.page, { name: 'Olive Owner', username: 'olive', email: 'olive@test.dev' });
+  // The owner signs up through the app as the account with the UID pinned in the Worker (the real owner's).
+  await H.registerWithUid(owner.page, OWNER_UID, { name: 'Olive Owner', username: 'olive', email: 'olive@test.dev' });
   await H.register(tom.page, { name: 'Tom Target', username: 'tom', email: 'tom@test.dev' });
   await H.register(rae.page, { name: 'Rae Regular', username: 'rae', email: 'rae@test.dev' });
   await H.register(mia.page, { name: 'Mia Mod', username: 'mia', email: 'mia@test.dev' });
   for (const x of [owner, tom, rae, mia]) x.uid = await H.uidOf(x.page);
   ok(owner.uid && tom.uid && rae.uid && mia.uid, 'registered an owner and three Legends');
-  // The first owner is created in the Firebase console (adminRoles/{uid}), never from the app.
-  await H.adminSet(`adminRoles/${owner.uid}`, { role: 'owner' });
+  ok(owner.uid === OWNER_UID && !(await H.adminGet(`adminRoles/${owner.uid}`)), `the owner is the pinned UID, with no adminRoles record (${owner.uid})`);
+  // An owner record typed into adminRoles makes no one owner: Rae gets one and still sees nothing.
+  await H.adminSet(`adminRoles/${rae.uid}`, { role: 'owner' });
+  await rae.page.reload();
   await H.adminSet(`wallets/${rae.uid}`, { uid: rae.uid, shadowCoins: 500 });
 
   // ── A regular Legend sees no admin navigation, and the server refuses them ──
@@ -147,6 +152,7 @@ const noSideScroll = page => page.evaluate(() => document.documentElement.scroll
   ok((await sdkWrite(rae.page, 'set', `adminRoles/${rae.uid}`, { role: 'owner' })) === 'permission-denied', 'the rules refuse a self-made admin role');
   ok((await sdkWrite(rae.page, 'set', 'siteSettings/features', { live: false })) === 'permission-denied', 'and platform settings written from the app');
   ok((await sdkWrite(rae.page, 'update', `users/${rae.uid}`, { 'moderation.status': 'active' })) === 'permission-denied', 'and a Legend changing their own moderation record');
+  await H.adminDelete(`adminRoles/${rae.uid}`);
 
   // ── The owner enters the Control Center ──
   await owner.page.reload();
@@ -296,6 +302,25 @@ const noSideScroll = page => page.evaluate(() => document.documentElement.scroll
   ok(r.status === 403, 'only the owner assigns roles');
   r = await api(mia.page, 'users/warn', { uid: rae.uid, reason: 'Moderator warning test', message: 'Please be kind.' });
   ok(r.status === 200, 'the moderator can warn a Legend');
+  // The owner's account, seen by the moderator: no actions, and the Worker refuses them anyway.
+  await enter(mia.page, 'users');
+  await mia.page.fill('[data-search="users"]', 'olive');
+  await openRow(mia.page, owner.uid);
+  await mia.page.waitForSelector('[data-owner-protected]', { timeout: 10000 });
+  ok(!(await mia.page.$('.adm-hero-user [data-action="warn"], .adm-hero-user [data-action="suspend"], .adm-hero-user [data-action="ban"], .adm-hero-user [data-action="live-restrict"]')), "the owner's account shows the moderator no warn, suspend, ban or live buttons");
+  ok((await mia.page.textContent('[data-owner-protected]')).includes('permanent owner'), 'and says it is the permanent owner account');
+  await shot(mia.page, '79-owner-protected');
+  r = await api(mia.page, 'users/suspend', { uid: owner.uid, days: 1, reason: 'testing the owner', confirm: 'olive' });
+  ok(r.status === 403 && r.body.error === 'target_is_owner', `the Worker refuses to suspend the owner (${r.status} ${r.body.error})`);
+  r = await api(mia.page, 'users/ban', { uid: owner.uid, reason: 'testing the owner', confirm: 'olive' });
+  ok(r.status === 403 && r.body.error === 'target_is_owner', 'or ban them');
+  ok(!(await H.adminGet(`users/${owner.uid}`)).moderation, "and the owner's account is untouched");
+  await enter(owner.page, 'settings');
+  await owner.page.click('[data-tab="roles"]');
+  await owner.page.waitForSelector(`#roles tr[data-row="${owner.uid}"], [data-panel="roles"] tr[data-row="${owner.uid}"], tr[data-row="${owner.uid}"]`, { timeout: 10000 });
+  ok((await owner.page.textContent(`tr[data-row="${owner.uid}"]`)).includes('Permanent owner'), 'the admins list shows the owner as the permanent owner');
+  ok((await owner.page.textContent(`tr[data-row="${mia.uid}"]`)).includes('Moderator'), 'next to the moderator the owner appointed');
+  await owner.page.click('[data-tab="features"]'); // back to the first tab, where the next section starts
   await mia.page.setViewportSize({ width: 390, height: 844 });
   await mia.page.click('[data-admin-menu]');
   ok(await until(() => mia.page.$eval('.adm', e => e.classList.contains('nav-open')), 3000), 'on a phone the menu opens as a drawer');

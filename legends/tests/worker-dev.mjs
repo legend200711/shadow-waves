@@ -5,6 +5,8 @@
  * Replay/clip uploads use MEDIA_PART_SIZE-byte parts (default 256 KiB, so a short test live
  * spans many parts); the bucket enforces that size as R2 enforces its 5 MiB minimum.
  * GET /__test/r2 lists the bucket (objects and unfinished uploads), for tests.
+ * POST /__test/fresh-isolate loads the Worker again, as a new isolate: nothing kept in memory
+ * (rate-limit counters, key caches) carries over from the last test suite. resetEmulators() calls it.
  * Testing only — never used in production.
  */
 import http from 'node:http';
@@ -19,7 +21,7 @@ const { build } = await import(process.env.TOOLS_DIR ? pathToFileURL(path.join(p
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lgw-')), 'worker.mjs');
 await build({ entryPoints: [path.join(repo, 'wave-worker.js')], bundle: true, format: 'esm', platform: 'neutral', outfile: out, logLevel: 'warning' });
-const worker = (await import(pathToFileURL(out).href)).default;
+let worker = (await import(pathToFileURL(out).href)).default, isolates = 1;
 
 const MEDIA_PART_SIZE = Number(process.env.MEDIA_PART_SIZE || 256 * 1024);
 const BUCKET = createMemoryBucket({ minPartSize: MEDIA_PART_SIZE });
@@ -35,6 +37,11 @@ const env = {
 };
 const port = Number(process.env.PORT || 8787);
 http.createServer(async (req, res) => {
+  if (req.url === '/__test/fresh-isolate' && req.method === 'POST') {
+    worker = (await import(`${pathToFileURL(out).href}?isolate=${++isolates}`)).default;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok: true, isolate: isolates }));
+  }
   if (req.url === '/__test/r2') {
     const objects = [...BUCKET.objects].map(([key, o]) => ({ key, size: o.bytes.length, type: o.httpMetadata.contentType || '', meta: o.customMetadata }));
     const uploads = [...BUCKET.uploads].map(([id, u]) => ({ id, key: u.key, parts: [...u.parts.keys()] }));

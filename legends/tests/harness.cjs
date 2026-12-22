@@ -54,6 +54,26 @@ async function login(page, { email, password = 'Legend123!' }) {
   await page.click('button[type=submit]');
   await page.waitForFunction(() => location.hash.startsWith('#/home'), null, { timeout: 20000 });
 }
+/**
+ * Sign up through the real app as a Firebase Auth account with a chosen UID: the Auth emulator
+ * creates the account with that UID, then the app's own sign-in and onboarding make the profile.
+ */
+async function registerWithUid(page, uid, { name, username, email, password = 'Legend123!' }) {
+  const r = await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/projects/shadow-nexus-wave/accounts', {
+    method: 'POST', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }, body: JSON.stringify({ localId: uid, email, password }),
+  });
+  if (!r.ok) throw new Error(`could not create the account ${uid}: ${r.status} ${await r.text()}`);
+  await page.goto(appUrl('/auth/login'));
+  await page.fill('#loginEmail', email);
+  await page.fill('#loginPassword', password);
+  await page.click('button[type=submit]');
+  await page.waitForFunction(() => location.hash.startsWith('#/onboarding'), null, { timeout: 20000 });
+  await page.fill('#obName', name);
+  await page.fill('#obUsername', username);
+  await page.waitForTimeout(700); // the Legend name check
+  await page.click('button[type=submit]');
+  await page.waitForFunction(() => location.hash.startsWith('#/home'), null, { timeout: 20000 });
+}
 async function go(page, hash) {
   await page.evaluate(h => { location.hash = h; }, hash);
   await page.waitForTimeout(400);
@@ -102,7 +122,10 @@ async function adminDelete(docPath) {
 async function resetEmulators() {
   await fetch('http://127.0.0.1:8080/emulator/v1/projects/shadow-nexus-wave/databases/(default)/documents', { method: 'DELETE' });
   await fetch('http://127.0.0.1:9099/emulator/v1/projects/shadow-nexus-wave/accounts', { method: 'DELETE' });
+  // A new Worker isolate too, so in-memory rate limits don't carry over between suites (the owner's
+  // UID is the same in every suite). Older local Workers don't have this; that's fine.
+  await fetch(`${WORKER}/__test/fresh-isolate`, { method: 'POST' }).catch(() => {});
 }
 async function uidOf(page) { return page.evaluate(async () => (await import('/legends/js/core/store.js')).store.get().user?.uid); }
 
-module.exports = { launch, newUser, appUrl, register, login, go, adminSet, adminGet, adminList, adminDelete, resetEmulators, uidOf, APP_URL };
+module.exports = { launch, newUser, appUrl, register, registerWithUid, login, go, adminSet, adminGet, adminList, adminDelete, resetEmulators, uidOf, APP_URL };

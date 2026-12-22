@@ -95,7 +95,7 @@ function roles(me) {
     { label: 'Permissions', cell: r => (r.role === 'owner' ? 'Everything' : `${r.permissions.length}${r.custom ? ' (custom)' : ''}`) },
     { label: '2FA', cell: r => (r.twoFactor ? badge('On', 'green') : badge('Off', 'orange')) },
     { label: 'Granted by', cell: r => r.grantedBy },
-    { label: '', cell: r => (r.role === 'owner' || r.uid === me.admin.uid ? h('small.muted', r.role === 'owner' ? 'Set in the Firebase console' : 'You') : h('div.adm-actions',
+    { label: '', cell: r => (r.role === 'owner' || r.uid === me.admin.uid ? h('small.muted', r.role === 'owner' ? 'Permanent owner' : 'You') : h('div.adm-actions',
       actionBtn('Change', () => act.setRole({ uid: r.uid, username: r.username, displayName: r.name }, r).then(x => x && run()), { id: `role-change-${r.uid}` }),
       actionBtn('Remove', () => act.removeRole({ uid: r.uid, username: r.username, displayName: r.name }).then(x => x && run()), { tone: 'danger', id: `role-remove-${r.uid}` }))) },
   ] }));
