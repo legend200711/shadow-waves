@@ -6,7 +6,7 @@ export {
   onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword,
   signOut, sendPasswordResetEmail, GoogleAuthProvider, signInWithPopup,
   updateProfile as updateAuthProfile, EmailAuthProvider, reauthenticateWithCredential,
-  updatePassword, connectAuthEmulator, deleteUser,
+  reauthenticateWithPopup, updatePassword, connectAuthEmulator, deleteUser,
 } from 'https://www.gstatic.com/firebasejs/12.18.0/firebase-auth.js';
 
 export {

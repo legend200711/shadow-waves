@@ -35,6 +35,8 @@
  */
 import { GIFTS, CREATOR_PCT } from '../shared/gift-catalog.js';
 import { handleMedia, checkMediaAccess as mediaAccess, isProtectedMediaKey } from './media-api.js';
+import { handleAdmin, handleMemberEndpoints } from './admin-api.js';
+import { restrictionOf } from '../shared/admin-roles.js';
 
 const json = (c, status, body) => new Response(JSON.stringify(body), {
   status, headers: { ...c.cors, ...c.sec, 'Content-Type': 'application/json' },
@@ -68,9 +70,13 @@ async function verify(env, c, idToken) {
 const dbRoot = (env, c) => `projects/${c.projectId}/databases/(default)/documents`;
 const apiBase = (env) => isEmu(env) ? `http://${env.FIRESTORE_EMULATOR_HOST}/v1/` : 'https://firestore.googleapis.com/v1/';
 
-let saToken = null; // { token, exp }
-async function serviceToken(env) {
+const DATASTORE_SCOPE = 'https://www.googleapis.com/auth/datastore';
+const saTokens = new Map(); // scope → { token, exp }
+const serviceToken = env => serviceTokenFor(env, DATASTORE_SCOPE);
+/** An OAuth access token for the Worker's service account, for the given scope(s). */
+async function serviceTokenFor(env, scope) {
   if (isEmu(env)) return 'owner';
+  const saToken = saTokens.get(scope);
   if (saToken && saToken.exp > Date.now() + 60000) return saToken.token;
   const email = env.WAVE_SA_CLIENT_EMAIL, pem = env.WAVE_SA_PRIVATE_KEY;
   if (!email || !pem) throw Object.assign(new Error('not_configured'), { status: 500 });
@@ -79,7 +85,7 @@ async function serviceToken(env) {
   const enc = o => b64url(new TextEncoder().encode(JSON.stringify(o)));
   const input = `${enc({ alg: 'RS256', typ: 'JWT' })}.${enc({
     iss: email, sub: email, aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600,
-    scope: 'https://www.googleapis.com/auth/datastore',
+    scope,
   })}`;
   const der = Uint8Array.from(atob(pem.replace(/\\n/g, '\n').replace(/-----(BEGIN|END) PRIVATE KEY-----/g, '').replace(/\s+/g, '')), ch => ch.charCodeAt(0));
   const key = await crypto.subtle.importKey('pkcs8', der.buffer, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
@@ -90,8 +96,8 @@ async function serviceToken(env) {
   });
   const d = await r.json().catch(() => ({}));
   if (!r.ok || !d.access_token) throw Object.assign(new Error('service_auth_failed'), { status: 500 });
-  saToken = { token: d.access_token, exp: Date.now() + (d.expires_in || 3600) * 1000 };
-  return saToken.token;
+  saTokens.set(scope, { token: d.access_token, exp: Date.now() + (d.expires_in || 3600) * 1000 });
+  return d.access_token;
 }
 
 function enc(v) {
@@ -251,8 +257,10 @@ async function handleGift(request, env, c) {
   const { giftId, recipientUid, context = {}, clientTxId } = body;
   // mode 'test' = the app shows unlimited TEST coins: never fall back to spending real coins.
   const wantTest = body.mode === 'test';
-  const base = GIFTS.find(g => g.id === giftId);
-  if (!base) return json(c, 400, { error: 'unknown_gift' });
+  // A built-in gift (shared/gift-catalog.js), or a custom one added in the Admin Control Center
+  // (giftCatalog/{id} with custom: true), read below in the transaction.
+  const builtIn = GIFTS.find(g => g.id === giftId);
+  if (!builtIn && !/^[a-z0-9_]{3,40}$/.test(giftId || '')) return json(c, 400, { error: 'unknown_gift' });
   if (!UID_RE.test(recipientUid || '')) return json(c, 400, { error: 'invalid_recipient' });
   if (recipientUid === uid) return json(c, 400, { error: 'self_gift' });
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(clientTxId || '')) return json(c, 400, { error: 'invalid_tx' });
@@ -289,7 +297,13 @@ async function handleGift(request, env, c) {
     if (D.tx) { await rollback(); return json(c, 200, { ok: true, duplicate: true, txId, balance: D.wallet?.shadowCoins ?? null }); }
     if (D.testTx) { await rollback(); return json(c, 200, { ok: true, duplicate: true, txId: testTxId, test: true, balance: null }); }
     if (D.settings && D.settings.enabled === false) return fail(403, 'gifting_disabled');
-    if (D.cat && D.cat.enabled === false) return fail(400, 'gift_disabled');
+    const custom = !builtIn && D.cat?.custom === true && !D.cat.deleted && typeof D.cat.coins === 'number' && D.cat.coins >= 1;
+    if (!builtIn && !custom) return fail(400, 'unknown_gift');
+    if (D.cat && (D.cat.enabled === false || D.cat.deleted === true)) return fail(400, 'gift_disabled');
+    const catName = typeof D.cat?.name === 'string' && D.cat.name.trim() ? D.cat.name.trim().slice(0, 40) : null;
+    const base = builtIn ? { ...builtIn, name: catName || builtIn.name } : { id: giftId, name: catName || giftId, coins: Math.floor(D.cat.coins), tier: D.cat.tier || 1 };
+    // A suspended or banned Legend can't send gifts (the Admin Control Center sets users/{uid}.moderation).
+    if (restrictionOf(D.sender).blocked) return fail(403, 'account_restricted');
     const price = typeof D.cat?.coins === 'number' && D.cat.coins > 0 ? Math.floor(D.cat.coins) : base.coins;
     if (!D.recipient) return fail(404, 'recipient_not_found');
     if (D.blockA || D.blockB) return fail(403, 'blocked');
@@ -417,6 +431,8 @@ async function handleUpload(request, env, c) {
   if (!claims) return json(c, 401, { error: 'unauthorized' });
   const folder = String(form.get('folder') || '');
   if (!UPLOAD_FOLDERS.has(folder)) return json(c, 400, { error: 'bad_folder' });
+  const refused = await uploadRefusal(env, c, claims.sub, form.get('idToken'));
+  if (refused) return json(c, 403, { error: refused, message: refused === 'uploads_disabled' ? 'Uploads are paused by the LEGENDS team right now.' : 'Your account is restricted, so you can\'t upload right now.' });
   const file = form.get('file');
   if (!file || typeof file === 'string') return json(c, 400, { error: 'no_file' });
   const type = (file.type || '').split(';')[0].trim().toLowerCase();
@@ -429,6 +445,21 @@ async function handleUpload(request, env, c) {
     customMetadata: { uploaderUid: claims.sub, app: 'legends', folder },
   });
   return json(c, 200, { url: `${new URL(request.url).origin}/${key}`, key });
+}
+
+/**
+ * 'account_restricted' for a suspended or banned Legend, 'uploads_disabled' when the Admin Control
+ * Center turned uploads off (siteSettings/features.uploads), else null. Both documents are public
+ * reads, so the caller's own token reads them. If Firestore can't be reached the upload goes ahead:
+ * the post itself is still checked by the rules.
+ */
+async function uploadRefusal(env, c, uid, idToken) {
+  try {
+    const [u, features] = await Promise.all([getAsUser(env, c, `users/${uid}`, idToken), getAsUser(env, c, 'siteSettings/features', idToken)]);
+    if (restrictionOf(u).blocked) return 'account_restricted';
+    if (features?.uploads === false) return 'uploads_disabled';
+  } catch (e) { console.warn('[legends/upload] restriction check skipped', e.message); }
+  return null;
 }
 
 /* ═══════════════ ICE servers for phone-to-phone live video ═══════════════ */
@@ -454,6 +485,9 @@ async function handleIce(request, env, c) {
 
 /* ═══════════════ Replays & clips (media-api.js) ═══════════════ */
 const MEDIA_HELPERS = { json, verify, getAsUser, fs, dbRoot, apiBase, decFields, isEmu };
+/* ═══════════════ Admin Control Center (admin-api.js) ═══════════════ */
+const ADMIN_HELPERS = { json, verify, fs, dbRoot, apiBase, enc, encFields, decFields, isEmu, serviceToken, serviceTokenFor };
+const MEMBER_PATHS = new Set(['/legends/ping', '/legends/account/status', '/legends/appeal', '/legends/announcement/seen']);
 export { isProtectedMediaKey };
 /** For wave-worker.js's GET route: null when legends/replays|clips/… may be served, else the refusal. */
 export const checkMediaAccess = (request, env, key, c) => mediaAccess(request, env, key, c, MEDIA_HELPERS);
@@ -475,6 +509,8 @@ export async function handleLegends(request, env, c) {
     if (path === '/legends/upload') return await handleUpload(request, env, c);
     if (path === '/legends/ice') return await handleIce(request, env, c);
     if (path.startsWith('/legends/media/')) return await handleMedia(request, env, c, MEDIA_HELPERS);
+    if (path.startsWith('/legends/admin/')) return await handleAdmin(request, env, c, ADMIN_HELPERS);
+    if (MEMBER_PATHS.has(path)) return await handleMemberEndpoints(request, env, c, ADMIN_HELPERS);
   } catch (e) {
     console.error('[legends]', path, e.message, e.detail || '');
     return json(c, e.status === 500 ? 500 : 502, { error: 'server_error', message: e.message });

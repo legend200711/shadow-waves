@@ -43,6 +43,15 @@ rules_version = '2';
 //   /testEntitlements/{uid}               — admin-granted TEST gift coins (Firebase console only)
 //   /testGiftTransactions/{uid}/gifts     — TEST gift ledger (Worker only; never real coins)
 //
+// LEGENDS Admin Control Center (legends/worker/admin-api.js). No match blocks below, so no app
+// user can read or write them; the Worker reaches them with its service account:
+//   adminRoles/{uid} (the OWNER is added in the Firebase console only), adminSessions,
+//   adminSecurity (2FA), adminAudit, adminRate, adminLimits, adminConfig, adminStats,
+//   adminBroadcasts, moderationCases, appeals, walletAdjustments, activityDays, activityMonths,
+//   liveSessions, announcements.
+// A suspension, ban or live restriction is users/{uid}.moderation, written by the Worker only:
+// accountOk() and liveOk() below enforce it here; siteSettings/features turns features off.
+//
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -112,6 +121,40 @@ service cloud.firestore {
     function touchesRoleField() {
       return request.resource.data.diff(resource.data).affectedKeys().hasAny(['role'])
         && !(!('role' in resource.data) && request.resource.data.role == 'member');
+    }
+
+    // ── LEGENDS Admin Control Center: restrictions and feature switches ──
+    // users/{uid}.moderation = { status: 'active'|'suspended'|'banned', until, liveUntil, … }
+    function modOf(uid) {
+      let p = /databases/$(database)/documents/users/$(uid);
+      return exists(p) ? get(p).data.get('moderation', {}) : {};
+    }
+    function blockedBy(m) {
+      return m.get('status', 'active') == 'banned'
+        || (m.get('status', 'active') == 'suspended'
+            && (m.get('until', null) == null || m.get('until', null) > request.time));
+    }
+    // The caller isn't suspended or banned.
+    function accountOk() {
+      return !blockedBy(modOf(request.auth.uid));
+    }
+    // The caller may go live: not suspended or banned, and not restricted from going live.
+    function liveOk() {
+      let m = modOf(request.auth.uid);
+      return !blockedBy(m) && (m.get('liveUntil', null) == null || m.get('liveUntil', null) <= request.time);
+    }
+    // siteSettings/features.{name}: on unless the Admin Control Center turned it off.
+    function featureOn(name) {
+      let p = /databases/$(database)/documents/siteSettings/features;
+      return !exists(p) || get(p).data.get(name, true) != false;
+    }
+    function touchesModeration() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny(['moderation']);
+    }
+    // A live room's host turns an ended room back on (status, or the legacy isLive flag).
+    function goesLive() {
+      return (request.resource.data.get('status', '') == 'live' && resource.data.get('status', '') != 'live')
+        || (request.resource.data.get('isLive', false) == true && resource.data.get('isLive', false) != true);
     }
 
     // ── LEGENDS helpers ──────────────────────────────────────────────────
@@ -295,12 +338,16 @@ service cloud.firestore {
         && request.resource.data.get('followerCount', 0) == 0
         && request.resource.data.get('giftCoinsReceived', 0) == 0
         && request.resource.data.get('role', 'member') == 'member'
-        && !('email' in request.resource.data);
-      allow delete: if isOwner(uid);
+        && !('email' in request.resource.data)
+        && !('moderation' in request.resource.data);
+      // A suspended or banned Legend can't delete the profile (and its restriction) to start over.
+      allow delete: if isOwner(uid) && !blockedBy(resource.data.get('moderation', {}));
+      // Only a founder may edit another profile freely (a legacy moderator or admin could
+      // otherwise make themselves founder). Restrictions (moderation) are the Worker's alone.
       allow update: if
-        (isOwner(uid) && !touchesRoleField() && ownerCountersOk())
+        (isOwner(uid) && !touchesRoleField() && !touchesModeration() && ownerCountersOk())
         || (isSignedIn() && !isOwner(uid) && isDeliveryUpdate() && !touchesThemeFields() && othersCountersOk(uid))
-        || isModerator();
+        || (isFounder() && !touchesModeration());
 
       // Private account data (email, settings) — owner only.
       match /private/{docId} {
@@ -374,7 +421,8 @@ service cloud.firestore {
           && request.auth.uid in dmParticipants(convId)
           && request.resource.data.receiverUid in dmParticipants(convId)
           && request.resource.data.receiverUid != request.auth.uid
-          && mayMessage(request.resource.data.receiverUid);
+          && mayMessage(request.resource.data.receiverUid)
+          && accountOk();
         // Sender may unsend; receiver may only mark read.
         allow update: if isSignedIn()
           && ((request.auth.uid == resource.data.senderUid
@@ -429,7 +477,10 @@ service cloud.firestore {
 
       allow create: if isSignedIn()
         && request.resource.data.creatorId == request.auth.uid
-        && newVideoOk(videoId);
+        && newVideoOk(videoId)
+        && accountOk()
+        // The Admin Control Center's "Uploads" switch pauses new posts (not live replays or clips).
+        && (request.resource.data.get('kind', 'post') != 'post' || featureOn('uploads'));
 
       // Owners edit their post (but not its engagement counters); everyone
       // else may only move counters in lock-step with the matching docs.
@@ -447,7 +498,8 @@ service cloud.firestore {
       match /comments/{commentId} {
         allow read:   if isSignedIn();
         allow create: if isSignedIn()
-          && request.resource.data.authorId == request.auth.uid;
+          && request.resource.data.authorId == request.auth.uid
+          && accountOk();
         allow update: if false;
         // Author, the post's creator, or a moderator may remove a comment.
         allow delete: if isSignedIn()
@@ -511,7 +563,8 @@ service cloud.firestore {
       let d = request.resource.data;
       let keys = changed();
       let kind = o.get('kind', 'post');
-      return !keys.hasAny(['kind', 'creatorId', 'clip'])
+      return o.get('status', '') != 'removed'
+        && !keys.hasAny(['kind', 'creatorId', 'clip', 'removedBy', 'removedReason', 'removedAt'])
         && (kind == 'replay' || !keys.hasAny(['replay']))
         && (kind == 'post' || !keys.hasAny(['r2Key']))
         && (kind != 'replay' || (d.status in ['recording', 'processing', 'published', 'failed']
@@ -612,12 +665,14 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && request.auth.token.firebase.sign_in_provider != 'anonymous'
         && request.resource.data.hostId == request.auth.uid
-        && (uid == request.auth.uid || request.resource.data.get('engine', 'legacy') != 'livekit');
+        && (uid == request.auth.uid || request.resource.data.get('engine', 'legacy') != 'livekit')
+        && liveOk() && featureOn('live');
 
       allow update: if isSignedIn()
         && (
           (resource.data.hostId == request.auth.uid
-            && request.resource.data.get('seats', {}).size() <= 5)
+            && request.resource.data.get('seats', {}).size() <= 5
+            && (!goesLive() || (liveOk() && featureOn('live'))))
           // legacy viewers counter + likes
           || (resource.data.get('engine', 'legacy') != 'livekit'
               && changed().hasOnly(['viewers', 'likes']))
@@ -644,6 +699,7 @@ service cloud.firestore {
           && request.resource.data.get('type', 'chat') in ['chat', 'system', 'join', 'dailyFlame']
           && request.resource.data.get('text', '').size() <= 300
           && !(request.auth.uid in get(/databases/$(database)/documents/liveRooms/$(uid)).data.get('mutedUids', []))
+          && accountOk()
           && (!('dfLevel' in request.resource.data)
               || request.resource.data.dfLevel == get(dfMemberPath(uid, request.auth.uid)).data.level)
           && (request.resource.data.get('type', 'chat') != 'dailyFlame' || dfAnnounceOk(uid));
@@ -663,6 +719,7 @@ service cloud.firestore {
         allow create: if nonAnon()
           && request.resource.data.uid == guestUid
           && request.resource.data.status == 'pending'
+          && accountOk()
           && ((request.auth.uid == uid && request.resource.data.kind == 'invite')
               || (request.auth.uid == guestUid && request.resource.data.kind == 'request'));
         allow update: if isSignedIn()
@@ -678,6 +735,7 @@ service cloud.firestore {
         allow read: if isSignedIn() && (request.auth.uid == uid || request.auth.uid == fromUid);
         allow create: if nonAnon()
           && request.auth.uid == fromUid && fromUid != uid
+          && accountOk()
           && request.resource.data.keys().hasOnly(['from', 'name', 'avatar', 'status', 'createdAt'])
           && request.resource.data.from == fromUid
           && request.resource.data.status == 'pending'
@@ -700,9 +758,16 @@ service cloud.firestore {
       allow read: if true;
       allow create: if nonAnon()
         && request.resource.data.uid == request.auth.uid
-        && name.matches('^[a-z0-9_.]{3,24}$');
+        && name.matches('^[a-z0-9_.]{3,24}$')
+        && (featureOn('registrations') || hasLegendName());
       allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
       allow update: if false;
+    }
+
+    // An existing Legend (renaming), not a new sign-up.
+    function hasLegendName() {
+      let p = /databases/$(database)/documents/users/$(request.auth.uid);
+      return exists(p) && get(p).data.get('usernameLower', '') != '';
     }
 
     // follows/{follower}_{followee}
@@ -713,7 +778,8 @@ service cloud.firestore {
         && request.resource.data.followee != request.auth.uid
         && edgeId == request.auth.uid + '_' + request.resource.data.followee
         && exists(/databases/$(database)/documents/users/$(request.resource.data.followee))
-        && !exists(/databases/$(database)/documents/waveBlocks/$(request.resource.data.followee + '_' + request.auth.uid));
+        && !exists(/databases/$(database)/documents/waveBlocks/$(request.resource.data.followee + '_' + request.auth.uid))
+        && accountOk();
       // Either side can end the connection (unfollow / remove follower).
       allow delete: if isSignedIn()
         && (resource.data.follower == request.auth.uid || resource.data.followee == request.auth.uid);
@@ -727,7 +793,8 @@ service cloud.firestore {
         && request.resource.data.uid == request.auth.uid
         && flameId == request.auth.uid + '_' + request.resource.data.postId
         && request.resource.data.creatorId == get(/databases/$(database)/documents/videos/$(request.resource.data.postId)).data.creatorId
-        && request.resource.data.day == request.time.date().toMillis();
+        && request.resource.data.day == request.time.date().toMillis()
+        && accountOk();
       allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
       allow update: if false;
     }
@@ -760,8 +827,8 @@ service cloud.firestore {
     }
     // Stage battles (kind 'stage', legends/js/services/battle-session.js): the people on ONE
     // live's stage (host + co-hosts, 2–6) battle 1v1, 2v2, 3v3 or free-for-all. The host
-    // starts, cancels and finalises; viewers add flame points to one person (and their team)
-    // per write. Gift points are written by the gift endpoint (service account).
+    // starts, cancels and finalises; viewers add tap points to one person (and their team)
+    // per write. Taps are the only score: gifts never add battle points.
     function isStage(d) { return d.get('kind', 'duel') == 'stage'; }
     function stageCreateOk() {
       let d = request.resource.data;
@@ -823,10 +890,12 @@ service cloud.firestore {
 
     match /battles/{battleId} {
       allow read: if isSignedIn();
-      allow create: if nonAnon() && isStage(request.resource.data) && stageCreateOk();
+      allow create: if nonAnon() && isStage(request.resource.data) && stageCreateOk()
+        && accountOk() && featureOn('battles');
       allow update: if isSignedIn() && isStage(resource.data) && stageUpdateOk();
       allow create: if nonAnon()
         && !isStage(request.resource.data)
+        && accountOk() && featureOn('battles')
         && request.resource.data.a == request.auth.uid
         && request.resource.data.b != request.auth.uid
         && request.resource.data.participants == [request.auth.uid, request.resource.data.b]

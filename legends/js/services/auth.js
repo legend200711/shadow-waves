@@ -15,6 +15,7 @@ import {
 } from '../core/fb.js';
 import { COL } from '../core/config.js';
 import { store } from '../core/store.js';
+import { featureOn, requireFeature } from './platform.js';
 
 export const USERNAME_RE = /^[a-z0-9_.]{3,24}$/;
 export function normalizeUsername(u = '') { return u.trim().replace(/^@/, '').toLowerCase(); }
@@ -40,6 +41,10 @@ export async function isUsernameAvailable(u) {
 
 /** Atomically claim a username and create/upgrade the public profile. */
 export async function claimLegendName(user, { username, displayName }) {
+  // New Legend names can be paused in the Admin Control Center (the security rules refuse them too).
+  if (!featureOn('registrations') && !store.get().profile?.usernameLower) {
+    throw Object.assign(new Error('registrations_paused'), { userMessage: 'New Legend sign-ups are paused right now. Please try again later.' });
+  }
   const lower = normalizeUsername(username);
   const err = validateUsername(lower); if (err) throw Object.assign(new Error(err), { userMessage: err });
   const name = (displayName || '').trim().slice(0, 40) || lower;
@@ -90,6 +95,7 @@ export async function claimLegendName(user, { username, displayName }) {
 export async function register({ email, password, displayName, username }) {
   const e = validateEmail(email) || validatePassword(password) || validateUsername(username);
   if (e) throw Object.assign(new Error(e), { userMessage: e });
+  requireFeature('registrations');
   if (!(await isUsernameAvailable(username))) {
     const m = `@${normalizeUsername(username)} is already a Legend. Try another name.`;
     throw Object.assign(new Error(m), { userMessage: m });
@@ -107,7 +113,15 @@ export async function register({ email, password, displayName, username }) {
 
 export const login = (email, password) => signInWithEmailAndPassword(auth, email.trim(), password);
 export const loginWithGoogle = () => signInWithPopup(auth, new GoogleAuthProvider());
-export const logout = () => signOut(auth);
+/** Sign out: mark this Legend offline and end any admin session first (both need the sign-in). */
+export async function logout() {
+  try {
+    const [P, A] = await Promise.all([import('./presence.js'), import('./admin.js')]);
+    A.dropAdminSession();
+    await Promise.race([P.stopPresence(), new Promise(r => setTimeout(r, 1500))]);
+  } catch {}
+  return signOut(auth);
+}
 export const resetPassword = email => {
   const e = validateEmail(email); if (e) throw Object.assign(new Error(e), { userMessage: e });
   return sendPasswordResetEmail(auth, email.trim());

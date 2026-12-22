@@ -33,6 +33,7 @@ working and untouched. The old `index.html` is preserved as `wave-classic.html`.
 index.html                 app shell (loads legends/js/app.js)
 legends/
   css/legends.css          design tokens + all components
+  css/admin.css            Admin Control Center styles (loaded when it opens)
   js/app.js                bootstrap, nav, auth gate, route table
   js/core/                 config, firebase, router, store, dom helpers, format
   js/services/             data access only (no DOM): auth, users, posts, flames,
@@ -42,9 +43,15 @@ legends/
                            shared components (avatar, post tile, empty/loading)
   js/views/                one module per screen; each exports render(ctx)
                            returning a cleanup function
+  js/views/admin.js        Admin Control Center shell: entry, 2FA, section menu
+  js/views/admin/          one module per Control Center section
+  js/ui/admin/             Control Center parts: stat cards, tables, forms,
+                           confirmed actions, charts
+  shared/admin-roles.js    admin roles and permissions (the Worker enforces them)
   tests/                   Playwright E2E against Firebase emulators,
                            and the real Worker code run in Node
   worker/legends-api.js    Legends Worker routes (imported by wave-worker.js)
+  worker/admin-api.js      Admin Control Center API (mounted by legends-api.js)
 ```
 
 Routing uses hash routes (`#/home`, `#/legend/:uid`, `#/live/:hostUid` …). They
@@ -90,6 +97,11 @@ Search, Messages and Notifications sit in the top bar.
 | `…/members/{viewerId}/rewards/{rewardId}` | unlocked rewards with the time they were earned | that viewer, only when earned |
 | `dailyFlameCommunities/{creatorId}/levelUps/{viewerId}_{level}` | level history | that viewer, in the same transaction |
 | `siteSettings/dailyFlame` | optional Daily Flame configuration (XP table, awards, rewards, pause switch) | founder only |
+| `users/{uid}.moderation` | a restriction set in the Admin Control Center: `status` (active, suspended, banned), `until`, `liveUntil`, reason, message (section 9) | the Worker only; the rules refuse every app write to it |
+| `siteSettings/features`, `siteSettings/app`, `siteSettings/giftCategories` | feature switches and the maintenance message, application settings (default battle length), gift categories | the Worker (Admin Control Center); public read |
+| `giftCatalog/{id}` | also custom gifts: `custom: true`, name, coins, image, animation, category, order, enabled | the Worker (Admin Control Center) |
+| `adminRoles/{uid}` | administrator role (owner, super_admin, moderator, finance_admin, support_admin) and a super admin's `permissions` | the OWNER in the Firebase console; other roles by the owner through the Worker. No app access at all |
+| `adminSessions`, `adminSecurity`, `adminAudit`, `adminRate`, `adminLimits`, `adminConfig`, `adminStats`, `adminBroadcasts`, `moderationCases`, `appeals`, `walletAdjustments`, `announcements`, `activityDays`, `activityMonths`, `liveSessions` | Admin Control Center records: sessions (token hashes only), 2FA, the audit log, rate limits, daily coin limits, security policy, analytics cache, notification deliveries, moderation cases, appeals, coin adjustments, announcements, daily and monthly activity, past lives | the Worker only. No rules match these, so the app can't read or write them |
 
 ## 4. Daily Flame of Shadows (signature reaction)
 * **Flame**: tap to ignite or extinguish a blue shadow flame on any post. One per user per post. Counts toward `flames`.
@@ -349,7 +361,124 @@ Optional: a `MEDIA_URL_SECRET` Worker secret for the link signatures. Without it
 from `WAVE_SA_PRIVATE_KEY` is used. With neither, public videos still play and private ones
 can't be watched (the app says so).
 
-## 9. What requires backend configuration (cannot be done from code)
+## 9. Admin Control Center
+
+The Admin Control Center is part of the LEGENDS app (`#/admin`, `#/admin/:section`). There is no
+separate admin website. It uses the same Firebase sign-in, the same Worker and the same data
+(`users`, `wallets`, `giftTransactions`, `creatorEarnings`, `liveRooms`, `battles`, `reports`,
+`notifications`): a balance correction changes the Legend's real `wallets/{uid}`, a ban is
+written to `users/{uid}`, and ending a broadcast ends the real `liveRooms/{uid}`.
+
+**Who gets in.** Administrators are listed in `adminRoles/{uid}`: a `role`, plus an optional
+`permissions` list for a super admin. The rules have no match for that collection, so the app
+can't read or write it; only the Worker reads it, with its service account.
+* The OWNER is created in the Firebase console only (section 10).
+* Only an owner assigns, changes or removes the other roles (Users → a Legend → Make admin). Nobody
+  can change their own role, and owners are named only in the console.
+* The Admin button in the top bar and the Settings → Administration row appear only when the
+  Worker names the account as an admin in its answer to the app's check-in. That decides only
+  what is shown: the Worker checks every Control Center request again.
+
+| Role | Permissions |
+|---|---|
+| Owner | everything, including roles, admin security (2FA resets, session policy) and approving coin adjustments above an admin's limit |
+| Super Admin | every permission below by default; the owner can turn any of them off for each super admin |
+| Moderator | dashboard; users (view, history, warn, suspend, ban); livestreams (view, end, restrict going live); battles (view); moderation (reports, content removal, appeals) |
+| Finance Admin | dashboard; users (view); wallets (view, promotional coins, corrections); gifts; analytics; audit log |
+| Support Admin | dashboard; users (view, history, warn); wallets (view); moderation (view); appeals; targeted notifications |
+
+The roles and permissions are in `legends/shared/admin-roles.js`. The Worker enforces them; the
+app uses the same file only to decide what to show. An admin can't act on a more senior admin
+(a moderator can't suspend a super admin), and nobody can restrict an owner.
+
+**Every request** to `POST /legends/admin/<op>` (`legends/worker/admin-api.js`) passes these
+checks, in this order:
+1. The Firebase ID token is verified, as on every LEGENDS endpoint.
+2. The role is read from `adminRoles/{uid}` as it is now, so a removed role stops working at the
+   next request.
+3. The admin session. Entering the Control Center starts one: a random token kept in the tab's
+   `sessionStorage`; the Worker stores only its SHA-256 (`adminSessions`). It ends after 30
+   minutes idle or 12 hours in all (the owner can change both in Platform settings → Security),
+   on "Sign out of admin", on signing out of LEGENDS, and when it is revoked in My security.
+   Without 2FA, starting one needs a Firebase sign-in from the last 12 hours.
+4. Two-factor sign-in: an authenticator app (TOTP), with 8 one-time recovery codes. Each admin
+   can turn it on in My security, and the owner can require it for every admin. With 2FA on, a
+   session is issued only with a current code. A code works once, and 5 wrong codes lock
+   sign-in for 15 minutes.
+5. The operation's permission, from the role.
+6. Rate limits. Every request counts in the Worker instance: reads 240 a minute, changes 60 a
+   minute, sensitive operations 30 per 10 minutes, sign-in attempts 12 per 10 minutes. Changes
+   are also counted inside their own Firestore transaction.
+7. A typed confirmation for destructive operations, checked by the Worker:
+   * the Legend's @username to suspend, ban, restrict going live, end a broadcast, change or
+     remove a role, or reset 2FA;
+   * the amount for coins;
+   * the gift's id to delete a custom gift;
+   * `REMOVE` to remove content, `DELETE` to delete an announcement, `SEND` to message every
+     Legend and `SAVE` to save settings.
+8. Every change and its `adminAudit` record are written in one Firestore commit, so no change is
+   made without its record. The record holds:
+   * the admin and their role;
+   * the action and its target;
+   * the reason;
+   * the values before and after;
+   * the admin session and the browser;
+   * the server time.
+
+   Refused attempts (`access_denied`, `mfa_failed`) are recorded too.
+
+**Sections.**
+
+| Section | What it does |
+|---|---|
+| Dashboard | Legends: registered, online now (Realtime Database presence), active today, 7 and 30 days. Live: livestreams, co-hosts on stage, viewers, battles running. Coins: coins in wallets, creator earnings, gifts in 24 hours and 7 days. Needs attention: pending reports, open appeals, coin adjustments waiting for approval. Platform health: each service, checked by the Worker |
+| Users | search by @username, name, email or uid. Each Legend's account, wallet, earnings, reports, cases, appeals and history (account, moderation, admin actions, coin adjustments, reports filed and received). Warn, suspend (for a time or until lifted), ban (optionally also turning off sign-in), restore, unban, restrict going live. Roles and 2FA resets are owner only |
+| Coins & wallets | balances, transactions and earnings. Promotional coins and balance corrections, each with a required reason and the typed amount, with their full history. Above an admin's limit, an adjustment waits for the owner's approval. The limits are 10,000 promotional coins a time and 50,000 a day, and corrections of 5,000 a time |
+| Gifts | rename, re-price, categorise, re-order, enable and disable the built-in gifts. Add custom gifts with an uploaded image (PNG, JPG, WebP or GIF, up to 2 MB) and an optional animation (WebM, MP4, GIF, WebP or PNG, up to 8 MB), both stored in R2. Manage categories |
+| Livestreams | each live with its host, co-hosts, viewers, recent chat (with gifts) and reports. End a broadcast (the host and viewers see that the LEGENDS team ended it). Restrict a Legend from going live |
+| Battles | running and past battles with participants, teams, tap totals and winners. Read only: taps are the only way to win, and no admin operation writes battle points |
+| Moderation | reports on users, posts, clips, comments, lives and messages, acted on with a warning, suspension, ban or content removal, or dismissed. Active restrictions, case history, and appeals (approving one lifts the restriction) |
+| Notifications | announcements to every Legend (info, success, warning or critical; optional link, start and end), shown under the top bar until dismissed, with seen counts. Targeted notifications to chosen @usernames (up to 500) or to every Legend, with delivery status |
+| Analytics | new Legends, active Legends, posts, gifts and lives per day for 7, 30 or 90 days; monthly active Legends for 6 months. Each chart has a table view |
+| Platform settings | the feature switches (below), the default battle length, TEST coins on or off, and the admin security policy (owner only) |
+| Audit log | every admin action and refused attempt, filtered by action, admin or target |
+| My security | 2FA, recovery codes and one's own admin sessions |
+
+**Feature switches** live in `siteSettings/features`; gifts and the Daily Flame use their existing
+`platformSettings/gifts.enabled` and `siteSettings/dailyFlame.enabled`. Each one is enforced
+where the app can't get around it:
+
+| Switch | When off | Enforced by |
+|---|---|---|
+| Going live | nobody can start a live | rules (`liveRooms`: creating a room, or turning one back on) |
+| Battles | no new battles | rules (`battles` create) |
+| Gifts | no gifts | Worker (gift endpoint) |
+| Daily Flame | the Daily Flame is paused | rules and app (its existing pause switch) |
+| Posting & uploads | no new posts or uploads; live replays and clips still save | rules (`videos` create, kind `post`) and Worker (uploads) |
+| New registrations | no new Legend names; existing Legends can still rename | rules (`usernames` create) |
+| Maintenance mode | everyone but admins sees a maintenance screen with the owner's message | app only |
+
+**Restrictions.** A suspension, ban or live restriction is `users/{uid}.moderation`, which only
+the Worker writes. The security rules read it (`accountOk()`, `liveOk()`):
+* A suspended or banned Legend can't post, comment, message, follow, send flames, chat in lives,
+  ask to co-host, battle or go live. The Worker also refuses their gifts and uploads.
+* A Legend restricted from going live keeps everything else.
+
+The app sends a restricted Legend to `#/restricted`. It shows the reason, the end date and the
+team's message, and lets them appeal once (`POST /legends/appeal`). For a ban, the admin can also
+turn off the account's sign-in in Firebase Auth.
+
+**The check-in** (`POST /legends/ping`, `services/presence.js`). The app sends it:
+* when it starts;
+* every 30 minutes while it is visible;
+* when it comes back to the foreground after 5 minutes or more.
+
+The check-in counts the Legend as active for the day and month (`activityDays`, `activityMonths`;
+the analytics read these). It returns the account's own admin role, for the Admin button, and the
+current announcements. The online counts come from the app's Realtime Database presence
+(`presence/{uid}`, the existing rule).
+
+## 10. What requires backend configuration (cannot be done from code)
 | Feature | Needs |
 |---|---|
 | Live video | Deploy the Realtime Database rules (`database-wave.rules.json`, adds `legendsMesh`). Optional: Cloudflare TURN secrets `TURN_KEY_ID` / `TURN_KEY_API_TOKEN` on the Worker so phones on strict networks can connect |
@@ -362,6 +491,7 @@ can't be watched (the app says so).
 | Stage battles | Publish the updated `firestore-wave.rules` (adds the `kind: 'stage'` battle rules; duel rules unchanged) and redeploy the Worker (stage battle gifts). Deploy the Worker first (or together): it only adds a branch for stage battles, duels and live gifts are unchanged. Until the rules are published, starting a stage battle fails with a permission error and the live itself is unaffected. Publishing the rules with the old Worker still deployed would let stage battles start while their gifts are refused. No new indexes |
 | Tap-only battle scoring | Redeploy the Worker (pushing to `main` does it through Workers Builds; or paste `legends/worker/dist/wave-worker.bundle.js`). Until the new Worker runs, gifts sent during a battle still add their coin value to the score. No rules, index or configuration change: the rules already accept only taps from phones |
 | THE DAILY FLAME | Publish the updated `firestore-wave.rules` (Firebase console → Firestore → Rules). Until then the app says the Daily Flame isn't set up yet instead of pretending to work. Optional: `siteSettings/dailyFlame` (section 6). No Worker change, no new indexes |
+| Admin Control Center | 1. Publish the updated `firestore-wave.rules` and redeploy the Worker (section 9). 2. Name the OWNER: in Firestore → `usernames` → your username, copy `uid`; then start collection `adminRoles` → Document ID: that uid → field `role` (string) `owner`. Sign in to LEGENDS again (or reload) and the Admin button appears. 3. Optional, in Google Cloud IAM for the Worker's service account (`WAVE_SA_CLIENT_EMAIL`): Firebase Authentication Admin (turning off a banned account's sign-in, searching by email) and Firebase Realtime Database Viewer (online counts). Without them those parts say they are unavailable, and bans still apply through the rules. No new indexes: every admin query uses single-field indexes |
 | Rules | `firebase deploy --only firestore:rules,storage,database --project shadow-nexus-wave` |
 | Indexes | `firebase deploy --only firestore:indexes --project shadow-nexus-wave`. Without a command line: Firebase console → Firestore → Indexes → Composite → Create index, one per entry in `firestore-wave.indexes.json`. Until an index exists, the screens that need it still work: the app reads the same data without the server ordering and sorts it on the device (`legends/js/core/index-fallback.js`), and the browser console names the missing index with a link that creates it. Only very long lists (hundreds of conversations, followers, gifts or battles) need the index to be complete and fully in order |
 
@@ -386,7 +516,7 @@ reached, keys already trusted keep working. (Google's
 X.509 certificate list can't be used: Cloudflare's Web Crypto rejects a certificate as an
 SPKI key, which once made every signed-in call answer 401.)
 
-## 10. Testing
+## 11. Testing
 
 Everything below runs locally against emulators. No production data is touched.
 
@@ -398,6 +528,33 @@ Everything below runs locally against emulators. No production data is touched.
 
 Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with the `firebase@12.18.0` npm package, `esbuild` and, for `worker-prod-auth.cjs`, `workerd`):
 
+* `legends/tests/api-admin.cjs`: the Admin Control Center's Worker API and the rules it relies on, without a browser (284 checks). It covers:
+  * unauthorized access: a missing or bad ID token, regular Legends, unknown sessions and another admin's session refused (401/403), the refusals written to the audit log, and the rules refusing a self-made admin role, a forged audit record and a legacy moderator making themselves founder;
+  * owner access and sessions: how recent the sign-in must be, listing, revoking, idle expiry, sign out;
+  * two-factor sign-in: setup, codes used once, 8 recovery codes each used once, 5 wrong codes locking it, an owner's reset, 2FA required for every admin;
+  * roles: only the owner assigns them, nobody changes their own, a super admin's chosen permissions, a removed admin locked out at once, junior admins unable to act on senior ones;
+  * users: search, history, warnings, suspensions, bans (with sign-in turned off), restore, unban and live restrictions. While other Legends carry on, a suspended Legend is refused:
+    * by the rules: posts, comments, follows, messages, live chat, co-host requests, battles, flames, going live, lifting the suspension and deleting the profile;
+    * by the Worker: gifts and uploads;
+  * wallets: promotional coins and corrections with reasons and typed amounts, adjustments above the limit waiting for the owner's approval, no negative balances;
+  * gifts: built-in overrides, custom gifts with uploaded files (SVG refused), categories, disabled and deleted gifts refused by the gift endpoint;
+  * livestreams and battles: lives with their co-hosts, ending a broadcast, battles with teams and taps (read only);
+  * moderation: reports, content removal, cases, appeals;
+  * notifications: targeted and platform-wide, delivery status, announcements and their seen counts;
+  * analytics from the check-in;
+  * platform settings: going live, battles, posting and uploads, registrations and gifts switched off and back on;
+  * the audit log and rate limits.
+* `legends/tests/e2e-admin.cjs`: the Admin Control Center in browsers, through its own screens (84 checks). It covers:
+  * a regular Legend: no Admin button or settings row, `#/admin` not available, 403 from the Worker, a self-made admin role refused by the rules;
+  * the owner's dashboard figures and platform health;
+  * a built-in gift re-priced and a custom gift with an uploaded picture, both in a viewer's gift panel, the custom gift sent in a live and played with its picture;
+  * the owner ending a live (the host and the viewer see it ended), promotional coins with a reason;
+  * a suspension: the Legend sees why, posting is refused, the Legend appeals, the owner approves, the Legend is back;
+  * a moderator made by the owner sees only moderation tools and is refused wallets and roles, including their own;
+  * going live paused and restored, maintenance mode for everyone but admins;
+  * an announcement and a targeted notification reaching a Legend;
+  * the audit log; 2FA turned on and then required;
+  * all 12 sections on a phone, a tablet and a desktop with no sideways scrolling, and the phone menu.
 * `legends/tests/api-gifts.cjs`: Worker gift transaction, idempotency, catalog overrides, blocks, battle gifts (paid, recorded, shown, never scored, in duels and stage battles), CORS (36 checks)
 * `legends/tests/api-test-coins.cjs`: TEST coins at the Worker and in the rules (82 checks). It covers:
   * every gift, then 126 TEST gifts in a row against a real balance of 30;
@@ -505,7 +662,7 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
   * live ended;
   * chat, flames, gifts and battles still working.
 
-## 11. Known limitations
+## 12. Known limitations
 
 * Notifications are in-app (real-time badges and list); device push notifications are not wired up.
 * Buying coins goes through the existing external PayPal worker, which can't be run locally, so it was not exercised in tests. Gifting itself was tested with wallets seeded in the emulator.
@@ -528,3 +685,11 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
   later. Thumbnails of replays and clips are ordinary public images.
 * Each play of a public replay or clip costs the Worker one anonymous Firestore read every
   5 seconds at most per Worker instance.
+* Admin Control Center:
+  * 2FA is set up with a setup key or an `otpauth://` link, which authenticator apps accept; there is no QR code.
+  * Maintenance mode is a screen in the app, not a security rule. To stop a feature for certain, turn its own switch off; those are enforced by the rules or the Worker.
+  * Active Legends and lives per day come from the app's check-in, so their history starts when the new app and Worker are deployed. New Legends, posts, follows, flames, battles and gifts are counted from existing data.
+  * The dashboard and lists are read when a section opens or Refresh is pressed; they don't update live.
+  * The audit log records the admin's browser but not their IP address.
+  * The Worker's per-request rate limits are kept per Worker instance. The limits on changes are also kept in Firestore, so they hold across instances.
+  * On the home feed on phones the feed tabs cover the top bar, so the Admin button is hidden there. It shows on every other page, and Settings → Administration always has it.
