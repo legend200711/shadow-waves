@@ -243,14 +243,14 @@ export function layoutStage(stage, tiles, { bench = [], reserve = {}, team = nul
   const aspect = cameraAspect(videos);
   const p = plan(tiles.length, box.w, Math.max(40, box.h), aspect, { layout, team, wide });
   const x0 = box.x + (box.w - p.w) / 2, y0 = box.y + (wide ? Math.max(0, (box.h - p.h) / 2) : 0);
-  tiles.forEach((t, i) => place(t, snap({ left: x0 + p.cells[i].x, top: y0 + p.cells[i].y, width: p.cells[i].w, height: p.cells[i].h }), aspect, framing));
+  tiles.forEach((t, i) => { const c = p.cells[i]; place(t, snap({ left: x0 + c.x, top: y0 + c.y, width: c.w, height: c.h }), aspect, framing, c); });
   let end = y0 + p.h;
   if (bench.length) {
     let bw = benchH * aspect;
     bw = Math.min(bw, (box.w - DIVIDER * (bench.length - 1)) / bench.length);
     const bh = Math.min(benchH, bw / aspect), total = bench.length * bw + (bench.length - 1) * DIVIDER;
     const bx = box.x + (box.w - total) / 2, by = end + DIVIDER;
-    bench.forEach((t, i) => place(t, snap({ left: bx + i * (bw + DIVIDER), top: by, width: bw, height: bh }), aspect, framing));
+    bench.forEach((t, i) => place(t, snap({ left: bx + i * (bw + DIVIDER), top: by, width: bw, height: bh }), aspect, framing, { w: bw, h: bh }));
     end = by + bh;
   }
   stage.style.setProperty('--stage-top', `${Math.round(y0)}px`);
@@ -268,17 +268,19 @@ const mainVideo = t => t.querySelector(':scope > video:not(.tl-blur)');
 /** A camera's own shape (w/h), once its size is known. */
 const ownAspect = v => (v?.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 0);
 
-/* One box: its place, how its picture fills it, and its badges' size. */
-function place(t, r, aspect, framing) {
+/* One box: its place r (whole pixels), how its picture fills it, and its badges' size. Those two
+   are decided on the layout's own cell c, before rounding: boxes of one size in a layout come out
+   alike, even where rounding leaves one a pixel wider than the box beside it. */
+function place(t, r, aspect, framing, c = { w: r.width, h: r.height }) {
   Object.assign(t.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
   const v = mainVideo(t), fa = ownAspect(v) || aspect;
-  const fill = fills(r.width / r.height, fa);
+  const fill = fills(c.w / c.h, fa);
   t.dataset.fit = fill ? 'cover' : 'contain';
   const f = framing?.[t.dataset.seat];
   t.style.setProperty('--fx', `${f ? f.x : FOCUS.x}%`);
   t.style.setProperty('--fy', `${f ? f.y : FOCUS.y}%`);
   backdrop(t, v, !fill);
-  sizeClass(t, r);
+  sizeClass(t, { width: c.w, height: c.h });
 }
 
 /* A picture shown whole gets a blurred, darkened copy of itself behind it, filling its box: the
@@ -344,6 +346,12 @@ function sizeClass(t, r) {
   t.classList.toggle('tl-wide', r.width >= r.height);
   t.classList.toggle('tl-narrow', r.width < 170);
   t.classList.toggle('tl-slim', r.width < 72);
-  // Tall enough that a battle's buttons fit above the name, below the shoulders (1v1, 3v3 on phones).
-  t.classList.toggle('tl-tall', r.height >= r.width * 1.6 && r.height >= 220);
+  // A battle's Flame and Gift buttons, on a box too narrow for them and a whole name side by side
+  // (under 260 px: phones, and 3v3 on a turned tablet or a computer). Tall boxes (1v1, 3v3 on most
+  // phones) have room below the shoulders for both: the buttons go just above the name. Shorter
+  // ones (2v2 on phones, battles on small phones) have room there for one row only, the name's:
+  // the buttons go up the box's right side, beside the face (tl-side).
+  const tall = r.height >= r.width * 1.6 && r.height >= 220;
+  t.classList.toggle('tl-tall', tall);
+  t.classList.toggle('tl-side', !tall && !thumb && r.width >= 100 && r.width < 260 && r.height >= 104);
 }

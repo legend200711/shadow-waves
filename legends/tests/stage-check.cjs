@@ -9,6 +9,7 @@
  *   lookAt(page, f, file)  screenshot + colours: heads and shoulders visible and uncovered
  *   edgesOk(f)             upright screens: full width; thin dividers
  *   infoOk(f, hostUid)     each box: photo, name, HOST / CO-HOST, microphone, connection
+ *   namesOk(f)             each battler's whole name shown (none ends in "…")
  *   link(page, peer, host) a phone's live connection and its RTCPeerConnection to a peer
  */
 const { chromium } = require('playwright');
@@ -82,7 +83,7 @@ const frames = page => page.evaluate(async () => {
     // What sits on the picture (not the picture, its placeholder or the backdrop behind it).
     const over = [...t.children].filter(e => e.tagName !== 'VIDEO' && !e.classList.contains('tl-ph') && !e.classList.contains('tl-blur') && vis(e)).map(e => ({ s: e.className.split(' ')[0], r: R(e) }));
     const out = { id, uid: t.dataset.seat, role: t.dataset.role, team: t.dataset.team || t.dataset.duelSide || null, bench: t.classList.contains('sb-bench'), r, over, pic: null, fit: t.dataset.fit,
-      info: { photo: !!t.querySelector('.tl-name .av'), name: t.querySelector('.tl-nm')?.textContent || '', tag: t.querySelector('[data-role-tag]')?.dataset.roleTag || null,
+      info: { photo: !!t.querySelector('.tl-name .av'), name: t.querySelector('.tl-nm')?.textContent || '', cut: (n => !!n && n.scrollWidth > n.clientWidth + 1)(t.querySelector('.tl-nm')), tag: t.querySelector('[data-role-tag]')?.dataset.roleTag || null,
         mic: t.querySelector('.tl-mic')?.dataset.micState || null, net: t.querySelector('.q-dot')?.dataset.net || null, cam: t.querySelector('.tl-cam')?.dataset.camState || null,
         taps: t.querySelector('.sb-pts') ? t.querySelector('.sb-pts').textContent : null, flame: !!t.querySelector('[data-stage-flame], [data-battle-flame]'), teamColor: getComputedStyle(t).getPropertyValue('--team').trim() } };
     if (r.left < -E || r.top < -E || r.right > vw + E || r.bottom > vh + E) problems.push(`${id} off screen`);
@@ -203,6 +204,11 @@ function infoOk(f, hostUid) {
   return out;
 }
 
+/** In a battle, everyone's whole name is shown on their box (none cut short with "…"). */
+function namesOk(f) {
+  return f.tiles.filter(t => !t.bench && (t.team || t.info.flame)).filter(t => t.info.cut).map(t => `${t.id}: name "${t.info.name}" cut short`);
+}
+
 /** One phone's live connection (session) and its link to one peer (tagged RTCPeerConnection + bytes). */
 const link = (page, peer, host = null) => page.evaluate(async ({ peer, host }) => {
   // (host: the live whose connection to read, when a phone is in two: its own and a battle opponent's)
@@ -217,4 +223,4 @@ const link = (page, peer, host = null) => page.evaluate(async ({ peer, host }) =
 }, { peer, host });
 
 
-module.exports = { FIG, feed, launchWith, upright, frames, lookAt, figureCheck, edgesOk, infoOk, link, OUT };
+module.exports = { FIG, feed, launchWith, upright, frames, lookAt, figureCheck, edgesOk, infoOk, namesOk, link, OUT };
