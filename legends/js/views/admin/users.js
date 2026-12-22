@@ -55,21 +55,23 @@ async function detail(el, uid, sctx) {
   function paint(d) {
     const u = d.user, r = u.restriction || {};
     const isAdmin = !!d.adminRole;
+    const ownerAcct = d.adminRole?.role === 'owner';
+    const guarded = ownerAcct && uid !== me.admin.uid; // the owner's account, seen by another admin: the Worker refuses these
     const acc = r.account?.status;
     const actions = [
-      can('users.warn') ? actionBtn('Warn', () => act.warnUser(u).then(after), { ic: 'flag', id: 'warn' }) : null,
-      can('users.suspend') && acc !== 'banned' ? (acc === 'suspended'
+      !guarded && can('users.warn') ? actionBtn('Warn', () => act.warnUser(u).then(after), { ic: 'flag', id: 'warn' }) : null,
+      !guarded && can('users.suspend') && acc !== 'banned' ? (acc === 'suspended'
         ? actionBtn('Restore', () => act.liftRestriction(u, 'restore').then(after), { ic: 'check', id: 'restore' })
         : actionBtn('Suspend', () => act.suspendUser(u).then(after), { ic: 'lock', tone: 'danger', id: 'suspend' })) : null,
-      can('users.ban') ? (acc === 'banned'
+      !guarded && can('users.ban') ? (acc === 'banned'
         ? actionBtn('Unban', () => act.liftRestriction(u, 'unban').then(after), { ic: 'check', id: 'unban' })
         : actionBtn('Ban', () => act.banUser(u).then(after), { ic: 'block', tone: 'danger', id: 'ban' })) : null,
-      can('live.manage') ? (r.live
+      !guarded && can('live.manage') ? (r.live
         ? actionBtn('Allow live', () => act.liftRestriction(u, 'live').then(after), { ic: 'live', id: 'live-allow' })
         : actionBtn('Restrict live', () => act.restrictLive(u).then(after), { ic: 'live', tone: 'danger', id: 'live-restrict' })) : null,
       d.wallet && (can('wallets.promo') || can('wallets.correct')) ? actionBtn('Coins', () => act.adjustCoins(u, me.admin).then(after), { ic: 'coin', id: 'coins' }) : null,
-      can('roles.manage') && d.adminRole?.role !== 'owner' && uid !== me.admin.uid ? actionBtn(isAdmin ? 'Change role' : 'Make admin', () => act.setRole(u, d.adminRole).then(after), { ic: 'crown', id: 'role' }) : null,
-      can('roles.manage') && isAdmin && d.adminRole.role !== 'owner' ? actionBtn('Remove admin', () => act.removeRole(u).then(after), { ic: 'close', tone: 'danger', id: 'role-remove' }) : null,
+      can('roles.manage') && !ownerAcct && uid !== me.admin.uid ? actionBtn(isAdmin ? 'Change role' : 'Make admin', () => act.setRole(u, d.adminRole).then(after), { ic: 'crown', id: 'role' }) : null,
+      can('roles.manage') && isAdmin && !ownerAcct ? actionBtn('Remove admin', () => act.removeRole(u).then(after), { ic: 'close', tone: 'danger', id: 'role-remove' }) : null,
       can('security.manage') && isAdmin && d.adminRole.twoFactor && uid !== me.admin.uid ? actionBtn('Reset 2FA', () => act.reset2fa(u).then(after), { ic: 'lock', id: 'reset-2fa' }) : null,
     ].filter(Boolean);
     const a = d.auth || {};
@@ -78,7 +80,9 @@ async function detail(el, uid, sctx) {
         h('div.adm-hero-row', userChip(u, { sub: u.username ? `@${u.username}` : 'No Legend name yet' }), statusBadges({ ...u, adminRole: d.adminRole })),
         u.bio ? h('p.small.muted', u.bio) : null,
         h('div.adm-idline', h('code', u.uid), copyBtn(u.uid, 'Copy id'), h('a.btn.btn-xs.btn-ghost', { href: `#/legend/${u.uid}`, target: '_blank', rel: 'noopener' }, 'Open profile')),
-        actions.length ? h('div.adm-actions.wrap', ...actions) : h('p.tiny.muted', 'Your role can view this account but not change it.')),
+        actions.length ? h('div.adm-actions.wrap', ...actions) : null,
+        guarded ? h('p.tiny.muted', { 'data-owner-protected': '1' }, 'This is the permanent owner account. No other admin can warn, suspend, ban or restrict it, end its live, remove its posts or change its role.')
+          : (actions.length ? null : h('p.tiny.muted', 'Your role can view this account but not change it.'))),
       h('div.adm-grid2',
         panel({ title: 'Account', id: 'account' }, kv([
           ['Email', d.email || a.email || '—'],
@@ -103,7 +107,7 @@ async function detail(el, uid, sctx) {
         ['TEST coins', d.wallet.testCoins ? 'Unlimited (testing)' : 'No'],
       ])) : null,
       d.adminRole ? panel({ title: 'Admin access', id: 'admin-role' }, kv([
-        ['Role', d.adminRole.label], ['Two-factor sign-in', d.adminRole.twoFactor ? 'On' : 'Off'],
+        ['Role', d.adminRole.permanent ? `${d.adminRole.label} (permanent)` : d.adminRole.label], ['Two-factor sign-in', d.adminRole.twoFactor ? 'On' : 'Off'],
         ['Permissions', h('div.adm-perms', ...d.adminRole.permissions.map(p => h('code', p)))],
       ])) : null,
       panel({ title: 'Moderation cases', id: 'cases' }, d.cases?.length ? table({ rows: d.cases, columns: [

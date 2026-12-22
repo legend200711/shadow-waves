@@ -100,7 +100,7 @@ Search, Messages and Notifications sit in the top bar.
 | `users/{uid}.moderation` | a restriction set in the Admin Control Center: `status` (active, suspended, banned), `until`, `liveUntil`, reason, message (section 9) | the Worker only; the rules refuse every app write to it |
 | `siteSettings/features`, `siteSettings/app`, `siteSettings/giftCategories` | feature switches and the maintenance message, application settings (default battle length), gift categories | the Worker (Admin Control Center); public read |
 | `giftCatalog/{id}` | also custom gifts: `custom: true`, name, coins, image, animation, category, order, enabled | the Worker (Admin Control Center) |
-| `adminRoles/{uid}` | administrator role (owner, super_admin, moderator, finance_admin, support_admin) and a super admin's `permissions` | the OWNER in the Firebase console; other roles by the owner through the Worker. No app access at all |
+| `adminRoles/{uid}` | administrator role (super_admin, moderator, finance_admin, support_admin) and a super admin's `permissions` | by the owner through the Worker. The owner isn't here: it is pinned in the Worker, and an `owner` record here counts for nothing. No app access at all |
 | `adminSessions`, `adminSecurity`, `adminAudit`, `adminRate`, `adminLimits`, `adminConfig`, `adminStats`, `adminBroadcasts`, `moderationCases`, `appeals`, `walletAdjustments`, `announcements`, `activityDays`, `activityMonths`, `liveSessions` | Admin Control Center records: sessions (token hashes only), 2FA, the audit log, rate limits, daily coin limits, security policy, analytics cache, notification deliveries, moderation cases, appeals, coin adjustments, announcements, daily and monthly activity, past lives | the Worker only. No rules match these, so the app can't read or write them |
 
 ## 4. Daily Flame of Shadows (signature reaction)
@@ -369,12 +369,19 @@ separate admin website. It uses the same Firebase sign-in, the same Worker and t
 `notifications`): a balance correction changes the Legend's real `wallets/{uid}`, a ban is
 written to `users/{uid}`, and ending a broadcast ends the real `liveRooms/{uid}`.
 
-**Who gets in.** Administrators are listed in `adminRoles/{uid}`: a `role`, plus an optional
+**Who gets in.** The OWNER is one permanent account, pinned in the Worker: `OWNER_UID` in
+`legends/worker/admin-api.js` is the Firebase Auth UID of @nthntjrn
+(`roEBXk6T5UYYo3P97Qy48Hg1LEC3`). A request is the owner's only when its ID token, verified
+against Google's signing keys, is for that UID: a username, display name or email never decides
+it. Nothing in the database can make another account owner or take the role away, so changing
+the owner takes a code change and a deploy. The UID is an identifier, not a credential: it is
+public in `usernames/{name}` and grants nothing without a Google-signed token for that account.
+Every other administrator is listed in `adminRoles/{uid}`: a `role`, plus an optional
 `permissions` list for a super admin. The rules have no match for that collection, so the app
-can't read or write it; only the Worker reads it, with its service account.
-* The OWNER is created in the Firebase console only (section 10).
-* Only an owner assigns, changes or removes the other roles (Users → a Legend → Make admin). Nobody
-  can change their own role, and owners are named only in the console.
+can't read or write it; only the Worker reads it, with its service account. An `owner` record
+there counts for nothing, and owner-only permissions in a super admin's record are dropped.
+* Only the owner assigns, changes or removes roles (Users → a Legend → Make admin). Nobody can
+  change their own role, and nobody can give, change or remove the owner role.
 * The Admin button in the top bar and the Settings → Administration row appear only when the
   Worker names the account as an admin in its answer to the app's check-in. That decides only
   what is shown: the Worker checks every Control Center request again.
@@ -389,13 +396,25 @@ can't read or write it; only the Worker reads it, with its service account.
 
 The roles and permissions are in `legends/shared/admin-roles.js`. The Worker enforces them; the
 app uses the same file only to decide what to show. An admin can't act on a more senior admin
-(a moderator can't suspend a super admin), and nobody can restrict an owner.
+(a moderator can't suspend a super admin). No other admin can act on the owner's account: the
+Worker refuses to warn, suspend or ban it (or block its sign-in), restrict or end its lives,
+remove its posts, comments or messages, sign it out, reset its 2FA or change its role, and the
+owner's page in Users shows other admins none of those buttons. No operation deletes accounts.
+A finance admin can still adjust the owner's coins, with a reason, in the audit log.
+
+**The old-style roles.** The classic site's `founder`, `moderator` and `admin` roles
+(`users/{uid}.role`, used by `founder-panel.html`) act through the security rules, not the
+Control Center. The rules pin the same UID (`legendsOwnerUid()` in `firestore-wave.rules`) and
+keep those roles off the owner's account: they can't edit its profile or its old-style role,
+read or change its notifications or messages, read or delete its PayPal details, or remove its
+posts, comments, stories, lives, live chat, battles, blocks, files or music. Everything else
+they could do is unchanged, including platform settings and gift prices.
 
 **Every request** to `POST /legends/admin/<op>` (`legends/worker/admin-api.js`) passes these
 checks, in this order:
 1. The Firebase ID token is verified, as on every LEGENDS endpoint.
-2. The role is read from `adminRoles/{uid}` as it is now, so a removed role stops working at the
-   next request.
+2. The role: owner for the pinned UID; for anyone else, read from `adminRoles/{uid}` as it is
+   now, so a removed role stops working at the next request.
 3. The admin session. Entering the Control Center starts one: a random token kept in the tab's
    `sessionStorage`; the Worker stores only its SHA-256 (`adminSessions`). It ends after 30
    minutes idle or 12 hours in all (the owner can change both in Platform settings → Security),
@@ -491,7 +510,7 @@ current announcements. The online counts come from the app's Realtime Database p
 | Stage battles | Publish the updated `firestore-wave.rules` (adds the `kind: 'stage'` battle rules; duel rules unchanged) and redeploy the Worker (stage battle gifts). Deploy the Worker first (or together): it only adds a branch for stage battles, duels and live gifts are unchanged. Until the rules are published, starting a stage battle fails with a permission error and the live itself is unaffected. Publishing the rules with the old Worker still deployed would let stage battles start while their gifts are refused. No new indexes |
 | Tap-only battle scoring | Redeploy the Worker (pushing to `main` does it through Workers Builds; or paste `legends/worker/dist/wave-worker.bundle.js`). Until the new Worker runs, gifts sent during a battle still add their coin value to the score. No rules, index or configuration change: the rules already accept only taps from phones |
 | THE DAILY FLAME | Publish the updated `firestore-wave.rules` (Firebase console → Firestore → Rules). Until then the app says the Daily Flame isn't set up yet instead of pretending to work. Optional: `siteSettings/dailyFlame` (section 6). No Worker change, no new indexes |
-| Admin Control Center | 1. Publish the updated `firestore-wave.rules` and redeploy the Worker (section 9). 2. Name the OWNER: in Firestore → `usernames` → your username, copy `uid`; then start collection `adminRoles` → Document ID: that uid → field `role` (string) `owner`. Sign in to LEGENDS again (or reload) and the Admin button appears. 3. Optional, in Google Cloud IAM for the Worker's service account (`WAVE_SA_CLIENT_EMAIL`): Firebase Authentication Admin (turning off a banned account's sign-in, searching by email) and Firebase Realtime Database Viewer (online counts). Without them those parts say they are unavailable, and bans still apply through the rules. No new indexes: every admin query uses single-field indexes |
+| Admin Control Center | 1. Publish the updated `firestore-wave.rules` and redeploy the Worker (section 9). 2. Nothing to create for the owner: the Worker and the rules name the owner account by its UID (`OWNER_UID`, `legendsOwnerUid()`). Once the Worker is deployed, the owner's app shows the Admin button on the next reload. An `adminRoles` record with role `owner`, if one exists, does nothing and can be deleted. 3. Optional, in Google Cloud IAM for the Worker's service account (`WAVE_SA_CLIENT_EMAIL`): Firebase Authentication Admin (turning off a banned account's sign-in, searching by email) and Firebase Realtime Database Viewer (online counts). Without them those parts say they are unavailable, and bans still apply through the rules. No new indexes: every admin query uses single-field indexes |
 | Rules | `firebase deploy --only firestore:rules,storage,database --project shadow-nexus-wave` |
 | Indexes | `firebase deploy --only firestore:indexes --project shadow-nexus-wave`. Without a command line: Firebase console → Firestore → Indexes → Composite → Create index, one per entry in `firestore-wave.indexes.json`. Until an index exists, the screens that need it still work: the app reads the same data without the server ordering and sorts it on the device (`legends/js/core/index-fallback.js`), and the browser console names the missing index with a link that creates it. Only very long lists (hundreds of conversations, followers, gifts or battles) need the index to be complete and fully in order |
 
@@ -523,16 +542,17 @@ Everything below runs locally against emulators. No production data is touched.
 | Piece | How it runs in tests |
 |---|---|
 | Firebase | `firebase emulators:start --project shadow-nexus-wave --config firebase.test.json` (auth 9099, firestore 8080, database 9000, storage 9199) using the real rules files |
-| Worker | `node legends/tests/worker-dev.mjs` bundles the real `wave-worker.js` and serves it on :8787 with `LEGENDS_EMULATOR=1`. `worker-prod-auth.cjs` instead runs the bundle in production mode inside Cloudflare's runtime (workerd) |
+| Worker | `node legends/tests/worker-dev.mjs` bundles the real `wave-worker.js` and serves it on :8787 with `LEGENDS_EMULATOR=1`. Each suite's `resetEmulators()` also loads it again as a new isolate (`POST /__test/fresh-isolate`), so in-memory rate limits don't carry over between suites. `worker-prod-auth.cjs` instead runs the bundle in production mode inside Cloudflare's runtime (workerd) |
 | App | any static server on the repo root (e.g. `python3 -m http.server 5173`), opened with `?emulator=1` |
 
 Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with the `firebase@12.18.0` npm package, `esbuild` and, for `worker-prod-auth.cjs`, `workerd`):
 
-* `legends/tests/api-admin.cjs`: the Admin Control Center's Worker API and the rules it relies on, without a browser (284 checks). It covers:
+* `legends/tests/api-admin.cjs`: the Admin Control Center's Worker API and the rules it relies on, without a browser (343 checks). The owner signs in as the pinned UID (the Auth emulator creates the account with it) and has no `adminRoles` record. It covers:
   * unauthorized access: a missing or bad ID token, regular Legends, unknown sessions and another admin's session refused (401/403), the refusals written to the audit log, and the rules refusing a self-made admin role, a forged audit record and a legacy moderator making themselves founder;
   * owner access and sessions: how recent the sign-in must be, listing, revoking, idle expiry, sign out;
   * two-factor sign-in: setup, codes used once, 8 recovery codes each used once, 5 wrong codes locking it, an owner's reset, 2FA required for every admin;
   * roles: only the owner assigns them, nobody changes their own, a super admin's chosen permissions, a removed admin locked out at once, junior admins unable to act on senior ones;
+  * the permanent owner: the Worker and the rules pin the same UID; every permission with no database record; an `owner` record for another account grants nothing (no session, no Admin button); a record under the owner's UID can't demote it; owner-only permissions planted in a super admin's record are dropped; a super admin and a moderator refused when they warn, suspend, ban (with sign-in blocked) or restrict the owner, end the owner's live, remove the owner's post, comment or message, sign the owner out, reset the owner's 2FA or remove the owner's role, with the owner's account untouched and still able to sign in;
   * users: search, history, warnings, suspensions, bans (with sign-in turned off), restore, unban and live restrictions. While other Legends carry on, a suspended Legend is refused:
     * by the rules: posts, comments, follows, messages, live chat, co-host requests, battles, flames, going live, lifting the suspension and deleting the profile;
     * by the Worker: gifts and uploads;
@@ -543,14 +563,15 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
   * notifications: targeted and platform-wide, delivery status, announcements and their seen counts;
   * analytics from the check-in;
   * platform settings: going live, battles, posting and uploads, registrations and gifts switched off and back on;
-  * the audit log and rate limits.
-* `legends/tests/e2e-admin.cjs`: the Admin Control Center in browsers, through its own screens (84 checks). It covers:
-  * a regular Legend: no Admin button or settings row, `#/admin` not available, 403 from the Worker, a self-made admin role refused by the rules;
+  * the audit log and rate limits;
+  * the old founder and moderator roles (rules): refused on the owner's profile, old-style role, notifications, messages, posts, comments, live, live chat, battles, blocks and PayPal details, while they still reach every other Legend's, and the owner still reaches their own.
+* `legends/tests/e2e-admin.cjs`: the Admin Control Center in browsers, through its own screens (92 checks). The owner signs up through the app as the pinned UID. It covers:
+  * a regular Legend, even one with an `owner` record in `adminRoles`: no Admin button or settings row, `#/admin` not available, 403 from the Worker, a self-made admin role refused by the rules;
   * the owner's dashboard figures and platform health;
   * a built-in gift re-priced and a custom gift with an uploaded picture, both in a viewer's gift panel, the custom gift sent in a live and played with its picture;
   * the owner ending a live (the host and the viewer see it ended), promotional coins with a reason;
   * a suspension: the Legend sees why, posting is refused, the Legend appeals, the owner approves, the Legend is back;
-  * a moderator made by the owner sees only moderation tools and is refused wallets and roles, including their own;
+  * a moderator made by the owner sees only moderation tools and is refused wallets and roles, including their own; on the owner's account the moderator gets no action buttons, a note that it is the permanent owner, and 403 from the Worker; the owner's admins list shows "Permanent owner";
   * going live paused and restored, maintenance mode for everyone but admins;
   * an announcement and a targeted notification reaching a Legend;
   * the audit log; 2FA turned on and then required;
@@ -692,4 +713,7 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
   * The dashboard and lists are read when a section opens or Refresh is pressed; they don't update live.
   * The audit log records the admin's browser but not their IP address.
   * The Worker's per-request rate limits are kept per Worker instance. The limits on changes are also kept in Firestore, so they hold across instances.
+  * The owner is set in code. Making another account the owner means changing `OWNER_UID` in `legends/worker/admin-api.js` and `legendsOwnerUid()` in `firestore-wave.rules`, deploying the Worker and publishing the rules. Nothing in the app or the database can do it.
+  * A finance admin can still adjust the owner's coins (with a reason, in the audit log).
+  * The old-style founder and moderator roles can't change anything of the owner's, or read its messages, notifications or PayPal details. They can still read the rest of its private data, as they can every account's: unpublished posts, wallet and earnings, purchases and payouts, blocks and private files.
   * On the home feed on phones the feed tabs cover the top bar, so the Admin button is hidden there. It shows on every other page, and Settings → Administration always has it.

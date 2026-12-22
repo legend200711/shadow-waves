@@ -5,16 +5,17 @@
  * something in the app is never a security check: the Worker re-checks every operation.
  *
  * Roles live in Firestore adminRoles/{uid} ({ role, permissions? }), which no app user can read
- * or write. The OWNER is set in the Firebase console only; the owner assigns every other role.
+ * or write. The OWNER is one account, pinned in the Worker (admin-api.js OWNER_UID), never in the
+ * database; the owner assigns every other role.
  */
 export const ROLES = {
-  owner:         { label: 'Owner',         desc: 'Full access. Set in the Firebase console only.' },
+  owner:         { label: 'Owner',         desc: 'Full access. One permanent account; no one can give, change or remove it.' },
   super_admin:   { label: 'Super Admin',   desc: 'Configurable administrative access.' },
   moderator:     { label: 'Moderator',     desc: 'Moderation tools: reports, warnings, suspensions, bans, appeals, livestreams.' },
   finance_admin: { label: 'Finance Admin', desc: 'Wallets, transactions, promotional coins and gift prices.' },
   support_admin: { label: 'Support Admin', desc: 'Account support and troubleshooting.' },
 };
-/** Roles the owner can assign from the Control Center (an owner is named in the console). */
+/** Roles the owner can assign from the Control Center (never owner: that role is permanent). */
 export const ASSIGNABLE_ROLES = ['super_admin', 'moderator', 'finance_admin', 'support_admin'];
 
 export const PERMISSIONS = [
