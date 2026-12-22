@@ -6,8 +6,9 @@
  * gift panel, animations, battles and history — with no UI changes.
  *
  * Sending is done by the Worker (/legends/gift): it verifies the Firebase ID token,
- * re-reads the price, and atomically debits the wallet, credits the creator,
- * records the transaction and adds battle points. Clients never write balances.
+ * re-reads the price, and atomically debits the wallet, credits the creator and
+ * records the transaction. Clients never write balances. Gifts never change battle
+ * scores: battles count viewers' taps only.
  *
  * TEST coins: an account granted testEntitlements/{uid} in the Firebase console sends
  * free TEST gifts. They show in lives like any gift, but move no coins: the Worker records

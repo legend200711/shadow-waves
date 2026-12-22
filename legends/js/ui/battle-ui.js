@@ -2,8 +2,9 @@
  * battle-ui.js — Live Battle overlay for a live room.
  *
  * Renders a split stage (this room's host on the left, the opponent on the right),
- * a score bar + timer HUD, countdown / winner overlays, per-side flame + gift buttons
- * and score pops. The opponent's video is pulled from their live room (phone-to-phone) as a
+ * a score bar (each side's live tap total) + timer HUD, countdown / winner overlays, per-side
+ * flame + gift buttons and score pops. Only taps score; gifts never change the score.
+ * The opponent's video is pulled from their live room (phone-to-phone) as a
  * receive-only viewer. All timing derives from the battle doc (startsAt / endsAt),
  * so every viewer sees the same phase without a server tick.
  *
@@ -21,6 +22,7 @@ import { LiveStage, LiveUnavailableError } from '../services/media.js';
 import { burst } from './flame.js';
 
 const WINNER_MS = 9000;
+const taps = n => `${fmtNum(n || 0)} ${n === 1 ? 'tap' : 'taps'}`;
 
 export function mountBattle(container, { battleId, hostUid, me, isHost, getParticipants, getPeople, getLink, onActiveChange, onGift }) {
   let battle = null, phase = 'none', destroyed = false, active = false;
@@ -160,7 +162,8 @@ export function mountBattle(container, { battleId, hostUid, me, isHost, getParti
     const a = battle.scoreA || 0, b = battle.scoreB || 0;
     const leftIsA = leftUid() === battle.a;
     const [l, r] = leftIsA ? [a, b] : [b, a];
-    barA.textContent = fmtNum(l); barB.textContent = fmtNum(r);
+    // Each side's tap total (the flame is the tap button's icon).
+    mount(barA, raw(icon('flame', 12)), fmtNum(l)); mount(barB, fmtNum(r), raw(icon('flame', 12)));
     const total = l + r, pct = total ? Math.max(12, Math.min(88, (l / total) * 100)) : 50;
     barA.style.flexGrow = String(pct); barB.style.flexGrow = String(100 - pct);
     spark.style.left = pct + '%';
@@ -200,7 +203,8 @@ export function mountBattle(container, { battleId, hostUid, me, isHost, getParti
     } else if (phase === 'finishing') {
       timer.textContent = '00:00'; timer.classList.remove('hot');
       showOverlay(null);
-      if (isHost && !finalizing) {
+      // The winner is decided once the last taps are in (sent every 0.9 s, accepted until 2 s after the end).
+      if (isHost && !finalizing && now >= battle.endsAt + B.TAP_WINDOW_MS) {
         finalizing = true;
         B.finalizeBattle(battleId).catch(e => console.warn('[battle] finalize', e.code || e)).finally(() => setTimeout(() => { finalizing = false; }, 3000));
       }
@@ -230,8 +234,8 @@ export function mountBattle(container, { battleId, hostUid, me, isHost, getParti
             draw ? h('h2', 'DRAW') : h('h2', 'VICTORY'),
             draw ? h('div.muted', 'Evenly matched Legends') : h('div.col.gap-sm', { style: { alignItems: 'center' } },
               avatar({ displayName: nameOf(w), avatar: avatarOf(w) }, 'xl', { ring: true }), h('b', nameOf(w))),
-            h('div.row.gap', h('span.pill', { style: { background: 'var(--side-a)' } }, `${battle.aName}: ${fmtNum(battle.scoreA)}`),
-              h('span.pill', { style: { background: 'var(--side-b)' } }, `${battle.bName}: ${fmtNum(battle.scoreB)}`)))));
+            h('div.row.gap', h('span.pill', { style: { background: 'var(--side-a)' }, 'data-final-taps': 'A' }, `${battle.aName}: ${taps(battle.scoreA)}`),
+              h('span.pill', { style: { background: 'var(--side-b)' }, 'data-final-taps': 'B' }, `${battle.bName}: ${taps(battle.scoreB)}`)))));
       }
     } else if (overlayKind) mount(overlay);
     overlayKind = kind;

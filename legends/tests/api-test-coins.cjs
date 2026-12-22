@@ -2,8 +2,8 @@
  * api-test-coins.cjs — TEST coins (admin-granted unlimited gift testing) against the emulators.
  *
  * A tester account with testEntitlements/{uid} sends every gift, many times, for free. The gifts
- * show in lives (chat line with @username, notification, live gift count, battle points) and are
- * recorded only in the tester's TEST ledger. Recipients get no coins, no earnings and no
+ * show in lives (chat line with @username, notification, live gift count; never battle points:
+ * battles count taps only) and are recorded only in the tester's TEST ledger. Recipients get no coins, no earnings and no
  * giftTransactions; real wallets are untouched; paid gifting for everyone else is unchanged.
  * The entitlement and the ledger cannot be written from the app.
  */
@@ -130,11 +130,26 @@ const nextTx = () => `tc-${String(++txN).padStart(6, '0')}-${Math.random().toStr
   r = await send(T, 'wolf', O, { type: 'battle', id: H.uid, battleId: 'bt1', side: 'B' }, { mode: 'test' });
   ok(r.status === 200 && r.body.test === true && r.body.side === 'B', 'TEST gift in a battle');
   const bt = await adminGet('battles/bt1');
-  ok(bt.scoreB === 100 && bt.scoreA === 0, 'battle points go to the recipient\'s side (+100)');
+  ok(bt.scoreB === 0 && bt.scoreA === 0, `a TEST gift in a duel doesn't change the score: battles count taps only (${bt.scoreA}–${bt.scoreB})`);
+  const btLedger = (await adminList(`testGiftTransactions/${T.uid}/gifts`)).find(x => x.txId === r.body.txId);
+  ok(!!btLedger && btLedger.battleId === 'bt1' && btLedger.side === 'B' && btLedger.label === 'TEST', 'the TEST ledger records the battle gift (battle and side)');
   ok((await adminList(`liveRooms/${O.uid}/liveMessages`)).some(l => l.type === 'gift' && l.test === true) && (await adminList(`liveRooms/${H.uid}/liveMessages`)).filter(l => l.type === 'gift').length === 129, // 126 + retry + co-host + this one
     'both battle rooms show the TEST gift line');
   ok((await adminGet(`liveRooms/${O.uid}`)).giftCount === 1 && (await adminGet(`liveRooms/${H.uid}`)).giftCount === 128, 'the gift counts in the recipient\'s live');
   ok(await adminGet(`creatorEarnings/${O.uid}`) === null, 'the battle recipient gets no earnings');
+  // A stage battle on Rio's live (Rio vs his co-host Bea): a TEST gift shows, never scores.
+  await adminSet(`liveRooms/${O.uid}`, { hostId: O.uid, status: 'live', engine: 'livekit', seats: { [X.uid]: { name: 'Bea Bystander', slot: 1 } }, battleId: 'sb1', battleKind: 'stage', startedAt: new Date(), giftCount: 1 });
+  await adminSet('battles/sb1', { kind: 'stage', room: O.uid, a: O.uid, participants: [O.uid, X.uid], format: '1v1', teamOf: { [O.uid]: 't0', [X.uid]: 't1' }, teams: 2,
+    points: { [O.uid]: 7, [X.uid]: 3 }, scores: { t0: 7, t1: 3 }, status: 'active', startsAt: now - 1000, endsAt: now + 120000, durationSec: 121, winner: null });
+  r = await send(T, 'stay_legendary', X, { type: 'battle', id: O.uid, battleId: 'sb1' }, { mode: 'test' });
+  ok(r.status === 200 && r.body.test === true && r.body.side === 't1', `TEST gift in a stage battle (${JSON.stringify(r.body)})`);
+  const sb = await adminGet('battles/sb1');
+  ok(sb.points[O.uid] === 7 && sb.points[X.uid] === 3 && sb.scores.t0 === 7 && sb.scores.t1 === 3, `…it doesn't change anyone's points or team score (${JSON.stringify(sb.points)} ${JSON.stringify(sb.scores)})`);
+  const sbLedger = (await adminList(`testGiftTransactions/${T.uid}/gifts`)).find(x => x.txId === r.body.txId);
+  ok(!!sbLedger && sbLedger.battleId === 'sb1' && sbLedger.side === 't1' && sbLedger.coinValue === 300, '…it is recorded in the TEST ledger with its battle and team');
+  ok((await adminList(`liveRooms/${O.uid}/liveMessages`)).some(l => l.type === 'gift' && l.test === true && l.side === 't1' && l.giftId === 'stay_legendary') && (await adminGet(`liveRooms/${O.uid}`)).giftCount === 2,
+    '…and it shows in the live (TEST chat line, gift count)');
+  ok(await adminGet(`creatorEarnings/${X.uid}`) === null, '…the co-host gets no earnings from it');
 
   /* ── 9. Normal paid gifting is unchanged ── */
   r = await send(V, 'wolf', H, live);

@@ -606,7 +606,7 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 /* ── Battles ── */
 .battle-hud { position: absolute; z-index: 5; top: calc(var(--safe-t) + 58px); left: 8px; right: 8px; }
 .battle-bar { position: relative; height: 26px; border-radius: 13px; overflow: hidden; display: flex; background: #111; border: 1px solid rgba(255,255,255,.15); box-shadow: 0 0 20px rgba(0,0,0,.5); }
-.battle-bar .bb-a, .battle-bar .bb-b { display: flex; align-items: center; font-size: 13px; font-weight: 900; transition: flex-grow .6s var(--ease); min-width: 56px; }
+.battle-bar .bb-a, .battle-bar .bb-b { display: flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 900; transition: flex-grow .6s var(--ease); min-width: 56px; }
 .battle-bar .bb-a { background: linear-gradient(90deg, #1f5fff, var(--side-a)); padding-left: 10px; }
 .battle-bar .bb-b { background: linear-gradient(90deg, var(--side-b), #7a2bff); justify-content: flex-end; padding-right: 10px; }
 .battle-bar .bb-spark { position: absolute; top: -4px; bottom: -4px; width: 4px; background: #fff; box-shadow: 0 0 14px #fff, 0 0 30px var(--cyan); transform: translateX(-2px); transition: left .6s var(--ease); }
@@ -691,7 +691,8 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .sb-hud { position: absolute; z-index: 5; top: calc(var(--safe-t) + 60px); left: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
 .sb-hud > * { pointer-events: auto; }
 .sb-bar { height: 24px; border-radius: 12px; overflow: hidden; display: flex; background: #111; border: 1px solid rgba(255,255,255,.15); }
-.sb-bar > div { display: flex; align-items: center; font-size: 13px; font-weight: 900; min-width: 52px; transition: flex-grow .6s var(--ease); padding: 0 10px; }
+.sb-bar > div { display: flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 900; min-width: 52px; transition: flex-grow .6s var(--ease); padding: 0 10px; }
+.sb-bar > div svg, .battle-bar svg { width: 12px; height: 12px; flex-shrink: 0; }
 .sb-bar .sb-b { justify-content: flex-end; }
 .sb-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .sb-team { font-size: 12px; font-weight: 900; padding: 3px 10px; border-radius: 99px; background: rgba(0,0,0,.55); }
@@ -701,6 +702,8 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .sb-ffa { display: flex; flex-wrap: wrap; gap: 6px; }
 .sb-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 48%; padding: 3px 10px 3px 4px; border-radius: 99px; border: 1.5px solid; background: rgba(0,0,0,.55); font-size: 12px; font-weight: 800; }
 .sb-chip > b { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.14); font-size: 10px; }
+.sb-chip .sb-n, .tile-live .sb-pts { white-space: nowrap; }
+.sb-chip .sb-n { display: inline-flex; align-items: center; gap: 3px; }
 .tile-live.sb-in { box-shadow: inset 0 0 0 2px var(--team), 0 0 14px color-mix(in srgb, var(--team) 40%, transparent); }
 .tile-live.sb-bench { opacity: .8; }
 .stage.fit .tile-live.sb-in .tl-status { top: auto; right: auto; left: 6px; bottom: 32px; }
@@ -710,7 +713,7 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .duel-mini video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .duel-mini.mirror video { transform: scaleX(-1); }
 .duel-mini span { position: absolute; left: 3px; bottom: 3px; max-width: calc(100% - 6px); padding: 1px 5px; border-radius: 6px; background: rgba(0,0,0,.6); font-size: 9px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tile-live .sb-pts { position: absolute; z-index: 4; top: 6px; left: 50%; transform: translateX(-50%); min-width: 34px; text-align: center; padding: 2px 9px; border-radius: 99px; background: var(--team); color: #fff; font-size: 12px; font-weight: 900; box-shadow: 0 2px 10px rgba(0,0,0,.4); }
+.tile-live .sb-pts { position: absolute; z-index: 4; top: 6px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 34px; text-align: center; padding: 2px 9px; border-radius: 99px; background: var(--team); color: #fff; font-size: 12px; font-weight: 900; box-shadow: 0 2px 10px rgba(0,0,0,.4); }
 .tile-live .sb-actions { position: absolute; z-index: 5; right: 6px; bottom: 6px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .tile-live .sb-actions .round-btn { width: 38px; height: 38px; }
 .tile-live .sb-actions .chip { padding: 4px 9px; font-size: 11px; }

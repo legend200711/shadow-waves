@@ -1,7 +1,8 @@
 /**
  * e2e-live.cjs — phone-to-phone live streaming (WebRTC mesh) against the emulators + local Worker.
  * Host goes live → 5 viewers → chat / flames / gift → 6-person stage (request + invites)
- * → moderation (mute / remove) → second host → Live Battle with flames + gift → winner → end live.
+ * → moderation (mute / remove) → second host → Live Battle scored by taps only (a gift is paid
+ * and shown but adds no points; last-second taps count) → winner by taps → end live.
  */
 const H = require('./harness.cjs');
 const path = require('path');
@@ -224,20 +225,47 @@ const videosPlaying = page => page.evaluate(() => [...document.querySelectorAll(
   if ((await videosPlaying(V[3].page)) < 2) { console.log('   uids:', U.map(u => u.name + '=' + u.uid.slice(0, 4)).join(' ')); await dumpAll(); }
   await until(() => V[3].page.evaluate(() => !document.querySelector('[data-countdown]')), 10000);
   await V[3].page.screenshot({ path: `${OUT}/25-battle-viewer.png` });
+  // Taps are the only score: each tap is exactly one point for its side.
   for (let i = 0; i < 6; i++) { await V[3].page.click('[data-battle-flame="A"]'); await wait(60); }
-  ok(await until(async () => (await H.adminGet(`battles/${battleId}`)).scoreA >= 6), 'flames add to side A');
+  for (let i = 0; i < 2; i++) { await V[4].page.click('[data-battle-flame="B"]'); await wait(60); }
+  ok(await until(async () => { const b = await H.adminGet(`battles/${battleId}`); return b.scoreA === 6 && b.scoreB === 2; }), 'each tap adds exactly one point to its side (6 taps → 6, 2 taps → 2)');
+  const barText = p => p.evaluate(() => [document.querySelector('.battle-bar .bb-a')?.textContent, document.querySelector('.battle-bar .bb-b')?.textContent].join('–'));
+  ok(await until(async () => (await barText(host.page)) === '6–2' && (await barText(host2.page)) === '2–6' && (await barText(V[3].page)) === '6–2'), `both lives and their viewers see the tap totals live (${await barText(host.page)} / ${await barText(host2.page)})`);
+  // A burst of 30 taps at once: more than one write may carry (25), the rest goes in the next one.
+  await V[3].page.evaluate(() => { const b = document.querySelector('[data-battle-flame="A"]'); for (let i = 0; i < 30; i++) b.click(); });
+  ok(await until(async () => (await H.adminGet(`battles/${battleId}`)).scoreA === 36, 10000), `a burst of 30 taps counts 30, none dropped (side A ${(await H.adminGet(`battles/${battleId}`)).scoreA}, expected 36)`);
+  // A big gift to the trailing side: paid, animated and shown, but no points.
+  const coinsBefore = (await H.adminGet(`wallets/${V[4].uid}`)).shadowCoins;
+  await host.page.evaluate(() => { window.__fx = []; new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => n.nodeType === 1 && n.dataset.giftFx && window.__fx.push(n.dataset.giftFx)))).observe(document.body, { childList: true }); });
   await V[4].page.click('[data-battle-gift="B"]');
   await V[4].page.waitForSelector('.gift-item');
+  const footNote = await V[4].page.evaluate(() => [...document.querySelectorAll('.sheet p.tiny.muted')].map(p => p.textContent).join(' '));
+  ok(footNote.includes('Gifts don\'t change the battle score: only taps do.'), `the gift panel says gifts don't change the battle score ("${footNote}")`);
   await V[4].page.click('[data-gift="blue_flame"]');
   await V[4].page.click('[data-send-gift]');
-  ok(await until(async () => (await H.adminGet(`battles/${battleId}`)).scoreB === 50), 'gift adds 50 to side B');
-  ok(await until(() => host.page.evaluate(() => document.querySelector('.battle-bar .bb-b')?.textContent === '50')), 'score bar updates live');
-  await wait(800);
+  ok(await until(async () => (await H.adminGet(`wallets/${V[4].uid}`)).shadowCoins === coinsBefore - 50), `the battle gift is still paid (${coinsBefore} → ${coinsBefore - 50})`);
+  const giftTx = await until(async () => (await H.adminList('giftTransactions')).find(t => t.battleId === battleId && t.senderId === V[4].uid));
+  ok(giftTx && giftTx.coinAmount === 50 && giftTx.side === 'B' && giftTx.recipientId === host2.uid, 'the battle gift transaction is recorded (50 coins to side B)');
+  ok(await until(async () => (await H.adminList(`liveRooms/${host.uid}/liveMessages`)).some(m => m.type === 'gift' && m.giftId === 'blue_flame') && (await H.adminList(`liveRooms/${host2.uid}/liveMessages`)).some(m => m.type === 'gift' && m.giftId === 'blue_flame')), 'the gift line shows in both battling lives');
+  ok(await until(() => host.page.evaluate(() => window.__fx.includes('blue_flame')), 8000), 'the gift animation plays in the other live');
+  await wait(2500);
+  const afterGift = await H.adminGet(`battles/${battleId}`);
+  ok(afterGift.scoreA === 36 && afterGift.scoreB === 2, `the gift doesn't change the score (${afterGift.scoreA}–${afterGift.scoreB}, still 36–2)`);
+  ok((await barText(host.page)) === '36–2', 'the score bar still shows the taps only');
   await host.page.screenshot({ path: `${OUT}/26-battle-host.png` });
+  // Taps in the very last second still count: they are sent after the end, and the winner waits for them.
+  const late = await V[3].page.evaluate(async endsAt => {
+    while (Date.now() < endsAt - 700) await new Promise(r => setTimeout(r, 20));
+    for (let i = 0; i < 3; i++) document.querySelector('[data-battle-flame="A"]').click();
+    return endsAt - Date.now();
+  }, afterGift.endsAt);
   // wait for end + winner
   const ended = await until(async () => { const b = await H.adminGet(`battles/${battleId}`); return b.status === 'ended' && b; }, 45000, 1000);
-  ok(ended && ended.winner === host2.uid, `battle finalised, winner = side B (${ended?.winner})`);
+  ok(ended && ended.scoreA === 39 && ended.scoreB === 2, `3 taps ${late} ms before the end still count (final ${ended?.scoreA}–${ended?.scoreB}, expected 39–2)`);
+  ok(ended && ended.winner === host.uid, `battle finalised: the side with more taps wins, not the side with the gift (${ended?.winner === host.uid ? 'side A' : ended?.winner})`);
   ok(await until(() => V[3].page.$('[data-winner]'), 8000), 'winner announcement shown');
+  const finalPills = await V[3].page.evaluate(() => [...document.querySelectorAll('[data-final-taps]')].map(p => p.textContent).join(' | '));
+  ok(/: 39 taps/.test(finalPills) && /: 2 taps/.test(finalPills), `the result shows each side's taps (${finalPills})`);
   await V[3].page.screenshot({ path: `${OUT}/27-battle-winner.png` });
   ok(await until(async () => !(await H.adminGet(`liveRooms/${host.uid}`)).battleId, 20000), 'room unlinked after battle');
   ok(await until(() => host.page.evaluate(() => !document.querySelector('.stage').classList.contains('hidden')), 10000), 'stage returns after battle');
@@ -246,7 +274,7 @@ const videosPlaying = page => page.evaluate(() => [...document.querySelectorAll(
   ok(await until(async () => (await H.adminGet(`liveRooms/${host.uid}`)).status === 'ended'), 'leaving the room ends the live');
   ok(await until(() => V[0].page.evaluate(() => /ended/i.test(document.body.innerText))), 'viewers see live ended');
   const hist = await host.page.evaluate(async uid => (await import('/legends/js/services/battles.js')).battleHistory(uid).then(r => r.record), host.uid);
-  ok(hist && hist.losses === 1, `battle history (${JSON.stringify(hist)})`);
+  ok(hist && hist.wins === 1 && hist.losses === 0, `battle history: the host won on taps (${JSON.stringify(hist)})`);
 
   // end the second live via the UI
   await host2.page.click('[data-end-live]');

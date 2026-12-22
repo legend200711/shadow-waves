@@ -558,7 +558,7 @@ export async function render(root, { params }) {
     // sees the lives they can challenge.
     body.append(...(stagePeople().length >= 2 ? [stageBattleSetup()] : []),
       h('div.section', h('div.label', 'Battle another live')),
-      h('p.muted.small', 'Co-host with another live Legend (both lives linked, no battle) or challenge them. In a battle, viewers\' flames (1 point each) and gifts (their coin value) decide the winner.'),
+      h('p.muted.small', 'Co-host with another live Legend (both lives linked, no battle) or challenge them. In a battle only viewers\' taps score: 1 point a tap, teammates\' taps add up, and the most taps wins. Gifts don\'t change the score.'),
       ...incomingBattles.map(b => battleInviteRow(b)), list);
     unsub = otherLivesList(list, { challenge: true });
   }
@@ -794,7 +794,8 @@ export async function render(root, { params }) {
     relayout();
   }
   const endCurrentBattle = () => (room?.battleKind === 'stage' ? SB.cancelStageBattle(room.battleId) : B.cancelBattle(room.battleId));
-  /** Gifts to someone battling on this stage count for them while the battle runs. */
+  /** Gifts to someone battling on this stage are battle gifts while it runs (shown and recorded
+      with their team; they never change the score, which counts taps only). */
   function giftContext(uid) {
     const sb = battleCtl?.kind === 'stage' ? battleCtl : null;
     if (sb?.battle?.teamOf?.[uid] && ['countdown', 'live'].includes(sb.phase)) return { type: 'battle', id: hostUid, battleId: sb.id };

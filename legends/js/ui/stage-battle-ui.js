@@ -2,11 +2,12 @@
  * stage-battle-ui.js — what a STAGE BATTLE looks like on the live screen (see
  * services/battle-session.js). It draws on top of the normal stage and never replaces it:
  * every camera tile stays where the live put it, connected as before. It adds
- *   • a score bar under the top bar: team scores (2 teams) or each person's score
+ *   • a score bar under the top bar: each team's live tap total (2 teams) or each person's
  *     (free-for-all), the countdown timer and the host's "End battle";
- *   • on each battling tile: team colour, the person's points, and Flame / Gift buttons;
- *   • the 3-2-1 countdown and the results (winning team or person, final scores), with
+ *   • on each battling tile: team colour, the person's taps, and Flame / Gift buttons;
+ *   • the 3-2-1 countdown and the results (winning team or person, final tap totals), with
  *     Rematch / New battle / Close for the host.
+ * Only viewers' taps score (1 point a tap, teammates' taps added up); gifts never change a score.
  * People on stage who aren't battling are shown small along the bottom (the "bench").
  *
  * mountStageBattle(layer, opts) → { id, active, arrange(people), decorate(tile, uid), hud, destroy() }
@@ -19,6 +20,10 @@ import { confirmSheet } from './sheet.js';
 import { fmtNum, fmtTimer } from '../core/format.js';
 import { burst } from './flame.js';
 import * as S from '../services/battle-session.js';
+
+/* A tap total, marked with the Flame (the tap button's icon). */
+const tapsNum = (n, size = 12) => [raw(icon('flame', size)), fmtNum(n || 0)];
+const tapsText = n => `${fmtNum(n || 0)} ${n === 1 ? 'tap' : 'taps'}`;
 
 export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift, onRematch }) {
   let st = { battle: null, phase: 'none', standings: { teams: [], ranked: [] } };
@@ -58,7 +63,7 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
       const i = S.TEAM_KEYS.indexOf(team);
       tile.classList.add('sb-in'); tile.style.setProperty('--team', S.TEAM_COLORS[i]);
       tile.dataset.team = team;
-      tile.append(h('span.sb-pts', { 'data-points': person.uid, 'data-rec': '', 'data-rec-fill': S.TEAM_COLORS[i] }, fmtNum(b.points?.[person.uid] || 0)));
+      tile.append(h('span.sb-pts', { 'data-points': person.uid, 'data-rec': '', 'data-rec-fill': S.TEAM_COLORS[i], title: 'Taps' }, tapsNum(b.points?.[person.uid], 11)));
       if (person.uid === me || !['countdown', 'live'].includes(st.phase)) return;
       tile.append(h('div.sb-actions',
         h('button.round-btn.lit.sb-flame', { 'aria-label': `Send flames to ${person.name}`, 'data-stage-flame': person.uid, onclick: e => {
@@ -85,14 +90,14 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
     if (!ffa && teams.length === 2) {
       const [A, B] = teams, total = A.score + B.score, pct = total ? Math.max(10, Math.min(90, (A.score / total) * 100)) : 50;
       mount(hud,
-        h('div.sb-bar', h('div.sb-a', { style: { flexGrow: String(pct), background: A.color }, 'data-team-score': A.key, 'data-rec': '', 'data-rec-fill': A.color }, fmtNum(A.score)),
-          h('div.sb-b', { style: { flexGrow: String(100 - pct), background: B.color }, 'data-team-score': B.key, 'data-rec': '', 'data-rec-fill': B.color }, fmtNum(B.score))),
+        h('div.sb-bar', { title: 'Team taps' }, h('div.sb-a', { style: { flexGrow: String(pct), background: A.color }, 'data-team-score': A.key, 'data-rec': '', 'data-rec-fill': A.color }, tapsNum(A.score)),
+          h('div.sb-b', { style: { flexGrow: String(100 - pct), background: B.color }, 'data-team-score': B.key, 'data-rec': '', 'data-rec-fill': B.color }, fmtNum(B.score), raw(icon('flame', 12)))),
         h('div.sb-meta', h('span.sb-team', { style: { color: A.color }, 'data-rec': '' }, A.label), h('div.row.gap-sm', h('span.sb-fmt', fmt), timer, end), h('span.sb-team', { style: { color: B.color }, 'data-rec': '' }, B.label)));
     } else {
       mount(hud,
         h('div.sb-meta', h('span.sb-fmt', `${fmt} · ${ranked.length}`), h('div.row.gap-sm', timer, end)),
         h('div.sb-ffa', ranked.map((t, i) => h('span.sb-chip', { style: { borderColor: t.color }, 'data-team-score': t.key, 'data-rec': '', 'data-rec-fill': 'rgba(0,0,0,.5)' },
-          h('b', `${i + 1}`), h('span.truncate', t.label), h('span', { style: { color: t.color } }, fmtNum(t.score))))));
+          h('b', `${i + 1}`), h('span.truncate', t.label), h('span.sb-n', { style: { color: t.color } }, tapsNum(t.score, 11))))));
     }
   }
   /* Score pops on a tile when someone's points go up. */
@@ -107,7 +112,7 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
   function bump(uid, n, fromServer) {
     const tile = document.querySelector(`.stage [data-seat="${uid}"]`);
     if (!tile) return;
-    if (fromServer) { const pts = tile.querySelector('.sb-pts'); if (pts) pts.textContent = fmtNum(st.battle.points[uid] || 0); }
+    if (fromServer) { const pts = tile.querySelector('.sb-pts'); if (pts) mount(pts, tapsNum(st.battle.points[uid], 11)); }
     if (!fromServer) return; // the tap itself shows a burst; the number moves when the server counts it
     const pop = h('div.score-pop', { style: { left: `${30 + Math.random() * 40}%`, top: '40%', color: tile.style.getPropertyValue('--team') || '#fff' } }, `+${fmtNum(n)}`);
     tile.appendChild(pop); setTimeout(() => pop.remove(), 1000);
@@ -139,7 +144,7 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
       h('div.sb-final', ranked.map((t, i) => h('div.sb-final-row', { 'data-final': t.key },
         h('span.sb-rank', String(i + 1)), h('i', { style: { background: t.color } }),
         h('span.grow.truncate', ffa ? t.label : `${t.label}: ${t.members.map(u => b.names?.[u] || 'Legend').join(', ')}`),
-        h('b', fmtNum(t.score))))),
+        h('b', tapsText(t.score))))),
       // The host chooses what happens next; until then the results stay up and everyone stays on stage.
       isHost ? h('div.sb-next', { 'data-post-battle': '1' },
         h('button.btn.btn-primary', { 'data-rematch': '1', onclick: e => choose(e, () => onRematch?.(b)) }, raw(icon('battle', 18)), 'Battle again'),
