@@ -26,7 +26,7 @@ async function until(fn, ms = 10000, step = 300) { const t = Date.now(); while (
 const roomDoc = uid => H.adminGet(`liveRooms/${uid}`);
 const playing = page => page.evaluate(() => [...document.querySelectorAll('.stage:not(.hidden) .tile-live')].filter(t => { const v = t.querySelector('video'); return v && v.readyState >= 2 && v.videoWidth > 0; }).map(t => t.dataset.seat));
 const modeOf = page => page.evaluate(() => document.querySelector('.room')?.dataset.liveMode || null);
-const noBattleUi = page => page.evaluate(() => !document.querySelector('.battle-split:not([style*="none"]) video, .sb-hud:not(.hidden), [data-countdown], [data-battle-timer], .stage.battling'));
+const noBattleUi = page => page.evaluate(() => !document.querySelector('.sb-hud:not(.hidden), [data-countdown], [data-battle-timer], [data-duel-side], .stage.battling'));
 /** This phone's connections into live X (its own live, or a linked / battling live). */
 const into = (page, hostUid, peer) => page.evaluate(async ({ hostUid, peer }) => {
   const st = (window.__legendsStages || []).filter(s => s.active && s.host === hostUid);
@@ -149,7 +149,7 @@ async function hearing(page, hostUid, peer) {
   await A.page.click(`[data-link-battle="${B.uid}"]`);
   (await until(() => B.page.$('[data-accept-battle]:not([disabled])'), 10000))?.click();
   ok(await until(async () => { const a = await roomDoc(A.uid), b = await roomDoc(B.uid); return a.battleId && a.battleId === b.battleId; }, 10000), 'Anna taps Battle on Chris\'s tile, Chris accepts: a battle between the two lives');
-  ok(await until(() => VA.page.evaluate(() => !!document.querySelector('.battle-split video')), 20000), 'the battle split screen shows on Anna\'s live');
+  ok(await until(() => VA.page.evaluate(({ a, b }) => { const s = document.querySelector('.stage'), L = s.querySelector('[data-duel-side][data-side="left"]'), R = s.querySelector('[data-duel-side][data-side="right"]'); return s.classList.contains('dueling') && L?.dataset.seat === a && R?.dataset.seat === b && !!R.querySelector(':scope > video:not(.tl-blur)')?.videoWidth; }, { a: A.uid, b: B.uid }), 20000), 'the battle shows on Anna\'s stage: Anna and Chris side by side');
   const during = await into(VA.page, B.uid, B.uid);
   ok(during.count === 1 && during.id === linkConnVA?.id, `the battle reuses the link's connection to Chris (connections into Chris's live: ${during.count})`);
   await until(async () => { const b = await H.adminGet(`battles/${(await roomDoc(A.uid)).battleId}`); return Date.now() > b.startsAt + 500; }, 15000, 300);

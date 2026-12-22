@@ -38,6 +38,9 @@ export function normalizeRoom(id, d = {}) {
     // spotlight: who is big in the Spotlight layout (null = the host).
     layout: typeof d.layout === 'string' ? d.layout : 'auto',
     spotlight: typeof d.spotlight === 'string' ? d.spotlight : null,
+    // Where the host placed each person's picture in their camera box (object-position, %):
+    // uid → { x, y }. Missing = the default (centred, a little above the middle).
+    framing: framingOf(d.framing),
     // Co-hosting with another live: the partner host this live is linked to. A link is shown
     // only while both lives point at each other (see ui/live-link.js).
     link: d.link && typeof d.link.uid === 'string' ? { uid: d.link.uid, name: d.link.name || 'Legend', avatar: d.link.avatar || '' } : null,
@@ -242,6 +245,18 @@ export const setLink = (hostUid, p) => updateDoc(roomRef(hostUid), { link: p ? {
 
 /** Host picks the camera layout; only the room doc changes, so no connection is touched. */
 export const setLayout = (hostUid, layout, spotlight = null) => updateDoc(roomRef(hostUid), { layout, spotlight });
+/** Host moves one person's picture in their camera box ({ x, y } in %, null = back to the default). Only the room doc changes. */
+export const setFraming = (hostUid, uid, pos) => updateDoc(roomRef(hostUid), {
+  [`framing.${uid}`]: pos ? { x: clampPct(pos.x), y: clampPct(pos.y) } : deleteField(),
+});
+const clampPct = v => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
+function framingOf(f) {
+  const out = {};
+  if (f && typeof f === 'object') for (const [uid, p] of Object.entries(f)) {
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) out[uid] = { x: clampPct(p.x), y: clampPct(p.y) };
+  }
+  return out;
+}
 export const unseatGuest = (hostUid, uid) => updateDoc(roomRef(hostUid), { [`seats.${uid}`]: deleteField() });
 export const setGuestForceMute = (hostUid, uid, v) => updateDoc(roomRef(hostUid), { [`seats.${uid}.forceMuted`]: v });
 /** A guest leaves the stage voluntarily. */

@@ -1,10 +1,12 @@
 /**
  * stage-battle-ui.js — what a STAGE BATTLE looks like on the live screen (see
- * services/battle-session.js). It draws on top of the normal stage and never replaces it:
- * every camera tile stays where the live put it, connected as before. It adds
+ * services/battle-session.js). It uses the live's own camera stage and never replaces it: the
+ * cameras only move into their teams (one team per column, or per row when that shows everyone
+ * bigger), connected as before. It adds
  *   • a score bar under the top bar: each team's live tap total (2 teams) or each person's
  *     (free-for-all), the countdown timer and the host's "End battle";
- *   • on each battling tile: team colour, the person's taps, and Flame / Gift buttons;
+ *   • on each battling camera: its team colour, the person's taps (top corner) and Flame / Gift
+ *     buttons (bottom corner), off faces;
  *   • the 3-2-1 countdown and the results (winning team or person, final tap totals), with
  *     Rematch / New battle / Close for the host.
  * Only viewers' taps score (1 point a tap, teammates' taps added up); gifts never change a score.
@@ -27,8 +29,11 @@ const tapsText = n => `${fmtNum(n || 0)} ${n === 1 ? 'tap' : 'taps'}`;
 
 export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift, onRematch }) {
   let st = { battle: null, phase: 'none', standings: { teams: [], ranked: [] } };
-  let lastPoints = {}, overlayKind = null, destroyed = false;
+  let lastPoints = {}, overlayKind = null, destroyed = false, hudKey = '';
   const hud = h('div.sb-hud', { 'data-stage-battle': battleId, 'data-rec': 'bg', 'data-rec-fill': 'rgba(2,6,18,.72)' });
+  // One button for the whole battle: the bar is redrawn as the scores and the timer change, and a
+  // tap must not land on a button that was replaced between finger down and finger up.
+  const endBtn = isHost ? h('button.chip', { 'data-stage-battle-end': '1', onclick: endEarly }, 'End battle') : null;
   const overlay = h('div.sb-overlay');
   mount(layer, hud, overlay);
 
@@ -51,10 +56,10 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
       const inB = people.filter(p => b.teamOf?.[p.uid]);
       const bench = people.filter(p => !b.teamOf?.[p.uid]);
       if (b.format === 'ffa' || !inB.length) return { main: inB.length ? inB : people, bench: inB.length ? bench : [] };
-      const { teams } = st.standings;
-      const cells = [], main = [];
-      teams.forEach((t, col) => inB.filter(p => b.teamOf[p.uid] === t.key).forEach((p, row) => { main.push(p); cells.push({ col, row }); }));
-      return { main, bench, team: { cols: teams.length, rows: Math.max(1, ...cells.map(c => c.row + 1)), cells } };
+      // Grouped by team; the stage puts one team per column or per row (ui/stage-layout.js).
+      const main = [], sizes = [];
+      st.standings.teams.forEach(t => { const m = inB.filter(p => b.teamOf[p.uid] === t.key); if (m.length) { main.push(...m); sizes.push(m.length); } });
+      return { main, bench, team: sizes.length >= 2 ? sizes : null };
     },
     /** Team colour, points and Flame / Gift buttons on a battling person's tile. */
     decorate(tile, person) {
@@ -72,7 +77,7 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
           bump(person.uid, 1);
           const r = e.currentTarget.getBoundingClientRect(); burst(r.left + r.width / 2, r.top, 8);
         } }, raw(icon('flame', 18))),
-        h('button.chip.sb-gift', { 'data-stage-gift': person.uid, onclick: () => onGift?.(person) }, raw(icon('gift', 13)), 'Gift')));
+        h('button.round-btn.gold.sb-gift', { 'aria-label': `Send a gift to ${person.name}`, title: 'Gift', 'data-stage-gift': person.uid, onclick: () => onGift?.(person) }, raw(icon('gift', 16)))));
     },
     destroy,
   };
@@ -80,13 +85,18 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
   /* ── Score bar ── */
   function paintHud() {
     const b = st.battle;
-    if (!b || !session.active) { hud.classList.add('hidden'); return; }
+    if (!b || !session.active) { hud.classList.add('hidden'); hudKey = ''; return; }
     hud.classList.remove('hidden');
     const { teams, ranked, ffa } = st.standings;
     const timerText = st.phase === 'countdown' ? fmtTimer(b.durationSec) : st.phase === 'live' ? fmtTimer(st.left) : st.phase === 'ended' ? 'FINAL' : '00:00';
-    const timer = h(`span.sb-timer${st.phase === 'live' && st.left <= 10 ? '.hot' : ''}`, { 'data-battle-timer': '1', 'data-rec': '' }, timerText);
-    const end = isHost && ['countdown', 'live'].includes(st.phase) ? h('button.chip', { 'data-stage-battle-end': '1', onclick: endEarly }, 'End battle') : null;
+    const hot = st.phase === 'live' && st.left <= 10;
+    const end = ['countdown', 'live'].includes(st.phase) ? endBtn : null;
     const fmt = S.FORMATS[b.format]?.label || '';
+    // The session reports 4 times a second: redraw only when something shown has changed.
+    const key = JSON.stringify([timerText, hot, !!end, fmt, ffa, teams.map(t => [t.key, t.score, t.label, t.color]), ranked.map(t => [t.key, t.score, t.label, t.color])]);
+    if (key === hudKey) return;
+    hudKey = key;
+    const timer = h(`span.sb-timer${hot ? '.hot' : ''}`, { 'data-battle-timer': '1', 'data-rec': '' }, timerText);
     if (!ffa && teams.length === 2) {
       const [A, B] = teams, total = A.score + B.score, pct = total ? Math.max(10, Math.min(90, (A.score / total) * 100)) : 50;
       mount(hud,
