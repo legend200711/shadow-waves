@@ -435,6 +435,14 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .lf-stat:hover b { color: var(--electric); }
 .lf-actions { display: flex; gap: 8px; }
 .lf-actions .btn { flex: 1; }
+/* Under 360 px (small phones) the Legend File buttons didn't fit and pushed the page sideways:
+   tighter buttons, text without its icon. */
+@media (max-width: 359px) {
+  .lf-actions { gap: 6px; }
+  .lf-actions .btn { padding: 0 10px; font-size: 13px; min-width: 0; }
+  .lf-actions .btn > svg { display: none; }
+  .lf-actions .icon-btn { width: 36px; flex-shrink: 0; }
+}
 .accent-electric { --accent: var(--electric); } .accent-violet { --accent: var(--violet); } .accent-ice { --accent: var(--cyan); } .accent-ember { --accent: #ff7a59; } .accent-gold { --accent: var(--gold); }
 .lf[class*="accent-"] .lf-name { text-shadow: 0 0 24px color-mix(in srgb, var(--accent) 55%, transparent); }
 .lf[class*="accent-"] .av-ring { background: linear-gradient(135deg, var(--accent), var(--blue)); }
@@ -1200,3 +1208,24 @@ img.gift-art, video.gift-art { object-fit: contain; display: block; user-select:
 .tile .tile-removed { position: absolute; left: 6px; right: 6px; bottom: 6px; display: flex; align-items: center; justify-content: center; gap: 4px; padding: 4px 6px; border-radius: 8px; background: rgba(40,6,14,.88); border: 1px solid rgba(255,79,110,.5); color: #ffd3dc; font-size: 10px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
 /* Notices from the LEGENDS team */
 .notif .n-type.team { background: linear-gradient(135deg, #3dffa6, var(--blue)); color: #01140b; }
+
+/* ════════ CONNECTION PILL (ui/net-status.js): offline, reconnecting, weak, back online ════════ */
+.net-pill { position: fixed; z-index: 1001; left: 50%; transform: translateX(-50%); top: calc(var(--safe-t) + var(--top-h) + 8px); display: inline-flex; align-items: center; gap: 8px; max-width: min(92vw, 460px); padding: 7px 14px; border-radius: 99px; border: 1px solid var(--line-hi); background: rgba(5, 11, 24, .94); color: var(--text); font-size: 12.5px; font-weight: 700; box-shadow: var(--shadow); pointer-events: none; }
+.net-pill.hidden { display: none; }
+.net-pill > i { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--cyan); }
+.net-pill > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.net-pill.net-offline { border-color: rgba(255, 79, 110, .55); }
+.net-offline > i { background: #ff4f6e; }
+.net-reconnecting > i, .net-weak > i { background: #ffc861; }
+.net-reconnecting > i { animation: blink 1s infinite; }
+.net-back > i { background: #3ee6a8; }
+body[data-bare="1"] .net-pill { top: calc(var(--safe-t) + 60px); } /* below the live room's top bar */
+
+/* ════════ PERFORMANCE MODES (core/adaptive.js) ════════ */
+/* Data saver, low-end devices and reduced motion (html[data-motion="low"]): decorative loops stop.
+   Spinners, LIVE and REC dots, timers, countdowns and the reconnecting dot keep moving. */
+html[data-motion="low"] .av-ring.live, html[data-motion="low"] .skeleton, html[data-motion="low"] .auth::before,
+html[data-motion="low"] .winner .w-crown, html[data-motion="low"] .sb-results .w-crown, html[data-motion="low"] .gfx-ring,
+html[data-motion="low"] .df-flicker, html[data-motion="low"] .df-holo-text, html[data-motion="low"] .df-crest,
+html[data-motion="low"] .df-chip, html[data-motion="low"] .df-frame::before, html[data-motion="low"] .df-flame,
+html[data-motion="low"] .df-hero::after, html[data-motion="low"] .df-hero-tier, html[data-motion="low"] .df-lu-rays { animation: none; }

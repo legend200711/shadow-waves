@@ -109,6 +109,16 @@ function renderComposer(root, kind) {
           const r = await uploadImage('posts', files[i], { signal: abort.signal, onProgress: p => { progress.style.width = `${Math.round(((i + p) / files.length) * 95)}%`; } });
           media.photoUrls.push(r.url);
         }
+        // A small copy of the first photo for grids, previews and Data saver (the photos
+        // themselves stay full size). Optional: without it the first photo is used, as before.
+        if (files[0].type !== 'image/gif') {
+          progLabel.textContent = 'Creating preview…';
+          media.thumbnailUrl = (await uploadImage('thumbnails', files[0], { maxDim: 640, quality: 0.8, signal: abort.signal }).catch(e => {
+            if (e?.cancelled) throw e;
+            console.warn('[create] preview', e?.message || e);
+            return null;
+          }))?.url || undefined;
+        }
       }
       progLabel.textContent = 'Publishing…'; progress.style.width = '98%';
       const { id, mentions } = await createPost({ mediaType: kind, caption: caption.value, visibility, topic, allowComments, media });

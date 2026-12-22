@@ -156,7 +156,9 @@ export function formSheet({ title, intro, fields = [], submit = 'Save', tone = '
       err, btn);
     const s = openSheet({ title, cls: 'sheet-admin', content: form, onClose: () => { if (!done) resolve(null); } });
     refresh();
-    setTimeout(() => (form.querySelector('input:not([type=checkbox]),textarea,select') || conf)?.focus(), 60);
+    // The first field, unless one was picked already: on a busy device this can run late, and
+    // it mustn't move what's being typed into another field.
+    setTimeout(() => { if (!form.contains(document.activeElement)) (form.querySelector('input:not([type=checkbox]),textarea,select') || conf)?.focus(); }, 60);
   });
 }
 /** Typed confirmation only (plus an optional reason). */

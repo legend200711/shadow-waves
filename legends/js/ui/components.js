@@ -28,12 +28,33 @@ export function pageHeader(title, { back = false, actions = [] } = {}) {
     h('h1.grow', { style: { fontSize: '22px', fontWeight: 900 } }, title), ...actions);
 }
 
+/* Live-synced elements stop listening to the store once they leave the page. One observer
+   watches the page for all of them (it used to be one per button, each woken by every change
+   anywhere on the page); it disconnects when none are left. */
+const synced = new Set();
+let syncedMo = null;
+function untilRemoved(el, off) {
+  synced.add({ el, off, seen: false, at: performance.now() });
+  if (syncedMo) return;
+  syncedMo = new MutationObserver(() => {
+    const now = performance.now();
+    for (const t of synced) {
+      if (t.el.isConnected) { t.seen = true; continue; }
+      if (t.seen || now - t.at > 1000) { synced.delete(t); try { t.off(); } catch {} } // left the page, or never joined it
+    }
+    if (!synced.size) { syncedMo.disconnect(); syncedMo = null; }
+  });
+  syncedMo.observe(document.body, { childList: true, subtree: true });
+}
+
 /** Live-synced follow button. */
 export function followButton(uid, { size = 'sm', onChange } = {}) {
   const btn = h(`button.btn.btn-${size}`, { 'data-follow': uid });
-  let busy = false;
+  let busy = false, shown = null;
   const paint = () => {
     const f = store.get().following.has(uid);
+    if (f === shown) return; // the store changes often; this button only when its follow does
+    shown = f;
     btn.className = `btn btn-${size} ${f ? 'following' : 'btn-primary'}`;
     mount(btn, raw(icon(f ? 'userCheck' : 'userPlus', 16)), f ? 'Legend' : 'Follow');
     btn.setAttribute('aria-pressed', String(f));
@@ -50,9 +71,7 @@ export function followButton(uid, { size = 'sm', onChange } = {}) {
   });
   const unsub = store.subscribe(paint);
   paint();
-  // auto-unsubscribe when removed from DOM
-  const mo = new MutationObserver(() => { if (!btn.isConnected) { unsub(); mo.disconnect(); } });
-  requestAnimationFrame(() => mo.observe(document.body, { childList: true, subtree: true }));
+  untilRemoved(btn, unsub);
   if (store.get().user?.uid === uid) btn.style.display = 'none';
   return btn;
 }

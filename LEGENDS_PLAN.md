@@ -37,12 +37,16 @@ legends/
   css/legends.css          design tokens + all components
   css/admin.css            Admin Control Center styles (loaded when it opens)
   js/app.js                bootstrap, nav, auth gate, route table
-  js/core/                 config, firebase, router, store, dom helpers, format
+  js/core/                 config, firebase, router, store, dom helpers, format;
+                           adaptive.js (device, connection, performance modes),
+                           storage.js (Firebase Storage, loaded when uploading)
   js/services/             data access only (no DOM): auth, users, posts, flames,
                            comments, social, messages, notifications, live,
-                           battles, gifts, reports, search, uploads
+                           battles, gifts, reports, search, uploads,
+                           connection (offline / reconnecting)
   js/ui/                   icons, toast, sheet/modal, flame, gift panel + FX,
-                           shared components (avatar, post tile, empty/loading)
+                           shared components (avatar, post tile, empty/loading),
+                           net-status (the connection pill)
   js/views/                one module per screen; each exports render(ctx)
                            returning a cleanup function
   js/views/admin.js        Admin Control Center shell: entry, 2FA, section menu
@@ -52,6 +56,8 @@ legends/
   shared/admin-roles.js    admin roles and permissions (the Worker enforces them)
   tests/                   Playwright E2E against Firebase emulators,
                            and the real Worker code run in Node
+  tools/preload.mjs        writes index.html's module preloading and sw.js's
+                           pre-cache list from the code (--check in tests)
   worker/legends-api.js    Legends Worker routes (imported by wave-worker.js)
   worker/admin-api.js      Admin Control Center API (mounted by legends-api.js)
 ```
@@ -96,6 +102,25 @@ To change the picture:
 1. Replace the source file and run the script.
 2. Raise the `?v=` on the icon URLs in `manifest.json` and `index.html`. Chrome only notices new icons for an installed app when their URLs change.
 3. Raise the service worker's `CACHE_VERSION`.
+
+### Performance and connections
+
+`LEGENDS_PERFORMANCE.md` has the full report: the audit, the before and after measurements and
+the limitations. In short:
+
+* `core/adaptive.js` reads the device and the browser's connection estimate (no user-agent
+  sniffing) and picks a performance mode: High performance, Balanced (the default) or Data saver.
+  A Legend can choose one in Settings → Performance & data. The mode decides how much of the feed
+  loads ahead and the quality of live video, and Data saver turns decorative animations off.
+* The feed loads covers and photos only around the post on screen, and prepares the next posts
+  once the one on screen has loaded.
+* `index.html` preloads the start-up modules. **After changing what the start-up modules import,
+  run `node legends/tools/preload.mjs`**, which rewrites that list and the service worker's
+  pre-cache list (`e2e-perf.cjs` fails while they're out of date).
+* The connection pill (`ui/net-status.js`) shows Offline, Reconnecting, Weak and Back online,
+  only when it helps.
+* The live mesh joins again by itself after a phone's realtime connection drops, without changing
+  anyone's seat.
 
 ## 3. Data model (Firestore)
 
@@ -686,6 +711,14 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
   * the picture shows on the sign-in screen, and the emblem in the top bar on phones (26 px on 320 px phones, where the top bar is full) and in the menu on desktop;
   * the Control Center sign-in card is 440 px and centred on desktop, with "Control Center" on one line.
   * a tab still holding the icons module from before the new logo loads the sign-in and claim-your-name screens with the older logo, without a reload or an error.
+* `legends/tests/e2e-perf.cjs`: performance modes, connection handling and layouts (62 checks). It covers:
+  * index.html's module preloading and sw.js's pre-cache list matching the code (`tools/preload.mjs --check`);
+  * the mode picked from what the browser reports: fast, slow, Save-Data, no Network Information API, the 5-second wait before a change, the weak-connection notice;
+  * the feed loading covers and photos only around the post on screen (2 each way in Balanced, 1 in Data saver), the next video buffering, scrolling;
+  * Settings → Performance & data: the mode, the connection row, Data saver kept after a reload, back to Automatic;
+  * the connection pill (offline, back online, one pill), posts already loaded still showing offline, a feed with nothing loaded saying it's offline and loading by itself once back online, and opening the app signed in while the database is unreachable ("Connecting to LEGENDS…", not "Claim your Legend name");
+  * live: the co-host, the host and a viewer each losing their realtime connection and coming back, with both cameras back for everyone, the co-host keeping the seat and "Reconnecting…" shown then cleared; a Data saver viewer getting lighter video from both cameras while the co-host keeps full quality; audio sent at high priority;
+  * no screen wider than the window on 12 screens at 11 widths, 320–2560 px.
 * `legends/tests/e2e-routes.cjs`: connections, insights, settings, DM policy, private account, block/unblock, search, notification filters, logout/login, auth guard
 * `legends/tests/daily-flame-rules.cjs`: THE DAILY FLAME against the real rules (84 checks). It covers:
   * the XP table and award maths (and that the rules copy matches the app);
@@ -727,6 +760,9 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
 * Buying coins goes through the existing external PayPal worker, which can't be run locally, so it was not exercised in tests. Gifting itself was tested with wallets seeded in the emulator.
 * Video upload to R2 in production uses the existing multipart contract, which was not exercised here. Image uploads to R2 are tested (`e2e-r2-upload.cjs`) against an in-memory R2 stand-in in `worker-dev.mjs`.
 * Google sign-in uses the standard Firebase popup; it was not exercised in automated tests.
+* Performance modes and connection quality use the browser's own estimate. Safari and Firefox
+  don't provide one, so Automatic stays on Balanced there. Feed videos play in the one quality they
+  were uploaded in (no server-side transcoding). See `LEGENDS_PERFORMANCE.md` section 6.
 * Live video is phone-to-phone: every co-host's phone uploads one stream per viewer. That is why video is capped at 12 viewers, and a full 6-person stage is heavy on phones. Tests run 7 browsers on one 4-core machine; with that much encoding at once a run occasionally misses a video.
 * Cloudflare TURN (`/legends/ice`) was not exercised: the test environment can't reach Cloudflare. Without TURN, phones on some strict networks can't connect.
 * The Worker's `/livekit-token` and `/legends/live/moderate` endpoints are no longer used by the app.

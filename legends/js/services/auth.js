@@ -145,7 +145,10 @@ export function initAuth() {
     store.set({ user });
     let first = true;
     profUnsub = onSnapshot(doc(db, COL.users, user.uid), snap => {
-      store.set({ profile: snap.exists() ? { uid: user.uid, ...snap.data() } : null, authReady: true });
+      // Offline with nothing cached, "no such profile" only means "not known yet": wait for the
+      // server instead of sending a Legend to "Claim your Legend name" (they'd be stuck there).
+      if (!snap.exists() && snap.metadata.fromCache) { if (!store.get().authReady) store.set({ profilePending: true }); return; }
+      store.set({ profile: snap.exists() ? { uid: user.uid, ...snap.data() } : null, authReady: true, profilePending: false });
       if (first) { first = false; document.dispatchEvent(new CustomEvent('legends:signed-in')); }
     }, err => {
       console.error('[auth] profile listener', err);

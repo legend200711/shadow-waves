@@ -50,7 +50,10 @@ const local = src => path.join(ROOT, src.replace(/^\//, '').replace(/\?.*$/, '')
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
   const shell = [...sw.match(/const SHELL_FILES = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+\.(?:png|ico))'/g)].map(m => m[1]);
   ok(shell.length >= 8 && shell.every(f => fs.existsSync(path.join(ROOT, f))), `every icon sw.js pre-caches exists (${shell.length})`);
-  ok(/CACHE_VERSION = 'snw-v2026\.12\.22-legends'/.test(sw), 'sw.js has a new cache version, so returning visitors get the new icons');
+  // Any version after the ones in use before the new icons (later changes raise it again).
+  const cacheVersion = sw.match(/CACHE_VERSION = '([^']+)'/)?.[1];
+  ok(!!cacheVersion && !['snw-v1', 'snw-v2026.09.23', 'snw-v2026.12.20-legends', 'snw-v2026.12.21-legends'].includes(cacheVersion),
+    `sw.js has a newer cache version than before the new icons, so returning visitors get them (${cacheVersion})`);
   const src = path.join(ROOT, 'legends/brand/legends-logo-source.png');
   ok(fs.existsSync(src) && pngSize(src)[0] === pngSize(src)[1], `the source picture is in the repository and square (${pngSize(src)})`);
 

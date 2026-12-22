@@ -21,6 +21,4 @@ export {
   serverTimestamp as dbTimestamp, connectDatabaseEmulator, push as dbPush, onChildAdded, update as dbUpdate,
 } from 'https://www.gstatic.com/firebasejs/12.18.0/firebase-database.js';
 
-export {
-  getStorage, ref as storageRef, uploadBytesResumable, getDownloadURL, connectStorageEmulator,
-} from 'https://www.gstatic.com/firebasejs/12.18.0/firebase-storage.js';
+// Firebase Storage is loaded on demand by core/storage.js (only emulator runs use it).

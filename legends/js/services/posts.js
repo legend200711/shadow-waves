@@ -83,13 +83,16 @@ export async function feedPage(mode, cursor = null, topic = null) {
   const sort = mode === 'trending' ? 'views' : 'createdAt';
   const page = cursor ? [startAfter(cursor), limit(APP.feedPageSize)] : [limit(APP.feedPageSize)];
   // Each ordering needs its videos index; without it, a page is sorted on the device.
-  const { docs, last } = await getDocsIndexed(`Feed (${mode}${topic ? ', topic' : ''})`,
+  const { docs, last, fromCache } = await getDocsIndexed(`Feed (${mode}${topic ? ', topic' : ''})`,
     query(base, ...filters, orderBy(sort, 'desc'), ...page), query(base, ...filters, ...page), desc(sort, { missingFirst: sort !== 'views' }));
+  // Offline the device answers from what it already has: those posts show; none means "not
+  // loaded yet", not "no posts", and a short page isn't the end of the feed.
+  if (fromCache && !docs.length) throw Object.assign(new Error('The feed needs a connection.'), { code: 'unavailable', offline: true });
   return {
     // Full live replays live in Live Feed → Replays and on Legend Files; clips show here like any video.
     posts: docs.map(d => normalizePost(d.id, d.data())).filter(p => visible(p) && p.kind !== 'replay'),
     cursor: last,
-    done: docs.length < APP.feedPageSize,
+    done: !fromCache && docs.length < APP.feedPageSize,
   };
 }
 

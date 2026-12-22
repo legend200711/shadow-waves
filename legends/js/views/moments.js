@@ -7,6 +7,7 @@
 import { h, raw, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { createReel } from '../ui/reel.js';
+import { policy } from '../core/adaptive.js';
 import { momentsPage, getMedia, MOMENTS } from '../services/replays.js';
 import { empty, loader } from '../ui/components.js';
 import { navigate } from '../core/router.js';
@@ -35,13 +36,27 @@ export async function render(root, { query }) {
   const io = new IntersectionObserver(entries => {
     for (const e of entries) if (e.isIntersecting && e.intersectionRatio > 0.6) setActive(reels.indexOf(e.target));
   }, { root: feed, threshold: [0.6] });
+  // As on Home: covers load only around the clip on screen; the next clip buffers ahead.
+  function primeAround(i) {
+    const ahead = policy().posterAhead;
+    reels.forEach((r, j) => { if (Math.abs(j - i) <= ahead) r.controller?.prime?.(); });
+  }
   function setActive(i) {
     if (i < 0 || i === active) return;
     active = i;
-    reels.forEach((r, j) => {
-      const c = r.controller; if (!c) return;
-      if (j === i) c.activate();
-      else { c.deactivate(); if (Math.abs(j - i) === 1) c.preload(); else if (Math.abs(j - i) > 3) c.release(); }
+    reels.forEach((r, j) => { if (j !== i) r.controller?.deactivate(); });
+    const cur = reels[i]?.controller;
+    cur?.activate();
+    Promise.race([cur?.loaded?.(), new Promise(r => setTimeout(r, 5000))]).then(() => {
+      if (active !== i) return;
+      const pol = policy();
+      primeAround(i);
+      reels.forEach((r, j) => {
+        const c = r.controller; if (!c || j === i) return;
+        if (j === i + 1) c.preload(pol.preloadNext);
+        else if (j === i - 1) c.preload(pol.preloadPrev);
+        else if (Math.abs(j - i) > 3) c.release();
+      });
     });
     if (i >= reels.length - 3) loadMore();
   }
@@ -50,6 +65,7 @@ export async function render(root, { query }) {
     seen.add(p.id);
     const r = createReel(p, { onDeleted: () => { reels = reels.filter(x => x !== r); } });
     reels.push(r); feed.appendChild(r); io.observe(r);
+    if (active < 0) reels[0]?.controller?.prime?.({ urgent: true }); else primeAround(active);
   }
 
   async function loadMore() {

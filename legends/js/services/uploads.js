@@ -6,8 +6,8 @@
  *   Emulator runs (without ?r2) use the Firebase Storage emulator instead.
  * All uploads report progress via onProgress(0..1) and can be cancelled via AbortSignal.
  */
-import { storage, auth } from '../core/firebase.js';
-import { storageRef, uploadBytesResumable, getDownloadURL } from '../core/fb.js';
+import { auth } from '../core/firebase.js';
+import { loadStorage } from '../core/storage.js';
 import { APP, R2_UPLOADS, WORKER_URL } from '../core/config.js';
 
 export function checkFile(file, kind) {
@@ -62,7 +62,9 @@ export function probeVideo(file) {
   });
 }
 
-function storageUpload(path, blob, { onProgress, signal, contentType } = {}) {
+async function storageUpload(path, blob, { onProgress, signal, contentType } = {}) {
+  const { storage, storageRef, uploadBytesResumable, getDownloadURL } = await loadStorage();
+  if (signal?.aborted) throw Object.assign(new Error('Upload cancelled'), { cancelled: true }); // cancelled while the SDK loaded
   return new Promise((resolve, reject) => {
     const task = uploadBytesResumable(storageRef(storage, path), blob, { contentType: contentType || blob.type || 'application/octet-stream', cacheControl: 'public,max-age=31536000' });
     signal?.addEventListener('abort', () => task.cancel());
@@ -79,7 +81,7 @@ const ext = (f, d) => (f.name?.split('.').pop() || d).toLowerCase().replace(/[^a
 /** folder ∈ posts | avatars | covers | thumbnails | dm */
 export async function uploadImage(folder, file, opts = {}) {
   const uid = auth.currentUser?.uid; if (!uid) throw new Error('Sign in first.');
-  const blob = await compressImage(file, opts.maxDim || 1600);
+  const blob = await compressImage(file, opts.maxDim || 1600, opts.quality);
   const path = folder === 'dm'
     ? `dmMedia/${uid}/${opts.convId}/${Date.now()}_${rand()}.jpg`
     : `${folder}/${uid}/${Date.now()}_${rand()}.${blob === file ? ext(file, 'jpg') : 'jpg'}`;
@@ -104,6 +106,7 @@ async function workerImageUpload(folder, blob, { onProgress, signal } = {}) {
     };
     xhr.onerror = () => reject(new Error('Upload failed — could not reach the upload server.'));
     xhr.onabort = () => reject(Object.assign(new Error('Upload cancelled'), { cancelled: true }));
+    if (signal?.aborted) return xhr.onabort(); // cancelled while the picture was being prepared
     signal?.addEventListener('abort', () => xhr.abort());
     xhr.send(form);
   });

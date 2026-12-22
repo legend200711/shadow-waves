@@ -1,6 +1,8 @@
 /**
  * reel.js — one full-screen post in the vertical feed (video / photo carousel / text).
- * Video sources are attached lazily (only near the viewport) for efficient loading.
+ * Nothing heavy loads until the feed asks for it: covers and photos when the post is near the
+ * screen (prime), video data when it's next (preload) or on screen (activate). How far ahead
+ * depends on the performance mode (core/adaptive.js).
  */
 import { h, raw, safeUrl } from '../core/dom.js';
 import { icon } from './icons.js';
@@ -13,7 +15,8 @@ import { openComments } from './comments-ui.js';
 import { openGiftPanel } from './gifts-ui.js';
 import { postMenu, sharePost } from './post-actions.js';
 import { recordView } from '../services/posts.js';
-import { clipCredit } from './replay-ui.js';
+import { clipCredit } from './clip-credit.js';
+import { policy } from '../core/adaptive.js';
 
 let Hls = null;
 const sound = { muted: true };
@@ -38,12 +41,14 @@ function captionNode(text) {
 export function createReel(post, { onDeleted } = {}) {
   const stage = h('div.reel-stage');
   const reel = h('section.reel', { 'data-post': post.id, 'aria-label': `Post by ${post.creatorName}` }, stage);
-  let video = null, progress = null, pausedEl = null, srcAttached = false;
+  let video = null, progress = null, pausedEl = null, srcAttached = false, primed = false;
+  // Applied by prime(): the cover, the blurred backdrop and the photos load only near the screen.
+  let blurEl = null, blurUrl = '', photoImgs = [];
 
   if (post.mediaType === 'video') {
-    if (post.thumbnailUrl) stage.appendChild(h('div.reel-blur', { style: { backgroundImage: `url("${safeUrl(post.thumbnailUrl)}")` } }));
+    if (post.thumbnailUrl) { blurUrl = safeUrl(post.thumbnailUrl); blurEl = h('div.reel-blur'); stage.appendChild(blurEl); }
     const portrait = !post.width || post.height >= post.width;
-    video = h(`video.reel-media${portrait ? '' : '.contain'}`, { playsInline: true, loop: true, muted: true, preload: 'none', poster: safeUrl(post.thumbnailUrl) || undefined, 'aria-label': 'Video' });
+    video = h(`video.reel-media${portrait ? '' : '.contain'}`, { playsInline: true, loop: true, muted: true, preload: 'none', 'aria-label': 'Video' });
     video.setAttribute('playsinline', ''); video.setAttribute('webkit-playsinline', '');
     progress = h('i');
     pausedEl = h('div.reel-paused.hidden', h('span', raw(icon('play', 34))));
@@ -57,8 +62,13 @@ export function createReel(post, { onDeleted } = {}) {
     });
   } else if (post.mediaType === 'photo') {
     const urls = post.photoUrls.length ? post.photoUrls : [post.thumbnailUrl];
-    stage.appendChild(h('div.reel-blur', { style: { backgroundImage: `url("${safeUrl(urls[0])}")` } }));
-    const strip = h('div.reel-photos', urls.map((u, i) => h('img', { src: safeUrl(u), alt: `Photo ${i + 1} by ${post.creatorName}`, loading: 'lazy', decoding: 'async' })));
+    // Photo posts made since thumbnails were added have a smaller copy of the first photo: enough
+    // for the blurred backdrop, and what Data saver shows.
+    const small = post.thumbnailUrl && post.thumbnailUrl !== urls[0] ? post.thumbnailUrl : '';
+    blurUrl = safeUrl(small || urls[0]); blurEl = h('div.reel-blur'); stage.appendChild(blurEl);
+    photoImgs = urls.map((u, i) => h('img', { alt: `Photo ${i + 1} by ${post.creatorName}`, decoding: 'async', ...(i ? { loading: 'lazy' } : {}),
+      'data-src': safeUrl(u), 'data-small': i === 0 && small ? safeUrl(small) : '' }));
+    const strip = h('div.reel-photos', photoImgs);
     stage.appendChild(strip);
     if (urls.length > 1) {
       const dots = h('div.reel-dots', urls.map((_, i) => h(`i${i === 0 ? '.on' : ''}`)));
@@ -124,9 +134,12 @@ export function createReel(post, { onDeleted } = {}) {
   };
   paintFollow();
   const commentCount = h('span', fmtNum(post.comments));
+  const railAv = avatar({ displayName: post.creatorName, avatar: post.creatorAvatar }, 'md', { ring: true, live: isLiveCreator });
+  const avImg = railAv.querySelector('img');
+  if (avImg) { avImg.dataset.src = avImg.getAttribute('src'); avImg.removeAttribute('src'); } // loads with prime()
   stage.appendChild(h('div.reel-rail',
     h('div.rail-av', { onclick: () => navigate(`/legend/${post.creatorId}`) },
-      avatar({ displayName: post.creatorName, avatar: post.creatorAvatar }, 'md', { ring: true, live: isLiveCreator }),
+      railAv,
       post.creatorId !== me ? followDot : null),
     flame,
     h('button.rail-btn', { 'aria-label': 'Comments', 'data-comments': post.id, onclick: e => { e.stopPropagation(); openComments(post, n => { commentCount.textContent = fmtNum(n); }); } },
@@ -161,7 +174,11 @@ export function createReel(post, { onDeleted } = {}) {
     const isHls = /\.m3u8|cloudflarestream\.com/.test(src);
     if (isHls && !video.canPlayType('application/vnd.apple.mpegurl')) {
       Hls = Hls || (await import('../../vendor/hls.light.min.mjs')).default;
-      if (Hls.isSupported()) { const hls = new Hls({ maxBufferLength: 20 }); hls.loadSource(src); hls.attachMedia(video); video._hls = hls; }
+      if (Hls.isSupported()) {
+        const pol = policy();
+        const hls = new Hls({ maxBufferLength: pol.hlsBuffer, capLevelToPlayerSize: pol.posterAhead < 3 });
+        hls.loadSource(src); hls.attachMedia(video); video._hls = hls;
+      }
     } else {
       video.src = src;
     }
@@ -178,9 +195,38 @@ export function createReel(post, { onDeleted } = {}) {
     else { video.pause(); pausedEl.classList.remove('hidden'); }
   }
 
+  /** Load what the post shows before it plays: cover, backdrop, photos. Once. */
+  function prime({ urgent = false } = {}) {
+    if (primed) return;
+    primed = true;
+    if (blurEl && blurUrl) blurEl.style.backgroundImage = `url("${blurUrl}")`;
+    if (video && post.thumbnailUrl) video.poster = safeUrl(post.thumbnailUrl);
+    const smallPhotos = policy().smallPhotos;
+    photoImgs.forEach((img, i) => {
+      if (i === 0 && urgent) img.fetchPriority = 'high';
+      img.src = (smallPhotos && img.dataset.small) || img.dataset.src;
+    });
+    if (avImg?.dataset.src) avImg.src = avImg.dataset.src;
+  }
+  /** Resolves when what the post shows first has loaded (first photo, or the video's first
+   *  frame), or failed: the feed waits for it before preparing the next posts. */
+  let loadedP = null;
+  function loaded() {
+    return loadedP ||= new Promise(resolve => {
+      const el = video || photoImgs[0];
+      if (!el) return resolve();
+      if (video ? video.readyState >= 2 : el.complete && el.naturalWidth) return resolve();
+      el.addEventListener(video ? 'loadeddata' : 'load', resolve, { once: true });
+      el.addEventListener('error', resolve, { once: true });
+    });
+  }
+
   reel.controller = {
     post,
+    prime,
+    loaded,
     async activate() {
+      prime({ urgent: true });
       if (!video) return;
       await attachSrc();
       video.muted = sound.muted;
@@ -188,7 +234,13 @@ export function createReel(post, { onDeleted } = {}) {
       video.play().catch(() => { video.muted = true; video.play().catch(() => pausedEl.classList.remove('hidden')); });
     },
     deactivate() { if (video) { video.pause(); } },
-    preload() { attachSrc(); if (video) video.preload = 'auto'; },
+    /** The post next to the one on screen: 'auto' (buffer some video), 'metadata' (just its
+     *  header) or 'none' (cover only). */
+    preload(level = 'auto') {
+      prime();
+      if (!video || level === 'none') return;
+      attachSrc(); video.preload = level;
+    },
     release() { detachSrc(); },
     refreshFollow: paintFollow,
   };
