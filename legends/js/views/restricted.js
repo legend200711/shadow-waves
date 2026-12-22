@@ -4,7 +4,10 @@
  * The restriction itself is enforced by the security rules and the Worker, not by this screen.
  */
 import { h, raw, mount } from '../core/dom.js';
-import { logo, icon } from '../ui/icons.js';
+import { icon } from '../ui/icons.js';
+// Namespace import: a tab opened before the new logo still holds the old icons module, without
+// logoArt. Its screens then show the old crest instead of failing to load.
+import * as Icons from '../ui/icons.js';
 import { navigate } from '../core/router.js';
 import { logout } from '../services/auth.js';
 import { accountStatus, sendAppeal } from '../services/presence.js';
@@ -20,7 +23,7 @@ export function render(root, { query }) {
   const paint = s => {
     const r = live ? s.live : s.account;
     if (!r) {
-      mount(card, h('div.auth-brand', raw(logo(44))), h('h2', live ? 'You can go live' : 'Your account is active'),
+      mount(card, h('div.auth-brand', raw(Icons.logoArt ? Icons.logoArt(124) : Icons.logo(44))), h('h2', live ? 'You can go live' : 'Your account is active'),
         h('p.muted', live ? 'There is no live restriction on your account.' : 'There are no restrictions on your account.'),
         h('button.btn.btn-primary.btn-block', { onclick: () => navigate('/home', { replace: true }) }, 'Go to LEGENDS'));
       return;
@@ -37,7 +40,7 @@ export function render(root, { query }) {
       catch (e) { err.textContent = errMsg(e); send.disabled = false; }
     } }, 'Send appeal');
     mount(card,
-      h('div.auth-brand', raw(logo(44))),
+      h('div.auth-brand', raw(Icons.logoArt ? Icons.logoArt(124) : Icons.logo(44))),
       h('div.restricted-ico', raw(icon(live ? 'live' : banned ? 'block' : 'lock', 28))),
       h('h2', title),
       h('p.muted', banned ? 'This ban has no end date.' : until ? `Until ${until}.` : ''),

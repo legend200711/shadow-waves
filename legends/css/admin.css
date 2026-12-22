@@ -110,6 +110,7 @@ body.adm-open .view { min-height: 100vh; }
 @media (min-width: 560px) { .adm-session { display: inline-flex; } }
 @media (min-width: 900px) {
   .adm { display: grid; grid-template-columns: 252px minmax(0, 1fr); }
+  .adm > .adm-center { grid-column: 1 / -1; } /* sign-in, loading and denied screens span the page, not the menu column */
   .adm-side { position: sticky; top: 0; height: 100vh; height: 100dvh; width: auto; transform: none; transition: none; box-shadow: none; }
   .adm-scrim, .adm-menu-btn { display: none !important; }
   .adm-content { padding: 22px 26px 48px; gap: 18px; }

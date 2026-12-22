@@ -88,8 +88,13 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .section { margin: 22px 0 10px; }
 .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 
-/* ── Logo ── */
+/* ── Logo ── (images from legends/brand/: the emblem beside the wordmark, the whole picture on brand screens) */
 .logo { display: inline-flex; align-items: center; gap: 9px; }
+.logo-mark { display: block; flex-shrink: 0; border-radius: 24%; object-fit: cover;
+  box-shadow: 0 0 0 1px rgba(127,227,255,.3), 0 0 14px rgba(46,125,255,.42); }
+@media (max-width: 340px) { .topbar .logo-mark { width: 26px; height: 26px; } } /* the old crest's size: the top bar is already full at 320 px */
+.logo-art { display: block; width: min(var(--logo-art, 176px), max(108px, 21vh)); height: auto; aspect-ratio: 1 / 1; border-radius: 16%; object-fit: cover;
+  box-shadow: 0 0 0 1px rgba(127,227,255,.24), 0 0 38px rgba(46,125,255,.38), 0 18px 44px rgba(0,0,0,.55); }
 .logo-word { font-family: var(--font-display); font-weight: 900; letter-spacing: .32em; font-size: 15px;
   background: linear-gradient(90deg, #d6f3ff, var(--electric) 60%, var(--blue)); -webkit-background-clip: text; background-clip: text; color: transparent; }
 
@@ -842,7 +847,6 @@ img.gift-art, video.gift-art { object-fit: contain; display: block; user-select:
 .auth::before { content: ""; position: absolute; inset: -20%; background: conic-gradient(from 200deg at 50% 50%, transparent, rgba(46,125,255,.18), transparent 30%, rgba(127,227,255,.12), transparent 60%); animation: spin 40s linear infinite; z-index: -1; }
 .auth-card { width: 100%; max-width: 420px; padding: 28px 24px; }
 .auth-brand { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-bottom: 22px; text-align: center; }
-.auth-brand .logo-word { font-size: 24px; }
 .auth-tag { color: var(--text-2); font-size: 14px; }
 .or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; margin: 16px 0; }
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }

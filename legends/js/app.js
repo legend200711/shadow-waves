@@ -59,13 +59,13 @@ const NAV = [
 const badge = id => h('span.badge.hidden', { id });
 const searchBtn = h('button.icon-btn', { 'aria-label': 'Search', onclick: () => navigate('/search') }, raw(icon('search', 22)));
 const topbar = h('header.topbar',
-  h('a', { href: '#/home', 'aria-label': 'LEGENDS home' }, raw(logo(26))),
+  h('a', { href: '#/home', 'aria-label': 'LEGENDS home' }, raw(logo(30))),
   h('div.spacer'),
   searchBtn,
   h('button.icon-btn', { 'aria-label': 'Messages', 'data-nav': 'messages', onclick: () => navigate('/messages') }, raw(icon('message', 22)), badge('msgBadge')),
   h('button.icon-btn', { 'aria-label': 'Notifications', 'data-nav': 'notifications', onclick: () => navigate('/notifications') }, raw(icon('bell', 22)), badge('notifBadge')));
 const nav = h('nav.nav', { 'aria-label': 'Primary' },
-  h('div.nav-logo', raw(logo(30).replace('<span class="logo-word">LEGENDS</span>', ''))),
+  h('div.nav-logo', raw(logo(44, { word: false }))),
   NAV.map(n => h('button.nav-btn', { 'data-nav': n.id, 'aria-label': n.label, onclick: () => navigate(n.path) }, raw(icon(n.icon, 24)), h('span', n.label))));
 const view = h('main.view#view', { tabindex: -1 });
 const annBar = h('div.ann-bar.hidden', { 'data-announcements': '1', role: 'region', 'aria-label': 'Announcements' });

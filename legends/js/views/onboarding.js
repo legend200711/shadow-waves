@@ -1,5 +1,7 @@
 import { h, raw } from '../core/dom.js';
-import { logo } from '../ui/icons.js';
+// Namespace import: a tab opened before the new logo still holds the old icons module, without
+// logoArt. Its screens then show the old crest instead of failing to load.
+import * as Icons from '../ui/icons.js';
 import { store } from '../core/store.js';
 import { claimLegendName, validateUsername, normalizeUsername, isUsernameAvailable, logout } from '../services/auth.js';
 import { errMsg } from '../ui/toast.js';
@@ -36,7 +38,7 @@ export function render(root) {
     try { await claimLegendName(user, { username: uname.value, displayName: name.value }); }
     catch (x) { err.textContent = errMsg(x); btn.disabled = false; }
   } },
-    h('div.auth-brand', raw(logo(48)), h('h2', 'Claim your Legend name'), h('div.auth-tag', 'One last step before you enter.')),
+    h('div.auth-brand', raw(Icons.logoArt ? Icons.logoArt(132) : Icons.logo(48)), h('h2', 'Claim your Legend name'), h('div.auth-tag', 'One last step before you enter.')),
     h('label.field', h('span', 'Display name'), name),
     h('label.field', h('span', 'Legend name'), uname, hint),
     err, btn,

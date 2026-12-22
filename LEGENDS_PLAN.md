@@ -32,6 +32,8 @@ working and untouched. The old `index.html` is preserved as `wave-classic.html`.
 ```
 index.html                 app shell (loads legends/js/app.js)
 legends/
+  brand/                   the LEGENDS picture, the logo images made from it, and
+                           make-icons.py (which also writes the install icons)
   css/legends.css          design tokens + all components
   css/admin.css            Admin Control Center styles (loaded when it opens)
   js/app.js                bootstrap, nav, auth gate, route table
@@ -68,6 +70,34 @@ when it relies on something newly added to an existing module, as `services/dail
 
 Primary navigation (4 buttons): **HOME · CREATE · LEGEND · LIVE FEED**.
 Search, Messages and Notifications sit in the top bar.
+
+**Logo and install icons.** They all come from one picture, `legends/brand/legends-logo-source.png`:
+the reaper, wolf, cats and ravens over the LEGENDS / STAY LEGENDARY wordmark. `python3 legends/brand/make-icons.py`
+(it needs Pillow) makes every image from it:
+* the whole picture, on the sign-in, Join, password reset, claim-your-name, maintenance and
+  account-restricted screens (`logoArt()` in `js/ui/icons.js`, `logo-256.webp` and `logo-512.webp`).
+  It is smaller on short screens, so the form stays in view;
+* the crowned "L" emblem from the reaper's chest, beside the LEGENDS wordmark in the top bar, the
+  desktop menu and the Control Center (`logo()`, `emblem-64.webp` and `emblem-128.webp`). At 30 px the whole
+  picture can't be made out. On phones 340 px wide or less the top bar is full, so the emblem keeps the old crest's 26 px;
+* the install icons at the site root:
+  * `icon-192.png`, `icon-512.png` and `apple-touch-icon.png` are the whole picture, edge to edge;
+  * `icon-192-maskable.png` and `icon-512-maskable.png` shrink it into the maskable safe zone, on a
+    blurred copy of itself, so an Android launcher's circle or squircle never cuts the letters;
+  * `favicon-16x16.png`, `favicon-32x32.png` and `favicon.ico` are the emblem.
+
+  The large ones use 256 colours: they look the same and are under half the size, and the service worker
+  pre-caches them for every visitor.
+
+The brand screens import the icons module as a namespace and fall back to `logo()`, so a tab opened before a
+logo change still loads them (with its older logo) instead of reloading.
+
+To change the picture:
+1. Replace the source file and run the script.
+2. Raise the `?v=` on the icon URLs in `manifest.json` and `index.html`. Chrome only notices new icons for an installed app when their URLs change.
+3. Raise the service worker's `CACHE_VERSION`.
+
+The old `generate_icons.py` and `generate_icons_snw.py` draw the earlier Shadow Nexus Wave icon over these files: don't run them.
 
 ## 3. Data model (Firestore)
 
@@ -651,6 +681,13 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
   * a guest removed and one leaving during the broadcast, the grid reorganising, the rest staying connected;
   * battle history counting stage battles.
 * `legends/tests/e2e-r2-upload.cjs`: image uploads to R2, generic upload/delete auth
+* `legends/tests/e2e-brand.cjs`: the logo and install icons (44 checks):
+  * every icon that `manifest.json`, `index.html` and `sw.js` name exists as a PNG of the size it claims, with the new version on its URL;
+  * `favicon.ico` holds 16, 32 and 48, and the logo images decode at their sizes;
+  * Chrome parses the manifest without errors, and its own install check, which downloads the icons, finds no problem;
+  * the picture shows on the sign-in screen, and the emblem in the top bar on phones (26 px on 320 px phones, where the top bar is full) and in the menu on desktop;
+  * the Control Center sign-in card is 440 px and centred on desktop, with "Control Center" on one line.
+  * a tab still holding the icons module from before the new logo loads the sign-in and claim-your-name screens with the older logo, without a reload or an error.
 * `legends/tests/e2e-routes.cjs`: connections, insights, settings, DM policy, private account, block/unblock, search, notification filters, logout/login, auth guard
 * `legends/tests/daily-flame-rules.cjs`: THE DAILY FLAME against the real rules (84 checks). It covers:
   * the XP table and award maths (and that the rules copy matches the app);
@@ -686,6 +723,9 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
 ## 12. Known limitations
 
 * Notifications are in-app (real-time badges and list); device push notifications are not wired up.
+* Where LEGENDS is already installed, the home screen icon changes only as each device allows:
+  * An iPhone or iPad keeps the icon it was added with. Remove LEGENDS from the Home Screen and add it again to get the new one.
+  * Chrome, on Android and on computers, offers the new icon itself, under "Review app update" in the installed app's menu, and the user can accept or ignore it.
 * Buying coins goes through the existing external PayPal worker, which can't be run locally, so it was not exercised in tests. Gifting itself was tested with wallets seeded in the emulator.
 * Video upload to R2 in production uses the existing multipart contract, which was not exercised here. Image uploads to R2 are tested (`e2e-r2-upload.cjs`) against an in-memory R2 stand-in in `worker-dev.mjs`.
 * Google sign-in uses the standard Firebase popup; it was not exercised in automated tests.
