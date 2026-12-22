@@ -5,19 +5,20 @@
  * them. The host's phone already receives every co-host's video and audio, so it records the
  * live itself:
  *   • video: a canvas redraws the visible stage — every <video> in the room at its place on
- *     screen (1–6 co-host tiles, or the battle split), the elements marked data-rec (names,
- *     battle scores and timer), and a LEGENDS mark. The host's own camera is drawn unmirrored,
- *     as viewers see it. Chat, buttons and sheets are not recorded.
+ *     screen and cropped as it is there (1–6 co-host cameras, battles included), the elements
+ *     marked data-rec (names, battle scores and timer), and a LEGENDS mark. The host's own
+ *     camera is drawn unmirrored, as viewers see it. Chat, buttons and sheets are not recorded.
  *   • audio: the host's microphone and every co-host who can be heard, mixed with Web Audio.
  *   • MediaRecorder encodes it (WebM VP8/Opus, or MP4 where WebM can't be recorded) in
  *     2-second chunks with a key frame about every 2 seconds, so clips can start close to
  *     where they are cut.
  *
- * DOM hooks: data-rec="bg" (draw the element's background only), data-rec (background + text),
- * data-rec-fill="<css colour>" (fill colour for elements painted with gradients). A data-rec
- * element holding an <img> (an avatar) is drawn with a CORS copy of that picture, or without it
- * when the picture can't be loaded that way: a canvas that drew a cross-origin picture could no
- * longer be recorded.
+ * DOM hooks: data-rec="bg" (draw the element's background only, under the videos),
+ * data-rec="box" (its background only, over the videos: a badge whose children draw their own
+ * text), data-rec (background + text), data-rec-fill="<css colour>" (fill colour for elements
+ * painted with gradients). A data-rec element holding an <img> (an avatar) is drawn with a CORS
+ * copy of that picture, or without it when the picture can't be loaded that way: a canvas that
+ * drew a cross-origin picture could no longer be recorded.
  */
 
 const TYPES = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm', 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4'];
@@ -79,7 +80,7 @@ class Compositor {
       const cs = getComputedStyle(el);
       const item = {
         rect: map(r), fill: el.dataset.recFill || cs.backgroundColor, radius: parseFloat(cs.borderTopLeftRadius) * s || 0,
-        text: el.dataset.rec === 'bg' ? '' : (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60),
+        text: el.dataset.rec === 'bg' || el.dataset.rec === 'box' ? '' : (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60),
         color: cs.color, font: `${cs.fontWeight} ${Math.max(9, parseFloat(cs.fontSize) * s)}px ${cs.fontFamily}`,
         align: cs.justifyContent === 'flex-end' || cs.textAlign === 'right' ? 'right' : cs.textAlign === 'center' || cs.justifyContent === 'center' ? 'center' : 'left',
         padL: parseFloat(cs.paddingLeft) * s || 0, padR: parseFloat(cs.paddingRight) * s || 0,
@@ -88,9 +89,14 @@ class Compositor {
       if (img) { item.src = img.currentSrc || img.src; item.text = ''; }
       (el.dataset.rec === 'bg' ? bg : boxes).push(item);
     }
-    for (const v of this.root.querySelectorAll('video')) {
-      const r = v.getBoundingClientRect();
-      if (shown(v, r)) videos.push({ el: v, rect: map(r), contain: getComputedStyle(v).objectFit === 'contain' });
+    for (const v of this.root.querySelectorAll('video, canvas.tl-blur')) {
+      // A picture shown whole has a blurred copy of itself behind it (a canvas of a few pixels,
+      // already blurred and darkened, stretched over its camera box): drawn in the box's place.
+      const blur = v.classList.contains('tl-blur');
+      const r = (blur ? v.parentElement : v).getBoundingClientRect();
+      if (!shown(v, r)) continue;
+      const cs = getComputedStyle(v), pos = cs.objectPosition.split(/\s+/).map(x => (/%$/.test(x) ? parseFloat(x) / 100 : 0.5));
+      videos.push({ el: v, rect: map(r), contain: !blur && cs.objectFit === 'contain', blur, px: blur ? 0.5 : pos[0] ?? 0.5, py: blur ? 0.5 : pos[1] ?? 0.5 });
     }
     this.items = { bg, videos, boxes };
     this.layoutAt = performance.now();
@@ -101,19 +107,28 @@ class Compositor {
     g.fillStyle = '#03060d'; g.fillRect(0, 0, W, H);
     const { bg = [], videos = [], boxes = [] } = this.items;
     for (const b of bg) this.box(b);
-    for (const { el, rect, contain } of videos) {
-      if (el.readyState < 2 || !el.videoWidth) continue;
-      const vr = el.videoWidth / el.videoHeight, tr = rect.w / rect.h;
+    for (const { el, rect, contain, blur, px, py } of videos) {
+      const vw = blur ? el.width : el.videoWidth, vh = blur ? el.height : el.videoHeight;
+      if ((!blur && el.readyState < 2) || !vw || !vh) continue;
+      const vr = vw / vh, tr = rect.w / rect.h;
       if (contain) {
-        // object-fit: contain (co-host tiles show the whole camera)
+        // object-fit: contain (a camera far from its box's shape is shown whole)
         let w = rect.w, hh = rect.h;
         if (vr > tr) hh = w / vr; else w = hh * vr;
         try { g.drawImage(el, rect.x + (rect.w - w) / 2, rect.y + (rect.h - hh) / 2, w, hh); } catch { /* frame not ready */ }
         continue;
       }
-      // object-fit: cover
-      let sw = el.videoWidth, sh = el.videoHeight, sx = 0, sy = 0;
-      if (vr > tr) { sw = sh * tr; sx = (el.videoWidth - sw) / 2; } else { sh = sw / tr; sy = (el.videoHeight - sh) / 2; }
+      // object-fit: cover, cropped where the box shows it (object-position: the host's framing)
+      let sw = vw, sh = vh, sx = 0, sy = 0;
+      if (vr > tr) { sw = sh * tr; sx = (vw - sw) * px; } else { sh = sw / tr; sy = (vh - sh) * py; }
+      if (blur) {
+        // The backdrop: its few pixels stretched over the box (smoothing keeps it soft), scaled
+        // up a little as on screen. No canvas filter: it is already blurred and darkened.
+        g.save(); g.beginPath(); g.rect(rect.x, rect.y, rect.w, rect.h); g.clip();
+        try { g.drawImage(el, sx, sy, sw, sh, rect.x - rect.w * 0.075, rect.y - rect.h * 0.075, rect.w * 1.15, rect.h * 1.15); } catch { /* not drawn yet */ }
+        g.restore();
+        continue;
+      }
       try { g.drawImage(el, sx, sy, sw, sh, rect.x, rect.y, rect.w, rect.h); } catch { /* frame not ready */ }
     }
     for (const b of boxes) this.box(b);

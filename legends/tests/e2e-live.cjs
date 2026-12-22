@@ -18,7 +18,8 @@ const pcInfo = async page => { if (!process.env.DEBUG_PC) return; console.log((a
 })))).join('\n'));
 };
 const tileInfo = page => page.evaluate(() => [...document.querySelectorAll('.stage .tile-live')].map(t => { const v = t.querySelector('video'); return `${t.dataset.seat.slice(0, 4)}:${v ? `rs${v.readyState}/w${v.videoWidth}/p${v.paused ? 0 : 1}` : t.innerText.replace(/\n/g, ' ').slice(0, 30)}`; }).join(' | '));
-const videosPlaying = page => page.evaluate(() => [...document.querySelectorAll('.stage .tile-live video, .battle-split video')].filter(v => v.readyState >= 2 && v.videoWidth > 0).length);
+// A camera box's picture (not the blurred copy behind a picture shown whole); duels use the same stage.
+const videosPlaying = page => page.evaluate(() => [...document.querySelectorAll('.stage .tile-live > video:not(.tl-blur)')].filter(v => v.readyState >= 2 && v.videoWidth > 0).length);
 
 (async () => {
   await H.resetEmulators();
@@ -219,9 +220,9 @@ const videosPlaying = page => page.evaluate(() => [...document.querySelectorAll(
   ok(bt && bt.endsAt - bt.startsAt === 30000, 'battle active with 30 s window');
   ok(await until(async () => (await H.adminGet(`liveRooms/${host.uid}`)).battleId === battleId), 'challenger room linked');
   ok(await until(() => V[3].page.$('[data-countdown]'), 8000), 'viewers see countdown');
-  ok(await until(async () => (await videosPlaying(V[3].page)) >= 2, 40000), 'battle split shows both hosts');
+  ok(await until(async () => (await videosPlaying(V[3].page)) >= 2, 40000), 'the duel shows both hosts on the stage');
   const guestsNow = Object.keys((await H.adminGet(`liveRooms/${host.uid}`)).seats || {}).length;
-  ok(await until(() => V[3].page.evaluate(n => [...document.querySelectorAll('[data-duel-guest] video')].filter(v => v.readyState >= 2 && v.videoWidth > 0).length === n, guestsNow), 30000), `this live's ${guestsNow} co-hosts stay on screen during the duel`);
+  ok(await until(() => V[3].page.evaluate(n => [...document.querySelectorAll('.stage [data-duel-guest] > video:not(.tl-blur)')].filter(v => v.readyState >= 2 && v.videoWidth > 0).length === n, guestsNow), 30000), `this live's ${guestsNow} co-hosts stay on screen during the duel`);
   if ((await videosPlaying(V[3].page)) < 2) { console.log('   uids:', U.map(u => u.name + '=' + u.uid.slice(0, 4)).join(' ')); await dumpAll(); }
   await until(() => V[3].page.evaluate(() => !document.querySelector('[data-countdown]')), 10000);
   await V[3].page.screenshot({ path: `${OUT}/25-battle-viewer.png` });

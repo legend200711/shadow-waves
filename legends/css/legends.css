@@ -509,9 +509,9 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 /* ════════ LIVE ROOM ════════ */
 .room { position: fixed; inset: 0; z-index: 60; background: #000; display: flex; flex-direction: column; }
 @media (min-width: 960px) { .room { left: 92px; } }
-.stage { position: relative; flex: 1; display: grid; gap: 3px; background: #02040a; overflow: hidden; }
+.stage { position: relative; flex: 1; display: grid; gap: 2px; background: #000; overflow: hidden; }
 .stage.n1 { grid-template: 1fr / 1fr; }
-/* One full-screen tile: the host chip already names the host, and the tag would sit under the chat bar. */
+/* One full-screen camera: the host chip already names the host, and the tag would sit under the chat bar. */
 .stage.n1 .tile-live .tl-name { display: none; }
 /* Several tiles: end the grid above the bottom bar so name tags stay visible. */
 .room .stage:not(.n1) { padding-bottom: calc(64px + var(--safe-b)); }
@@ -527,22 +527,12 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
   .stage.n6 { grid-template: 1fr 1fr / 1fr 1fr 1fr; }
 }
 .tile-live { position: relative; overflow: hidden; background: radial-gradient(circle at 50% 40%, #0c1a38, #03060d); min-height: 0; }
-.tile-live video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.tile-live.mirror video, .battle-split .side.mirror video { transform: scaleX(-1); }
-.battle-split .side .tl-ph { position: absolute; inset: 0; display: grid; place-items: center; }
+.tile-live > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tile-live.mirror > video { transform: scaleX(-1); }
 .tile-live .tl-ph { position: absolute; inset: 0; display: grid; place-items: center; }
-.tile-live .tl-name { position: absolute; left: 8px; bottom: 8px; display: flex; align-items: center; gap: 6px; padding: 4px 9px 4px 6px; border-radius: 99px; background: rgba(0,0,0,.5); backdrop-filter: blur(6px); font-size: 12px; font-weight: 700; max-width: calc(100% - 16px); }
-.tile-live .tl-status { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; }
-.tile-live .tl-status span { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; background: rgba(0,0,0,.5); }
-.tile-live .tl-status .warn { color: var(--danger); }
-.tile-live.speaking { box-shadow: inset 0 0 0 2px var(--electric), inset 0 0 24px rgba(79,180,255,.35); }
-.tile-live .tl-host { color: var(--gold); }
-.tile-live .tl-slot { position: absolute; top: 8px; left: 8px; font-size: 10px; font-weight: 800; letter-spacing: .12em; padding: 3px 7px; border-radius: 6px; background: rgba(0,0,0,.45); color: var(--text-2); }
-.tile-live .tl-manage { position: absolute; z-index: 5; top: 4px; left: 46px; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; border: 1px solid rgba(255,255,255,.18); background: rgba(0,0,0,.5); backdrop-filter: blur(6px); color: #fff; cursor: pointer; }
-.tile-live .tl-manage:hover { border-color: var(--electric); }
 .tile-live.empty-seat { display: grid; place-items: center; color: var(--muted); border: 1px dashed rgba(110,170,255,.2); font-size: 12px; font-weight: 700; cursor: pointer; }
 .q-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
-.q-dot.poor { background: var(--gold); } .q-dot.lost { background: var(--danger); }
+.q-dot.poor { background: var(--gold); } .q-dot.lost { background: var(--danger); } .q-dot.wait { background: var(--muted); animation: blink 1.2s infinite; }
 
 .room-top { position: absolute; z-index: 5; top: calc(var(--safe-t) + 10px); left: 10px; right: 10px; display: flex; align-items: center; gap: 8px; }
 .room-top > * { flex-shrink: 0; }
@@ -582,6 +572,13 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .lt-spot .chip { flex-shrink: 0; }
 .lt-spot .chip.on { border-color: var(--gold, #ffc861); color: #fff; }
 .lt-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; }
+/* Framing: move one person's picture in its box (when the box crops it). */
+.lt-frame-btn { flex-shrink: 0; height: 28px; padding: 0 9px; gap: 4px; font-size: 11px; }
+.lt-frame-btn.on { border-color: var(--gold, #ffc861); color: #fff; }
+.lt-frame-ctl { display: flex; align-items: center; gap: 6px; padding-top: 6px; }
+.lt-frame-ctl > .tiny { flex: 1; min-width: 0; }
+.lt-move { width: 32px; height: 32px; flex-shrink: 0; border-radius: 10px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: #fff; font-size: 16px; font-weight: 900; cursor: pointer; display: grid; place-items: center; }
+.lt-move:hover { border-color: var(--electric); }
 .room-tools .round-btn.lit { box-shadow: 0 0 0 2px var(--accent, #2f8cff), 0 4px 16px rgba(0,0,0,.45); }
 .room-tools .round-btn { position: relative; box-shadow: 0 4px 16px rgba(0,0,0,.45); }
 .room-bar .grow, .room-bar form { min-width: 96px; }
@@ -610,16 +607,14 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .battle-bar .bb-a { background: linear-gradient(90deg, #1f5fff, var(--side-a)); padding-left: 10px; }
 .battle-bar .bb-b { background: linear-gradient(90deg, var(--side-b), #7a2bff); justify-content: flex-end; padding-right: 10px; }
 .battle-bar .bb-spark { position: absolute; top: -4px; bottom: -4px; width: 4px; background: #fff; box-shadow: 0 0 14px #fff, 0 0 30px var(--cyan); transform: translateX(-2px); transition: left .6s var(--ease); }
-.battle-meta { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
+.battle-meta { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 6px; }
+/* One line whatever the names: the stage sits right below the bar, so its height must not change
+   as the timer counts down. Long names end in "…"; the timer and End battle never shrink. */
+.battle-meta > .pill, .sb-meta > .sb-team { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.battle-meta > .row, .sb-meta > .row { flex-shrink: 0; flex-wrap: nowrap; }
+.sb-fmt, .battle-timer, .battle-meta .chip, .sb-meta .chip { white-space: nowrap; }
 .battle-timer { font-family: var(--font-display); font-weight: 900; font-size: 15px; letter-spacing: .1em; padding: 3px 12px; border-radius: 8px; background: rgba(0,0,0,.6); border: 1px solid rgba(255,255,255,.12); }
 .battle-timer.hot { color: var(--live); border-color: var(--live); animation: blink 1s infinite; }
-.battle-split { position: relative; flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; background: #000; }
-.battle-split .side { position: relative; overflow: hidden; background: #03060d; }
-.battle-split .side video { position: absolute; left: 0; right: 0; top: var(--duel-top, 0px); width: 100%; height: calc(100% - var(--duel-top, 0px) - var(--duel-bottom, 0px)); object-fit: contain; object-position: center; }
-.battle-split .side.a { box-shadow: inset 0 0 0 2px rgba(58,160,255,.5); }
-.battle-split .side.b { box-shadow: inset 0 0 0 2px rgba(176,107,255,.5); }
-.battle-split .side .side-actions { position: absolute; z-index: 6; top: calc(var(--safe-t) + 128px); left: 0; right: 0; display: flex; justify-content: center; align-items: center; gap: 8px; }
-.battle-split .vs { position: absolute; z-index: 4; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 58px; height: 58px; display: grid; place-items: center; clip-path: var(--hex); background: linear-gradient(135deg, var(--side-a), var(--side-b)); font-family: var(--font-display); font-weight: 900; font-size: 18px; box-shadow: 0 0 30px rgba(176,107,255,.6); }
 
 .countdown { position: absolute; inset: 0; z-index: 15; display: grid; place-items: center; background: rgba(0,0,0,.55); pointer-events: none; }
 .countdown span { font-family: var(--font-display); font-size: 120px; font-weight: 900; color: #fff; text-shadow: 0 0 40px var(--electric), 0 0 80px var(--blue); animation: cd 1s var(--ease) infinite; }
@@ -628,64 +623,92 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .winner .w-crown { color: var(--gold); filter: drop-shadow(0 0 20px rgba(255,200,97,.8)); animation: crown 1.6s ease-in-out infinite; }
 @keyframes crown { 50% { transform: translateY(-8px) rotate(-4deg); } }
 .winner h2 { font-family: var(--font-display); letter-spacing: .25em; font-size: 26px; margin: 10px 0; }
-/* ════════ FITTED STAGE (2–6 people, js/ui/stage-layout.js) ════════
-   Tiles are placed in the area nothing covers and keep the cameras' shape; the video is shown
-   whole (contain), never cropped. The grid rules above stay as the fallback. */
-.stage.fit { display: block; padding: 0 !important; }
-.stage.fit .tile-live { position: absolute; border-radius: 12px; transition: left .25s var(--ease), top .25s var(--ease), width .25s var(--ease), height .25s var(--ease); }
-.stage.fit .tile-live video { object-fit: contain; background: #03060d; }
-.stage.fit .tile-live .tl-name { left: 6px; bottom: 6px; font-size: 11px; padding: 3px 8px 3px 5px; }
-.stage.fit .tile-live .tl-status { top: 6px; right: 6px; }
-.stage.fit .tile-live .tl-status span { width: 22px; height: 22px; }
-.stage.fit .tile-live .tl-slot { top: 6px; left: 6px; }
-.stage.fit .tile-live .tl-manage { top: auto; left: auto; right: 6px; bottom: 6px; width: 30px; height: 30px; }
-/* Everything on a camera sits in its corners, clear of the face: seat top left, connection
-   top right, name bottom left, the host's buttons bottom right. */
-.stage.fit .tile-live:has(> .tl-manage) .tl-name { max-width: calc(100% - 48px); }
-/* Stage battles keep their own arrangement (Flame / Gift sit bottom right). */
-.stage.fit.battling .tile-live .tl-manage { top: 3px; left: 40px; right: auto; bottom: auto; }
-.stage.fit.battling .tile-live:has(> .tl-manage) .tl-name { max-width: calc(100% - 12px); }
-/* Small cameras (many people, small screens, spotlight's small row): smaller badges, so they
-   stay in the corners, above and below the face; tiny ones drop the seat number. */
-.stage.fit .tile-live.tl-sm .tl-slot { top: 4px; left: 4px; font-size: 9px; padding: 1px 5px; letter-spacing: .08em; }
-.stage.fit .tile-live.tl-sm .tl-status { top: 4px; right: 4px; gap: 3px; }
-.stage.fit .tile-live.tl-sm .tl-status span { width: 16px; height: 16px; border-radius: 5px; }
-.stage.fit .tile-live.tl-sm .tl-status svg { width: 11px; height: 11px; }
-.stage.fit .tile-live.tl-sm .tl-name { left: 4px; bottom: 4px; gap: 4px; font-size: 10px; padding: 2px 7px 2px 4px; }
-.stage.fit .tile-live.tl-sm .tl-manage { right: 4px; bottom: 4px; width: 24px; height: 24px; }
-.stage.fit .tile-live.tl-sm:has(> .tl-manage) .tl-name { max-width: calc(100% - 36px); }
-.stage.fit .tile-live.tl-xs .tl-slot:not(.tl-linked) { display: none; }
-/* …but the CO-HOST LIVE badge stays (it says this is another live's host), small, above the face. */
-.stage.fit .tile-live.tl-xs .tl-slot.tl-linked { top: 2px; left: 3px; font-size: 8px; line-height: 1.25; padding: 1px 4px; letter-spacing: .04em; border-radius: 4px; }
-.stage.fit .tile-live.tl-xs .tl-status { top: 3px; right: 3px; gap: 2px; }
-.stage.fit .tile-live.tl-xs .tl-status span { width: 12px; height: 12px; border-radius: 4px; }
-.stage.fit .tile-live.tl-xs .tl-status svg { width: 9px; height: 9px; }
-.stage.fit .tile-live.tl-xs .tl-status .q-dot { width: 6px; height: 6px; }
-.stage.fit .tile-live.tl-xs .tl-name { left: 3px; bottom: 3px; gap: 3px; font-size: 9px; padding: 1px 5px 1px 3px; }
-.stage.fit .tile-live.tl-xs .tl-name > .muted { display: none; }
-.stage.fit .tile-live.tl-xs .tl-manage { right: 3px; bottom: 3px; width: 20px; height: 20px; }
-.stage.fit .tile-live.tl-xs .tl-manage svg { width: 12px; height: 12px; }
-.stage.fit .tile-live.tl-xs:has(> .tl-manage) .tl-name { max-width: calc(100% - 28px); }
-/* Thumbnails (a laptop camera in spotlight's small row on a phone): just the picture and the
-   speaking ring; the host manages that guest from the Invite sheet or a bigger layout. */
-.stage.fit .tile-live.tl-thumb > :not(video):not(.tl-ph) { display: none; }
-/* The linked live's host (co-hosting with another live). */
-.tile-live .tl-slot.tl-linked { background: linear-gradient(90deg, #ff3b6b, #9a55ff); color: #fff; letter-spacing: .08em; }
-/* The host's Battle / End on the other live's camera: bottom right, below the face (stacked
-   on a tall camera, side by side on a wide one), the name kept clear of them. */
+/* ════════ CO-HOST VIDEO STAGE (2–6 cameras, js/ui/stage-layout.js) ════════
+   Boxes split by thin black dividers, square, edge to edge on upright screens. Each picture
+   fills its box (cover) at --fx / --fy (the host's framing; by default centred, a little above
+   the middle, where faces are). A picture shown whole (data-fit="contain": a camera far from its
+   box's shape) has a blurred, darkened copy of itself behind it instead of black bars. */
+.stage.fit { display: block; padding: 0 !important; background: #000; }
+.stage.fit .tile-live { position: absolute; border-radius: 0; background: #05070c; transition: left .25s var(--ease), top .25s var(--ease), width .25s var(--ease), height .25s var(--ease); }
+.stage.fit .tile-live > video { object-fit: cover; object-position: var(--fx, 50%) var(--fy, 35%); }
+.stage.fit .tile-live[data-fit="contain"] > video:not(.tl-blur) { object-fit: contain; object-position: 50% 50%; }
+/* The backdrop: a canvas of a few pixels, already blurred and darkened, stretched over the box
+   (scaled up a little so its soft edges stay outside). Only a picture shown whole has one. */
+.tile-live > .tl-blur { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 50%; transform: scale(1.15); pointer-events: none; }
+.tile-live.mirror > .tl-blur { transform: scale(-1.15, 1.15); }
+.stage:not(.fit) .tile-live > .tl-blur, .tile-live:not([data-fit="contain"]) > .tl-blur { display: none; }
+.tile-live.speaking { box-shadow: inset 0 0 0 2px var(--ok); }
+
+/* Who's who and how they're doing: small, in the corners, off faces. Top left: HOST / CO-HOST
+   (a battle shows the team's taps there instead). Bottom left: photo, name, microphone (lit
+   while talking, red when off or muted by the host), camera off, connection dot. Top right:
+   the host's ⋯ on a guest. Bottom right: battle Flame / Gift, or a linked live's Battle / End. */
+.tile-live .tl-tag { position: absolute; z-index: 3; top: 6px; left: 6px; display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 6px; border-radius: 5px; background: rgba(0,0,0,.5); backdrop-filter: blur(6px); color: rgba(255,255,255,.88); font-size: 9.5px; font-weight: 800; letter-spacing: .09em; line-height: 1; white-space: nowrap; }
+.tile-live .tl-tag svg { width: 10px; height: 10px; flex-shrink: 0; }
+.tile-live .tl-tag-host { color: #1a1200; background: linear-gradient(135deg, #ffd97a, #ffb341); }
+.tile-live .tl-tag.tl-linked { color: #fff; background: linear-gradient(90deg, #ff3b6b, #9a55ff); }
+.stage.n1 .tile-live .tl-tag, .stage.battling .tile-live .tl-tag { display: none; }
+.tile-live .tl-name { position: absolute; z-index: 3; left: 6px; bottom: 6px; display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px 0 3px; border-radius: 99px; background: rgba(0,0,0,.5); backdrop-filter: blur(6px); font-size: 11.5px; font-weight: 700; max-width: calc(100% - 12px); }
+.tile-live .tl-name .av { --s: 20px; font-size: 8px; flex-shrink: 0; }
+.tile-live .tl-nm { min-width: 0; }
+.tile-live .tl-host { display: grid; place-items: center; color: var(--gold); flex-shrink: 0; }
+.tile-live .tl-host svg { width: 12px; height: 12px; }
+.tile-live .tl-you { color: var(--text-2); font-size: 10px; font-weight: 600; flex-shrink: 0; }
+.stage.fit .tile-live.tl-narrow .tl-you { display: none; }
+.tile-live .tl-mic, .tile-live .tl-cam { display: grid; place-items: center; flex-shrink: 0; color: #fff; }
+.tile-live .tl-mic svg, .tile-live .tl-cam svg { width: 12px; height: 12px; }
+.tile-live .tl-mic.off, .tile-live .tl-cam.off { color: var(--danger); }
+.tile-live .tl-mic.talking { color: var(--ok); animation: talking .8s ease-in-out infinite; }
+@keyframes talking { 50% { transform: scale(1.3); } }
+.tile-live .tl-name .q-dot { width: 7px; height: 7px; flex-shrink: 0; }
+.tile-live .tl-manage { position: absolute; z-index: 5; top: 4px; right: 4px; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; border: 1px solid rgba(255,255,255,.18); background: rgba(0,0,0,.5); backdrop-filter: blur(6px); color: #fff; cursor: pointer; }
+.tile-live .tl-manage:hover { border-color: var(--electric); }
 .tile-live .tl-link-actions { position: absolute; z-index: 5; right: 6px; bottom: 6px; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
 .tile-live.tl-wide .tl-link-actions { flex-direction: row; }
 .tile-live .tl-link-actions .chip { height: 26px; padding: 0 10px; gap: 4px; font-size: 11px; background: rgba(0,0,0,.6); border-color: rgba(255,255,255,.2); }
 .tile-live .tl-link-actions .chip svg { width: 13px; height: 13px; }
-.stage.fit .tile-live:has(> .tl-link-actions) .tl-name { max-width: calc(100% - 62px); }
-.stage.fit .tile-live.tl-wide:has(> .tl-link-actions) .tl-name { max-width: calc(100% - 132px); }
-/* Small cameras: compact buttons, so they stay below the face. */
+.tile-live:has(> .tl-link-actions) .tl-name { max-width: calc(100% - 64px); }
+.tile-live.tl-wide:has(> .tl-link-actions) .tl-name { max-width: calc(100% - 132px); }
+.tile-live:has(> .sb-actions) .tl-name { max-width: calc(100% - 96px); }
+.stage.fit .tile-live.tl-sm:has(> .sb-actions) .tl-name { max-width: calc(100% - 72px); }
+.stage.fit .tile-live.tl-xs:has(> .sb-actions) .tl-name { max-width: calc(100% - 62px); }
+/* The person's photo while their camera is off, sized to the box. */
+.stage.fit .tile-live.tl-sm .tl-ph .av { --s: 60px; }
+.stage.fit .tile-live.tl-xs .tl-ph .av { --s: 38px; }
+.stage.fit .tile-live.tl-xs .tl-ph .tiny, .stage.fit .tile-live.tl-thumb .tl-ph .tiny { display: none; }
+/* Small boxes (many people, small screens, the small row of Spotlight / Large host, the bench):
+   smaller badges, so they stay in the corners above and below the face. */
+.stage.fit .tile-live.tl-sm .tl-tag { top: 4px; left: 4px; height: 15px; padding: 0 4px; font-size: 8px; letter-spacing: .06em; }
+.stage.fit .tile-live.tl-sm .tl-name { left: 4px; bottom: 4px; height: 21px; gap: 4px; padding: 0 6px 0 2px; font-size: 10px; }
+.stage.fit .tile-live.tl-sm .tl-name .av { --s: 16px; }
+.stage.fit .tile-live.tl-sm .tl-manage { top: 3px; right: 3px; width: 24px; height: 24px; }
 .stage.fit .tile-live.tl-sm .tl-link-actions, .stage.fit .tile-live.tl-xs .tl-link-actions { right: 4px; bottom: 4px; }
 .stage.fit .tile-live.tl-sm .tl-link-actions .chip, .stage.fit .tile-live.tl-xs .tl-link-actions .chip { height: 20px; padding: 0 7px; gap: 3px; font-size: 10px; }
 .stage.fit .tile-live.tl-sm .tl-link-actions .chip svg, .stage.fit .tile-live.tl-xs .tl-link-actions .chip svg { width: 11px; height: 11px; }
 .stage.fit .tile-live.tl-sm:has(> .tl-link-actions) .tl-name, .stage.fit .tile-live.tl-xs:has(> .tl-link-actions) .tl-name { max-width: calc(100% - 48px); }
 .stage.fit .tile-live.tl-wide.tl-sm:has(> .tl-link-actions) .tl-name, .stage.fit .tile-live.tl-wide.tl-xs:has(> .tl-link-actions) .tl-name { max-width: calc(100% - 108px); }
-.room:has(.stage.fit) .room-chat { max-height: var(--chat-max, 38%); width: var(--chat-w, min(72%, 380px)); }
+.stage.fit .tile-live.tl-xs .tl-tag:not(.tl-linked), .stage.fit .tile-live.tl-xs .tl-name .av, .stage.fit .tile-live.tl-xs .tl-you, .stage.fit .tile-live.tl-xs .tl-name .q-dot { display: none; }
+/* …but the CO-HOST LIVE badge stays (it says this is another live's host), small. */
+.stage.fit .tile-live.tl-xs .tl-tag.tl-linked { top: 2px; left: 2px; height: 13px; padding: 0 3px; font-size: 7.5px; letter-spacing: .03em; border-radius: 4px; }
+.stage.fit .tile-live.tl-xs .tl-name { left: 3px; bottom: 3px; height: 17px; gap: 3px; padding: 0 5px; font-size: 9px; }
+.stage.fit .tile-live.tl-xs .tl-mic svg, .stage.fit .tile-live.tl-xs .tl-cam svg { width: 10px; height: 10px; }
+.stage.fit .tile-live.tl-xs .tl-manage { top: 2px; right: 2px; width: 20px; height: 20px; }
+.stage.fit .tile-live.tl-xs .tl-manage svg { width: 12px; height: 12px; }
+/* A box this slim has no corner clear of the face: the host manages that guest from a bigger layout or the Invite sheet. */
+.stage.fit .tile-live.tl-slim .tl-manage { display: none; }
+/* Thumbnails: just the picture and the talking ring; the host manages that guest from the
+   Invite sheet or a bigger layout. */
+.stage.fit .tile-live.tl-thumb > :not(video):not(.tl-ph) { display: none; }
+
+/* Upright screens with co-hosts: the chat fills the space below the stage; the buttons are a row
+   above the bottom bar (beside the chat when they are few), the layout picker above them. */
+.room-tall .room-tools { top: auto; bottom: calc(var(--bar-h, 64px) + 4px); right: 10px; max-width: calc(100% - 20px); transform: none; flex-direction: row; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.room-tall .room-tools .round-btn { width: 38px; height: 38px; }
+.room-tall .room-chat { bottom: var(--chat-bottom, 76px); max-height: var(--chat-max, 30%); width: min(calc(100% - var(--chat-room, 20px)), 440px); }
+.room-tall .layout-tray { bottom: calc(var(--bar-h, 64px) + var(--tools-h, 0px) + 2px); right: 10px; }
+/* Wide screens: the chat has its own column on the left, the buttons stay on the right. */
+.room-wide .room-chat { bottom: calc(var(--bar-h, 64px) + 6px); max-height: var(--chat-max, 62%); width: var(--chat-w, min(30%, 360px)); }
+.room-wide .layout-tray { left: calc(var(--chat-w, 0px) + 16px); right: 70px; }
 
 /* ════════ STAGE BATTLES (js/ui/stage-battle-ui.js) ════════ */
 .sb-hud { position: absolute; z-index: 5; top: calc(var(--safe-t) + 60px); left: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
@@ -706,17 +729,31 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .sb-chip .sb-n { display: inline-flex; align-items: center; gap: 3px; }
 .tile-live.sb-in { box-shadow: inset 0 0 0 2px var(--team), 0 0 14px color-mix(in srgb, var(--team) 40%, transparent); }
 .tile-live.sb-bench { opacity: .8; }
-.stage.fit .tile-live.sb-in .tl-status { top: auto; right: auto; left: 6px; bottom: 32px; }
-/* A duel with another live: this live's co-hosts stay on screen, small, on the host's side. */
-.duel-bench { position: absolute; z-index: 5; left: 6px; right: 6px; top: calc(var(--safe-t) + 176px); display: flex; flex-wrap: wrap; gap: 4px; pointer-events: none; }
-.duel-mini { position: relative; width: calc(50% - 2px); max-width: 96px; aspect-ratio: 4 / 3; border-radius: 8px; overflow: hidden; background: #03060d; border: 1.5px solid rgba(90,175,255,.95); box-shadow: 0 4px 14px rgba(0,0,0,.55); }
-.duel-mini video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-.duel-mini.mirror video { transform: scaleX(-1); }
-.duel-mini span { position: absolute; left: 3px; bottom: 3px; max-width: calc(100% - 6px); padding: 1px 5px; border-radius: 6px; background: rgba(0,0,0,.6); font-size: 9px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tile-live .sb-pts { position: absolute; z-index: 4; top: 6px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 34px; text-align: center; padding: 2px 9px; border-radius: 99px; background: var(--team); color: #fff; font-size: 12px; font-weight: 900; box-shadow: 0 2px 10px rgba(0,0,0,.4); }
-.tile-live .sb-actions { position: absolute; z-index: 5; right: 6px; bottom: 6px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-.tile-live .sb-actions .round-btn { width: 38px; height: 38px; }
-.tile-live .sb-actions .chip { padding: 4px 9px; font-size: 11px; }
+.tile-live .sb-pts { position: absolute; z-index: 4; top: 6px; left: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 34px; text-align: center; padding: 2px 9px; border-radius: 99px; background: var(--team); color: #fff; font-size: 12px; font-weight: 900; box-shadow: 0 2px 10px rgba(0,0,0,.4); }
+/* A battler's Flame (tap) and Gift buttons: one low row in the bottom-right corner, below the shoulders. */
+.tile-live .sb-actions { position: absolute; z-index: 5; right: 6px; bottom: 6px; display: flex; align-items: center; gap: 6px; }
+.tile-live .sb-actions .round-btn { width: 36px; height: 36px; }
+.tile-live .sb-actions .sb-gift svg { width: 16px; height: 16px; }
+.stage.fit .tile-live.tl-sm .sb-actions, .stage.fit .tile-live.tl-xs .sb-actions { right: 4px; bottom: 4px; gap: 4px; }
+.stage.fit .tile-live.tl-sm .sb-actions .round-btn { width: 26px; height: 26px; }
+.stage.fit .tile-live.tl-sm .sb-actions svg { width: 14px; height: 14px; }
+.stage.fit .tile-live.tl-xs .sb-actions .round-btn { width: 24px; height: 24px; }
+.stage.fit .tile-live.tl-xs .sb-actions svg { width: 12px; height: 12px; }
+/* Narrow battlers (3v3 on a phone): smaller buttons, and the name without its photo (the box's
+   team colour already says whose side they are on). */
+.stage.fit .tile-live.tl-narrow:not(.tl-xs):not(.tl-sm) .sb-actions .round-btn { width: 30px; height: 30px; }
+.stage.fit .tile-live.tl-narrow.tl-sm .sb-actions .round-btn { width: 24px; height: 24px; }
+.stage.fit .tile-live.tl-narrow.tl-sm .sb-actions svg { width: 12px; height: 12px; }
+.stage.fit .tile-live.tl-narrow:has(> .sb-actions) .tl-name { max-width: calc(100% - 76px); }
+.stage.fit .tile-live.tl-narrow:has(> .sb-actions) .tl-name .av { display: none; }
+.stage.fit .tile-live.tl-narrow:has(> .sb-actions) .tl-name { padding-left: 7px; }
+.stage.fit .tile-live.tl-sm .sb-pts, .stage.fit .tile-live.tl-xs .sb-pts { top: 4px; left: 4px; }
+/* A duel with another live: the two hosts in the stage's two big boxes, each in its side's
+   colour (this live on the left, blue, as in the score bar); this live's co-hosts below them. */
+.tile-live.duel-left { --team: var(--side-a); }
+.tile-live.duel-right { --team: var(--side-b); }
+.tile-live.duel-side { box-shadow: inset 0 0 0 2px var(--team), 0 0 14px color-mix(in srgb, var(--team) 40%, transparent); }
+.battle-meta .vs { font-family: var(--font-display); font-weight: 900; font-size: 13px; letter-spacing: .06em; padding: 2px 8px; border-radius: 8px; color: #fff; background: linear-gradient(135deg, var(--side-a), var(--side-b)); box-shadow: 0 0 14px rgba(122,107,255,.55); }
 .sb-overlay { display: contents; }
 .sb-results { position: absolute; z-index: 16; left: var(--panel-l, 12px); right: var(--panel-r, 72px); margin-inline: auto; max-width: 420px; top: 50%; translate: 0 -50%; max-height: 80%; overflow-y: auto; padding: 14px 14px; border-radius: 18px; text-align: center;
   background: radial-gradient(circle at 50% 0, rgba(46,125,255,.28), rgba(2,6,18,.94) 70%); border: 1px solid rgba(110,170,255,.3); box-shadow: 0 20px 60px rgba(0,0,0,.6); animation: sbIn .4s var(--ease); }

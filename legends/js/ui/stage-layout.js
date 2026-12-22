@@ -1,224 +1,347 @@
 /**
- * stage-layout.js — fits 2–6 camera tiles inside the part of the live screen that nothing
- * covers: below the top bar (and a battle's score bar), above the bottom bar, left of the
- * button rail and, on wide screens, right of the chat. While co-hosting each tile has its own
- * camera's exact shape (a phone held upright, a laptop webcam, a phone turned sideways) and the
- * video inside it is shown whole (object-fit: contain), so nobody is zoomed, cropped or shrunk
- * into someone else's shape; a battle gives everyone one shape (its team columns). Recomputed
- * when people join or leave, the screen turns or resizes, or a camera's size becomes known.
+ * stage-layout.js — the co-host video stage: 2–6 cameras in boxes split by thin black
+ * dividers, laid out like a phone live.
  *
- * Layouts (spec): 2 side by side · 3 in a row or 2 + 1 · 4 as 2×2 · 5 as 3 + 2 or 2 + 2 + 1 ·
- * 6 as 3×2 or 2×3 — whichever gives the biggest tiles on this screen. A team battle puts each
- * team in its own column (cols = teams), a free-for-all uses the normal grid.
+ *   • Phone held upright, tablet: the stage spans the screen's full width, right below the top
+ *     bar (and a battle's score bar). The chat and the buttons sit below it, never on a camera.
+ *   • Wide screen (desktop, a phone turned sideways): the stage sits between the chat column on
+ *     the left and the button column on the right, centred.
+ *
+ * Every picture fills its box (object-fit: cover), placed a little above the middle so faces and
+ * upper bodies stay in view; the host can move each person's picture (room.framing). A camera
+ * whose shape is far from its box's (a laptop webcam in a phone-shaped box, a phone in a tall
+ * narrow box) would lose too much that way, so it is shown whole (contain) over a blurred copy of
+ * itself: nobody's head or shoulders are cut off, and no box shows empty black bars.
+ *
+ * Layouts (the host picks one, everyone sees it): Auto · Side by side · Two columns · Three
+ * columns · Large host · Equal grid · Spotlight. Battles use the same stage: one team per column
+ * (1v1, 2v2) or per row (3v3 on a phone), whichever shows everyone bigger; a free-for-all uses
+ * the Auto grid. People on stage who aren't battling sit small along the bottom (the bench).
+ * Recomputed when people join or leave, the screen turns or resizes, or a camera's size changes.
  */
-const GAP = 4;
+export const DIVIDER = 2; // px between two boxes
+const TEAM_DIVIDER = 4; // px between two teams
+/** Where a filled picture sits in its box (object-position, %): centred, a little above the middle. */
+export const FOCUS = { x: 50, y: 35 };
+// A picture fills its box when the crop keeps at least 60% of its height (what goes is below the
+// chest and a little above the head) and, for a phone held upright, 80% of its width: its sides
+// are where the shoulders are. A wide camera's people sit in its middle: 60% of its width will do.
+const COVER_MIN = 0.6, COVER_MIN_SIDES = 0.8;
+const PHONE = 9 / 16; // a phone held upright: the usual camera here
+const WIDE_MAX = 1.3; // wide screens: a box at most this much wider than the cameras' shape
 
 /**
  * Camera layouts the host can pick (synced to everyone through the room's `layout` field).
- * cols: column count of a grid layout. With more people than the layout was made for, rows
- * are added (nobody is ever dropped); with fewer, the columns shrink to the people there.
+ * With more people than a layout is drawn for, rows are added: nobody is ever dropped.
  */
 export const LAYOUTS = [
-  { key: 'auto', label: 'Auto', hint: 'Best fit for everyone on stage' },
-  { key: 'side', label: 'Side by side', hint: 'Two equal panels', cols: 2 },
-  { key: 'stack', label: 'Stacked', hint: 'Panels one above the other', cols: 1 },
-  { key: 'three', label: 'Three', hint: 'Three equal panels in a row', cols: 3 },
-  { key: 'grid4', label: '2 × 2 grid', hint: 'Two by two', cols: 2 },
-  { key: 'grid6', label: '3 × 2 grid', hint: 'Three by two', cols: 3 },
-  { key: 'spotlight', label: 'Spotlight', hint: 'One big camera, the others small beside it' },
+  { key: 'auto', label: 'Auto', hint: 'The biggest boxes for everyone on stage' },
+  { key: 'side', label: 'Side by side', hint: 'Everyone in one row of equal boxes' },
+  { key: 'grid2', label: 'Two columns', hint: 'Two boxes a row, the rows filling the width' },
+  { key: 'grid3', label: 'Three columns', hint: 'Up to three boxes a row, the rows filling the width' },
+  { key: 'host', label: 'Large host', hint: 'The host big, the guests smaller beside them' },
+  { key: 'grid', label: 'Equal grid', hint: 'Everyone in boxes of one size' },
+  { key: 'spotlight', label: 'Spotlight', hint: 'One person big, everyone else small below' },
 ];
-export const layoutKey = k => (LAYOUTS.some(l => l.key === k) ? k : 'auto');
+// Layouts of the earlier picker, still stored in some rooms: shown as their closest new one.
+const LEGACY = { stack: 'auto', three: 'grid3', grid4: 'grid2', grid6: 'grid3' };
+export const layoutKey = k => (LAYOUTS.some(l => l.key === k) ? k : LEGACY[k] || 'auto');
 
-/**
- * Tile rectangles for n tiles in a box with the chosen layout. team: a battle's team columns
- * (a running stage battle always uses them). aspects: each tile's own camera shape (w/h);
- * without it every tile has the shape `aspect`. Returns { tiles: [rect], bottom }.
- */
-export function arrange(n, box, aspect, { layout = 'auto', team = null, aspects = null } = {}) {
-  if (team) return placeTiles(n, box, planGrid(n, box, aspect, { cols: team.cols, rows: team.rows }), team.cells);
-  const A = Array.from({ length: n }, (_, i) => aspects?.[i] || aspect);
-  const L = LAYOUTS.find(l => l.key === layout);
-  if (n >= 2 && L?.key === 'spotlight') return spotlight(n, box, A);
-  return fitRows(n, box, A, n >= 2 && L?.cols ? [Math.min(L.cols, n)] : colsFor(n));
-}
+/* ── Geometry: every plan returns { w, h, cells: [{ x, y, w, h }] } from its own top-left ── */
 
-/** The biggest rectangle of shape a (w/h) inside w × h. */
-const fit = (a, w, h) => (w / a > h ? { w: h * a, h } : { w, h: w / a });
+/** The share of a picture of shape fa (w/h) that stays in view when it fills a box of shape ba. */
+export const coverShare = (ba, fa) => Math.min(ba / fa, fa / ba);
+/** Whether a picture of shape fa fills a box of shape ba (cover), or is shown whole (contain). */
+export const fills = (ba, fa) => (ba >= fa ? fa / ba >= COVER_MIN : ba / fa >= (fa < 1 ? COVER_MIN_SIDES : COVER_MIN));
+/** How big a person looks in a w × h box (the picture's area on screen): what layouts compare. */
+const shown = (w, h, a) => (fills(w / h, a) ? w * h : w * h * coverShare(w / h, a));
 
-/* Rows of cameras, each in a panel of its own shape. For each column count allowed, every
-   camera gets the biggest panel of its shape that fits one cell; the count whose smallest
-   camera is biggest wins (then the one using the most screen). Rows are packed side by side
-   and centred, so cameras of one shape line up as a plain grid, and a camera of another shape
-   (a laptop among phones) keeps its own shape instead of being shrunk into theirs. */
-function fitRows(n, box, A, options) {
-  let best = null;
-  for (const cols of options) {
-    const rows = Math.ceil(n / cols);
-    const cw = (box.w - GAP * (cols - 1)) / cols, ch = (box.h - GAP * (rows - 1)) / rows;
-    if (cw <= 0 || ch <= 0) continue;
-    const exact = A.map(a => fit(a, cw, ch)), sizes = exact.map(s => ({ w: Math.floor(s.w), h: Math.floor(s.h) }));
-    const area = l => l.map(s => s.w * s.h), sum = l => l.reduce((t, x) => t + x, 0);
-    // Compared as planGrid always did (this count's exact size against the best's whole-pixel
-    // size), so with one camera shape the same column count wins as before.
-    const minX = Math.min(...area(exact)), min = Math.min(...area(sizes));
-    if (!best || minX > best.min || (minX === best.min && sum(area(exact)) > best.total)) best = { cols, rows, sizes, min, total: sum(area(sizes)) };
-  }
-  if (!best) return placeTiles(n, box, { cols: 1, rows: n, w: 0, h: 0 });
-  const { cols, rows, sizes } = best;
-  const lines = Array.from({ length: rows }, (_, r) => sizes.slice(r * cols, (r + 1) * cols));
-  const lineH = lines.map(l => Math.max(...l.map(s => s.h)));
-  const blockH = lineH.reduce((t, x) => t + x, 0) + GAP * (rows - 1);
-  let y = box.y + Math.max(0, (box.h - blockH) / 2 * (box.centerY ? 1 : 0)), right = 0;
-  const out = [];
-  lines.forEach((l, r) => {
-    const lineW = l.reduce((t, s) => t + s.w, 0) + GAP * (l.length - 1);
-    let x = box.x + (box.w - lineW) / 2;
-    for (const s of l) { out.push({ left: Math.round(x), top: Math.round(y + (lineH[r] - s.h) / 2), width: s.w, height: s.h }); x += s.w + GAP; }
-    right = Math.max(right, x - GAP);
-    y += lineH[r] + GAP;
+/** Rows of boxes; each row fills the width w, every row rh high. */
+function rows(counts, w, rh, gap = () => DIVIDER) {
+  const cells = [];
+  let y = 0;
+  counts.forEach((k, r) => {
+    const cw = (w - DIVIDER * (k - 1)) / k;
+    for (let i = 0; i < k; i++) cells.push({ x: i * (cw + DIVIDER), y, w: cw, h: rh });
+    y += rh + (r < counts.length - 1 ? gap(r) : 0);
   });
-  return { tiles: out, bottom: y - GAP, right };
+  return { w, h: y, cells };
 }
 
-/** Where the i-th of a row / column of tiles starts (same sizes: i steps, as before). */
-const offset = (list, k, i) => (list.every(s => s[k] === list[0][k]) ? i * (list[0][k] + GAP) : list.slice(0, i).reduce((t, s) => t + s[k] + GAP, 0));
-
-/* Spotlight: the first tile big; the rest small in a row below it (tall screens) or in a
-   column beside it (wide screens). Every tile keeps its own camera's shape. */
-function spotlight(n, box, A) {
-  const k = n - 1, out = [];
-  let bottom;
-  if (box.h > box.w) {
-    const small = A.slice(1).map(a => fit(a, Math.min((box.w - GAP * (k - 1)) / k, box.w * 0.34), box.h * 0.3));
-    const sh = Math.max(...small.map(s => s.h));
-    const big = fit(A[0], box.w, box.h - sh - GAP);
-    const total = big.h + GAP + sh, y0 = box.y + (box.centerY ? Math.max(0, (box.h - total) / 2) : 0);
-    out.push({ left: box.x + (box.w - big.w) / 2, top: y0, width: big.w, height: big.h });
-    const x0 = box.x + (box.w - (small.reduce((t, s) => t + s.w, 0) + (k - 1) * GAP)) / 2;
-    small.forEach((s, i) => out.push({ left: x0 + offset(small, 'w', i), top: y0 + big.h + GAP + (sh - s.h) / 2, width: s.w, height: s.h }));
-    bottom = y0 + total;
-  } else {
-    const small = A.slice(1).map(a => fit(a, box.w * 0.3, Math.min((box.h - GAP * (k - 1)) / k, box.h * 0.34)));
-    const sw = Math.max(...small.map(s => s.w));
-    const big = fit(A[0], box.w - sw - GAP, box.h);
-    const total = big.w + GAP + sw, x0 = box.x + (box.w - total) / 2;
-    const y0 = box.y + (box.centerY ? Math.max(0, (box.h - big.h) / 2) : 0);
-    out.push({ left: x0, top: y0, width: big.w, height: big.h });
-    const colH = small.reduce((t, s) => t + s.h, 0) + (k - 1) * GAP, sy = Math.max(box.y, y0 + (big.h - colH) / 2);
-    small.forEach((s, i) => out.push({ left: x0 + big.w + GAP + (sw - s.w) / 2, top: sy + offset(small, 'h', i), width: s.w, height: s.h }));
-    bottom = Math.max(y0 + big.h, sy + colH);
-  }
-  return { tiles: out.map(r => ({ left: Math.round(r.left), top: Math.round(r.top), width: Math.floor(r.width), height: Math.floor(r.height) })), bottom };
+/** Rows that fill the width: their height comes from the narrowest box (the cameras' shape), capped by the room. */
+function fillRows(counts, W, Hmax, a, wide) {
+  const most = Math.max(...counts), n = counts.length;
+  let cw = (W - DIVIDER * (most - 1)) / most;
+  const rh = Math.max(1, Math.min(cw / a, (Hmax - DIVIDER * (n - 1)) / n));
+  // Wide screens: keep boxes close to the cameras' shape (a narrower stage, centred) rather than flat.
+  if (wide && cw / rh > a * WIDE_MAX) cw = rh * a * WIDE_MAX;
+  return rows(counts, cw * most + DIVIDER * (most - 1), rh);
 }
 
-/** Column counts allowed for n tiles. */
-function colsFor(n) {
-  if (n <= 1) return [1];
-  if (n === 2) return [2];
-  if (n === 4) return [2];
-  return [2, 3];
-}
+/** n split into rows of at most `per`, the last row taking what is left. */
+const chunk = (n, per) => Array.from({ length: Math.ceil(n / per) }, (_, i) => Math.min(per, n - i * per));
 
-/**
- * Best grid for n tiles of aspect (w/h) in a box. Returns { cols, rows, w, h } (tile size),
- * the largest tiles among the allowed column counts.
- */
-export function planGrid(n, box, aspect, { cols: fixedCols, rows: fixedRows } = {}) {
+/** Boxes of one size; the column count that shows people biggest. A short last row is centred. */
+function equalGrid(n, W, Hmax, a, wide) {
   let best = null;
-  for (const cols of fixedCols ? [fixedCols] : colsFor(n)) {
-    const rows = fixedRows || Math.ceil(n / cols);
-    const cw = (box.w - GAP * (cols - 1)) / cols, ch = (box.h - GAP * (rows - 1)) / rows;
+  for (let c = 1; c <= n; c++) {
+    const r = Math.ceil(n / c);
+    let cw = (W - DIVIDER * (c - 1)) / c;
+    const ch = Math.min(cw / a, (Hmax - DIVIDER * (r - 1)) / r);
     if (cw <= 0 || ch <= 0) continue;
-    // The biggest tile of this aspect that fits a cell.
-    let w = cw, h = cw / aspect;
-    if (h > ch) { h = ch; w = ch * aspect; }
-    if (!best || w * h > best.w * best.h) best = { cols, rows, w: Math.floor(w), h: Math.floor(h) };
+    if (wide && cw / ch > a * WIDE_MAX) cw = ch * a * WIDE_MAX;
+    const s = shown(cw, ch, a);
+    if (!best || s > best.s * 1.01) best = { s, c, r, cw, ch };
   }
-  return best || { cols: 1, rows: n, w: 0, h: 0 };
+  if (!best) return rows([n], W, 1);
+  const { c, r, cw, ch } = best, w = c * cw + DIVIDER * (c - 1), cells = [];
+  for (let i = 0; i < n; i++) {
+    const row = Math.floor(i / c), inRow = row === r - 1 ? n - row * c : c;
+    const x0 = (w - (inRow * cw + DIVIDER * (inRow - 1))) / 2;
+    cells.push({ x: x0 + (i % c) * (cw + DIVIDER), y: row * (ch + DIVIDER), w: cw, h: ch });
+  }
+  return { w, h: r * ch + DIVIDER * (r - 1), cells };
+}
+
+/* Large host: the host (first) in a big box on the left, the guests in a column beside it (two
+   columns on a wide screen from 5 guests). The host's box has the cameras' shape; the guests'
+   boxes are a little wider (3:4 for phones), so small faces lose less. */
+function largeHost(n, W, Hmax, a, wide) {
+  const k = n - 1, gc = wide && k >= 5 ? 2 : 1, gr = Math.ceil(k / gc), ag = Math.min(1, a * 4 / 3);
+  // The height at which the host's box has the cameras' shape and the guests' boxes are ag.
+  let H = Math.min(Hmax, (W - gc * DIVIDER + gc * ag * (gr - 1) * DIVIDER / gr) / (a + gc * ag / gr));
+  let gw = ag * (H - DIVIDER * (gr - 1)) / gr, hw;
+  if (!wide) {
+    // Full width: the guests' column stays between a fifth and two fifths of the screen.
+    gw = Math.max(W * 0.2 / gc, Math.min(W * 0.38 / gc, gw));
+    hw = W - gc * (gw + DIVIDER);
+    H = Math.min(Hmax, Math.max(H, hw / a));
+  } else {
+    // Wide: the host's box keeps the cameras' shape and stays the biggest; the stage is centred.
+    hw = Math.min(H * a, W - gc * (gw + DIVIDER));
+    gw = Math.min(gw, hw * (gc === 1 ? 0.6 : 0.375));
+  }
+  const gh = (H - DIVIDER * (gr - 1)) / gr, cells = [{ x: 0, y: 0, w: hw, h: H }];
+  chunk(k, gc).forEach((cnt, r) => {
+    const cw = (gc * gw + (gc - 1) * DIVIDER - (cnt - 1) * DIVIDER) / cnt; // a short last row fills its width
+    for (let i = 0; i < cnt; i++) cells.push({ x: hw + DIVIDER + i * (cw + DIVIDER), y: r * (gh + DIVIDER), w: cw, h: gh });
+  });
+  return { w: hw + gc * (gw + DIVIDER), h: H, cells };
+}
+
+/* Spotlight: one person (first) big on top, everyone else small in a row below it. */
+function spotlight(n, W, Hmax, a, wide) {
+  const k = n - 1, slots = Math.max(k, 3);
+  let sw = (W - DIVIDER * (slots - 1)) / slots, sh = Math.min(sw / a, Hmax * 0.26);
+  if (wide) { sh = Math.min(sh, Hmax * 0.26); sw = Math.min(sw, sh * a * WIDE_MAX); }
+  const hb = Math.max(1, Math.min(Hmax - sh - DIVIDER, W / a));
+  const bw = wide ? Math.min(W, hb * a * WIDE_MAX) : W;
+  const strip = k * sw + (k - 1) * DIVIDER, w = Math.max(bw, strip);
+  const cells = [{ x: (w - bw) / 2, y: 0, w: bw, h: hb }];
+  for (let i = 0; i < k; i++) cells.push({ x: (w - strip) / 2 + i * (sw + DIVIDER), y: hb + DIVIDER, w: sw, h: sh });
+  return { w, h: hb + DIVIDER + sh, cells };
+}
+
+/* A battle between teams: one team per column, or per row; whichever shows people bigger
+   (teams in columns when it's a tie, like the score bar). A 1 vs 1 is always side by side, and
+   so is any battle whose grid is the same either way (2 vs 2: 2 × 2). sizes: people per team. */
+function teamPlan(sizes, W, Hmax, a, wide) {
+  const t = sizes.length, m = Math.max(...sizes), plans = [];
+  for (const byCol of m === 1 || m === t ? [true] : [true, false]) {
+    const across = byCol ? t : m, down = byCol ? m : t;
+    const gx = byCol ? TEAM_DIVIDER : DIVIDER, gy = byCol ? DIVIDER : TEAM_DIVIDER;
+    let cw = (W - gx * (across - 1)) / across;
+    const ch = Math.min(cw / a, (Hmax - gy * (down - 1)) / down);
+    if (cw <= 0 || ch <= 0) continue;
+    if (wide && cw / ch > a * WIDE_MAX) cw = ch * a * WIDE_MAX;
+    const w = across * cw + gx * (across - 1), h = down * ch + gy * (down - 1), cells = [];
+    sizes.forEach((size, team) => {
+      for (let i = 0; i < size; i++) {
+        // A smaller team is centred along its column / row.
+        const off = (m - size) * ((byCol ? ch : cw) + (byCol ? gy : gx)) / 2;
+        cells.push(byCol ? { x: team * (cw + gx), y: off + i * (ch + gy), w: cw, h: ch } : { x: off + i * (cw + gx), y: team * (ch + gy), w: cw, h: ch });
+      }
+    });
+    plans.push({ s: shown(cw, ch, a), w, h, cells, byCol });
+  }
+  if (!plans.length) return rows([sizes.reduce((x, y) => x + y, 0)], W, 1);
+  return plans.reduce((x, y) => (y.s > x.s * 1.01 ? y : x));
+}
+
+/** Auto: the layout that shows the smallest face biggest (then: no empty space, fewer rows). */
+function auto(n, W, Hmax, a, wide) {
+  const smallest = p => Math.min(...p.cells.map(c => shown(c.w, c.h, a)));
+  const plans = [fillRows([n], W, Hmax, a, wide), fillRows(chunk(n, 2), W, Hmax, a, wide), fillRows(chunk(n, 3), W, Hmax, a, wide), equalGrid(n, W, Hmax, a, wide)];
+  return plans.reduce((x, y) => (smallest(y) > smallest(x) * 1.01 ? y : x));
 }
 
 /**
- * Cell positions (left/top inside the box) for n tiles in a plan: rows top-down, the last row
- * centred when it is short; the whole grid centred horizontally and placed at the top.
- * cells (optional): explicit [{ col, row }] per tile (team columns).
+ * Where n boxes go in a W × Hmax area. layout: a LAYOUTS key; team: people per team in a team
+ * battle (the people come grouped by team); a: the cameras' shape (w/h); wide: a wide screen.
  */
-export function placeTiles(n, box, plan, cells) {
-  const { cols, rows, w, h } = plan;
-  const gridW = cols * w + (cols - 1) * GAP, gridH = rows * h + (rows - 1) * GAP;
-  const x0 = box.x + (box.w - gridW) / 2, y0 = box.y + Math.max(0, (box.h - gridH) / 2 * (box.centerY ? 1 : 0));
-  const out = [];
-  for (let i = 0; i < n; i++) {
-    const c = cells?.[i];
-    const row = c ? c.row : Math.floor(i / cols), col = c ? c.col : i % cols;
-    const inRow = c ? cols : (row === rows - 1 ? n - row * cols : cols);
-    const shift = c ? 0 : (cols - inRow) * (w + GAP) / 2;
-    out.push({ left: Math.round(x0 + shift + col * (w + GAP)), top: Math.round(y0 + row * (h + GAP)), width: w, height: h });
+export function plan(n, W, Hmax, a = PHONE, { layout = 'auto', team = null, wide = false } = {}) {
+  if (n <= 1) return { w: W, h: Hmax, cells: [{ x: 0, y: 0, w: W, h: Hmax }] };
+  if (team && team.length >= 2) return teamPlan(team, W, Hmax, a, wide);
+  switch (layoutKey(layout)) {
+    case 'side': return fillRows([n], W, Hmax, a, wide);
+    case 'grid2': return fillRows(chunk(n, 2), W, Hmax, a, wide);
+    case 'grid3': return fillRows(chunk(n, 3), W, Hmax, a, wide);
+    case 'host': return largeHost(n, W, Hmax, a, wide);
+    case 'grid': return equalGrid(n, W, Hmax, a, wide);
+    case 'spotlight': return spotlight(n, W, Hmax, a, wide);
+    default: return auto(n, W, Hmax, a, wide);
   }
-  return { tiles: out, bottom: y0 + gridH, right: x0 + gridW };
 }
 
-/** The cameras' shape: the most common aspect among playing videos, else a sensible default. */
-export function cameraAspect(videos, fallbackPortrait) {
+/** Box rectangles for n boxes in a box { x, y, w, h } (the layout picker's drawings). */
+export function arrange(n, box, aspect = PHONE, { layout = 'auto', team = null, wide = box.w > box.h * 1.1 } = {}) {
+  const p = plan(n, box.w, box.h, aspect, { layout, team, wide });
+  const x0 = box.x + (box.w - p.w) / 2, y0 = box.y + (wide ? Math.max(0, (box.h - p.h) / 2) : 0);
+  return { tiles: p.cells.map(c => snap({ left: x0 + c.x, top: y0 + c.y, width: c.w, height: c.h })), bottom: y0 + p.h, right: x0 + p.w };
+}
+/* Whole pixels that still leave the dividers: edges are rounded, not sizes. */
+const snap = r => { const left = Math.round(r.left), top = Math.round(r.top); return { left, top, width: Math.round(r.left + r.width) - left, height: Math.round(r.top + r.height) - top }; };
+
+/** The cameras' shape: the most common among playing videos (on a tie, the most upright one:
+    phones held upright come first), else a phone held upright. */
+export function cameraAspect(videos) {
   const seen = new Map();
   for (const v of videos) {
-    if (!v.videoWidth || !v.videoHeight) continue;
+    if (!v?.videoWidth || !v.videoHeight) continue;
     const a = Math.round((v.videoWidth / v.videoHeight) * 20) / 20;
     seen.set(a, (seen.get(a) || 0) + 1);
   }
-  if (!seen.size) return fallbackPortrait ? 3 / 4 : 16 / 9;
-  return [...seen.entries()].sort((x, y) => y[1] - x[1])[0][0];
+  if (!seen.size) return PHONE;
+  const top = [...seen.entries()].sort((x, y) => y[1] - x[1] || x[0] - y[0])[0][0];
+  return Math.max(PHONE, Math.min(16 / 9, top));
 }
 
 /**
- * Lays out the stage. stage: the .stage element (position: relative, the size of the room).
- * tiles: the participant tiles in order; bench: tiles of people on stage but not battling
- * (shown small along the bottom of the free area). reserve: elements whose area the tiles
- * must avoid { top: [els], bottom: [els], right: [els], chat }.
- * team: { cols, cells } for a team battle. Returns { free: px left below the grid, chatW: px of
- * the chat column on wide screens (0 on tall ones) }.
+ * Lays out the stage. stage: the .stage element (the size of the room). tiles: the main boxes in
+ * order; bench: people on stage who aren't battling (small, below). reserve: what the boxes must
+ * avoid { top: [els] (top bar, score bar), bottom: [els] (bottom bar, buttons, picker),
+ * right: [els] (button column, wide screens only), chat (true: keep room for it) }. team: people
+ * per team in a team battle. framing: uid → { x, y } picture positions set by the host.
+ * Returns where the stage ended up, for the chat and the panels around it.
  */
-export function layoutStage(stage, tiles, { bench = [], reserve = {}, team = null, layout = 'auto', battle = false } = {}) {
+export function layoutStage(stage, tiles, { bench = [], reserve = {}, team = null, layout = 'auto', framing = {} } = {}) {
   const S = stage.getBoundingClientRect();
-  if (!S.width || !S.height) return { free: 0, chatW: 0 };
-  const below = (els, edge) => Math.max(0, ...els.filter(Boolean).map(e => { const r = e.getBoundingClientRect(); return r.height ? edge(r) : 0; }));
-  const top = below(reserve.top || [], r => r.bottom - S.top) + 6;
-  const bottom = below(reserve.bottom || [], r => S.bottom - r.top) + 6;
-  const right = below(reserve.right || [], r => S.right - r.left) + 6;
-  const portrait = S.height > S.width * 1.1;
-  // Wide screens: the chat gets its own column on the left. Tall screens: it goes below the grid.
-  const chatW = !portrait && reserve.chat ? Math.floor(Math.min(360, S.width * 0.3)) : 0;
-  const chatH = portrait && reserve.chat ? Math.min(150, S.height * 0.2) : 0;
-  const benchH = bench.length ? Math.min(96, Math.max(64, S.height * 0.11)) : 0;
-  const box = { x: (chatW ? 16 : 6) + chatW, y: top, w: S.width - (chatW ? 22 : 12) - chatW - right, h: S.height - top - bottom - chatH - (benchH ? benchH + GAP : 0), centerY: !portrait };
-  const videos = [...tiles, ...bench].map(t => t.querySelector('video')).filter(Boolean);
-  const aspect = cameraAspect(videos, portrait);
-  // Co-hosting (no battle): each camera gets a panel of its own exact shape, so the picture
-  // fills it with no black bars, and a laptop camera among phones isn't shrunk into a phone's
-  // shape. A battle keeps one shape for everyone (its team columns), as before.
-  const aspects = battle || team ? null : tiles.map(t => ownAspect(t.querySelector('video')) || aspect);
-  const { tiles: rects, bottom: gridBottom } = arrange(tiles.length, box, aspect, { layout, team, aspects });
-  tiles.forEach((t, i) => { Object.assign(t.style, px(rects[i])); sizeClass(t, battle ? null : rects[i]); });
-  let freeTop = gridBottom;
+  if (!S.width || !S.height) return null;
+  const edge = (els, f) => Math.max(0, ...els.filter(Boolean).map(e => { const r = e.getBoundingClientRect(); return r.height && r.width ? f(r) : 0; }));
+  const wide = S.width > S.height * 1.1;
+  const top = edge(reserve.top || [], r => r.bottom - S.top) + 4;
+  const bottom = edge(reserve.bottom || [], r => S.bottom - r.top) + 4;
+  const right = wide ? edge(reserve.right || [], r => S.right - r.left) + 8 : 0;
+  // Wide screens: the chat gets a column on the left. Upright screens: it goes below the stage.
+  const chatW = wide && reserve.chat ? Math.floor(Math.min(360, S.width * 0.3)) : 0;
+  const chatH = !wide && reserve.chat ? Math.round(Math.max(80, Math.min(150, S.height * 0.13))) : 0;
+  const benchH = bench.length ? Math.round(Math.min(96, Math.max(60, S.height * 0.1))) : 0;
+  const box = wide
+    ? { x: chatW + 16, y: top, w: S.width - chatW - 16 - right, h: S.height - top - bottom - (benchH ? benchH + DIVIDER : 0) }
+    : { x: 0, y: top, w: S.width, h: S.height - top - bottom - chatH - (benchH ? benchH + DIVIDER : 0) };
+  const videos = [...tiles, ...bench].map(t => mainVideo(t));
+  const aspect = cameraAspect(videos);
+  const p = plan(tiles.length, box.w, Math.max(40, box.h), aspect, { layout, team, wide });
+  const x0 = box.x + (box.w - p.w) / 2, y0 = box.y + (wide ? Math.max(0, (box.h - p.h) / 2) : 0);
+  tiles.forEach((t, i) => place(t, snap({ left: x0 + p.cells[i].x, top: y0 + p.cells[i].y, width: p.cells[i].w, height: p.cells[i].h }), aspect, framing));
+  let end = y0 + p.h;
   if (bench.length) {
-    const bw = Math.min(Math.floor(benchH * aspect), Math.floor((box.w - GAP * (bench.length - 1)) / bench.length));
-    const bh = Math.floor(bw / aspect);
-    const total = bench.length * bw + (bench.length - 1) * GAP;
-    const x0 = box.x + (box.w - total) / 2, y0 = gridBottom + GAP;
-    bench.forEach((t, i) => Object.assign(t.style, px({ left: x0 + i * (bw + GAP), top: y0, width: bw, height: bh })));
-    freeTop = y0 + bh;
+    let bw = benchH * aspect;
+    bw = Math.min(bw, (box.w - DIVIDER * (bench.length - 1)) / bench.length);
+    const bh = Math.min(benchH, bw / aspect), total = bench.length * bw + (bench.length - 1) * DIVIDER;
+    const bx = box.x + (box.w - total) / 2, by = end + DIVIDER;
+    bench.forEach((t, i) => place(t, snap({ left: bx + i * (bw + DIVIDER), top: by, width: bw, height: bh }), aspect, framing));
+    end = by + bh;
   }
-  // freeTop / right: where the space below the cameras starts and how much the rail takes, for
-  // panels that must not cover anyone (the battle results).
-  return { free: Math.max(0, S.height - bottom - freeTop), chatW: Math.floor(chatW), freeTop: Math.round(freeTop), right: Math.round(right), left: Math.round(box.x), box, aspect };
+  stage.style.setProperty('--stage-top', `${Math.round(y0)}px`);
+  stage.style.setProperty('--stage-bottom', `${Math.round(end)}px`);
+  return {
+    wide, box, aspect, right: Math.round(right), left: Math.round(box.x), chatW,
+    stage: { left: Math.round(x0), top: Math.round(y0), width: Math.round(p.w), height: Math.round(end - y0) },
+    // Where the space below the cameras starts, and how much of it there is (chat, battle results).
+    freeTop: Math.round(end), free: Math.max(0, Math.round(S.height - bottom - end)),
+  };
 }
-/** A camera's own shape (w/h) from its video, once its size is known. */
-const ownAspect = v => (v?.videoWidth && v.videoHeight ? Math.round((v.videoWidth / v.videoHeight) * 1000) / 1000 : 0);
-/* Badges and buttons on a camera shrink with it (styles in legends.css), so on small cameras
-   they stay in the corners, above and below the face, instead of reaching across it. */
+
+/** A box's main picture (not the blurred copy behind it). */
+const mainVideo = t => t.querySelector(':scope > video:not(.tl-blur)');
+/** A camera's own shape (w/h), once its size is known. */
+const ownAspect = v => (v?.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 0);
+
+/* One box: its place, how its picture fills it, and its badges' size. */
+function place(t, r, aspect, framing) {
+  Object.assign(t.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+  const v = mainVideo(t), fa = ownAspect(v) || aspect;
+  const fill = fills(r.width / r.height, fa);
+  t.dataset.fit = fill ? 'cover' : 'contain';
+  const f = framing?.[t.dataset.seat];
+  t.style.setProperty('--fx', `${f ? f.x : FOCUS.x}%`);
+  t.style.setProperty('--fy', `${f ? f.y : FOCUS.y}%`);
+  backdrop(t, v, !fill);
+  sizeClass(t, r);
+}
+
+/* A picture shown whole gets a blurred, darkened copy of itself behind it, filling its box: the
+   picture drawn 4 times a second into a canvas a few pixels wide (blurred there, where it costs
+   next to nothing) and stretched over the box. Nothing new is received, and the phone never
+   blurs a second live video every frame (that cost about half a CPU core for six boxes). */
+const BLUR_PX = 64, BLUR_MS = 250;
+const blurs = new WeakMap(); // picture → its backdrop
+const backdrops = new Set(); // backdrops on screen, redrawn by one timer
+let blurTimer = 0;
+function paintBlur(b) {
+  const v = b._v;
+  if (!v || v.readyState < 2 || !v.videoWidth) return;
+  const a = v.videoWidth / v.videoHeight;
+  const w = a >= 1 ? BLUR_PX : Math.max(4, Math.round(BLUR_PX * a)), h = a >= 1 ? Math.max(4, Math.round(BLUR_PX / a)) : BLUR_PX;
+  if (b.width !== w || b.height !== h) { b.width = w; b.height = h; }
+  const g = b.getContext('2d');
+  if (!g) return;
+  try {
+    if ('filter' in g) { g.filter = 'blur(3px) brightness(.45) saturate(1.2)'; g.drawImage(v, 0, 0, w, h); }
+    else {
+      // No canvas filters (older Safari): fewer pixels stretched further, and a dark veil.
+      const sw = Math.max(2, w >> 2), sh = Math.max(2, h >> 2);
+      g.clearRect(0, 0, w, h); g.drawImage(v, 0, 0, sw, sh); g.drawImage(b, 0, 0, sw, sh, 0, 0, w, h);
+      g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, 0, w, h);
+    }
+  } catch { /* no frame yet */ }
+}
+function blurTick() {
+  // A backdrop off screen (its box gone, or not shown whole any more) stops being drawn; it is
+  // picked up again when its box is placed.
+  for (const b of backdrops) { if (b.isConnected && b.offsetParent) paintBlur(b); else backdrops.delete(b); }
+  if (!backdrops.size) { clearInterval(blurTimer); blurTimer = 0; }
+}
+function track(b) {
+  if (!backdrops.has(b)) { backdrops.add(b); paintBlur(b); }
+  if (!blurTimer) blurTimer = setInterval(blurTick, BLUR_MS);
+}
+/** Moves a picture's backdrop along with it when its box is rebuilt (no flash of black). */
+export function keepBackdrop(t, v) { const b = blurs.get(v); if (b) t.insertBefore(b, v); }
+function backdrop(t, v, on) {
+  let b = v ? blurs.get(v) : null;
+  if (on && v) {
+    if (!b) {
+      b = document.createElement('canvas');
+      b.className = 'tl-blur'; b.setAttribute('aria-hidden', 'true'); b._v = v;
+      blurs.set(v, b);
+    }
+    if (b.parentNode !== t || b.nextSibling !== v) t.insertBefore(b, v);
+    track(b);
+  } else {
+    for (const x of t.querySelectorAll(':scope > .tl-blur')) { backdrops.delete(x); x.remove(); }
+    if (b && !on) blurs.delete(v);
+  }
+}
+
+/* Badges and buttons on a box shrink with it (styles in legends.css), so on small boxes they
+   stay in the corners instead of reaching across a face. */
 function sizeClass(t, r) {
-  const thumb = !!r && (r.height < 56 || r.width < 44);
-  const xs = !!r && !thumb && (r.height < 125 || r.width < 72), sm = !!r && !thumb && !xs && (r.height < 180 || r.width < 110);
+  const thumb = r.height < 56 || r.width < 44;
+  const xs = !thumb && (r.height < 125 || r.width < 80), sm = !thumb && !xs && (r.height < 190 || r.width < 120);
   t.classList.toggle('tl-thumb', thumb); t.classList.toggle('tl-xs', xs); t.classList.toggle('tl-sm', sm);
-  t.classList.toggle('tl-wide', !!r && r.width >= r.height);
+  t.classList.toggle('tl-wide', r.width >= r.height);
+  t.classList.toggle('tl-narrow', r.width < 170);
+  t.classList.toggle('tl-slim', r.width < 72);
 }
-const px = r => ({ left: `${Math.round(r.left)}px`, top: `${Math.round(r.top)}px`, width: `${Math.round(r.width)}px`, height: `${Math.round(r.height)}px` });

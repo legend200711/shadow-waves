@@ -5,7 +5,8 @@
  *   1. host starts a live · a viewer's stage request is rejected · five guests join
  *      (two by request, three by invite)
  *   2. all six cameras fit on screen: inside the screen, not overlapping each other, not under
- *      the top bar / buttons / bottom bar / chat, whole video shown (contain), camera's shape kept
+ *      the top bar / buttons / bottom bar / chat, each picture filling its box or shown whole
+ *      (stage-check.cjs; the pictures themselves are checked in e2e-cohost-stage.cjs)
  *   3. 1v1 battle: only taps score (1 point a tap); a gift is paid, shown and recorded but
  *      adds nothing; taps in the last second still count; timer, results, winner by taps ·
  *      nobody disconnects
@@ -21,6 +22,7 @@
  *   node legends/tests/e2e-cohost-battles.cjs   (emulators + static server + worker-dev running)
  */
 const H = require('./harness.cjs');
+const { frames, edgesOk } = require('./stage-check.cjs');
 const path = require('path');
 const OUT = path.join(__dirname, 'output');
 require('fs').mkdirSync(OUT, { recursive: true });
@@ -34,30 +36,11 @@ async function until(fn, ms = 10000, step = 300) { const t = Date.now(); while (
 const playing = page => page.evaluate(() => [...document.querySelectorAll('.stage .tile-live')].filter(t => { const v = t.querySelector('video'); return v && v.readyState >= 2 && v.videoWidth > 0; }).map(t => t.dataset.seat));
 /** Every phone's live connection: still active, still publishing (guests), connections up. */
 const conn = page => page.evaluate(() => { const s = (window.__legendsStages || []).filter(x => x.active && /^[A-Za-z0-9]+$/.test(x.host)); const m = s[s.length - 1]; return m ? { active: m.active, publishing: m.publishing, session: m.session, up: [...m.conns.values()].filter(c => c.pc.connectionState === 'connected').length } : null; });
-/** Layout check: every tile fully visible, no overlaps, nothing on top, video not cropped. */
-const layout = page => page.evaluate(() => {
-  const vw = innerWidth, vh = innerHeight, E = 1;
-  const tiles = [...document.querySelectorAll('.stage .tile-live')].map(t => ({ uid: t.dataset.seat, r: t.getBoundingClientRect(), v: t.querySelector('video') }));
-  const vis = e => e && !e.closest('.hidden') && e.getBoundingClientRect().height > 0;
-  const blockers = ['.room-top', '.room-bar', '.room-tools', '.sb-hud'].map(s => document.querySelector(s)).filter(vis).map(e => ({ s: e.className.split(' ')[0], r: e.getBoundingClientRect() }));
-  // Controls inside the top bar / rail are the real blockers; the bars' empty margins are not drawn.
-  const chat = document.querySelector('.room-chat'); const chatR = chat && chat.children.length ? chat.getBoundingClientRect() : null;
-  const hit = (a, b) => a.left < b.right - E && a.right > b.left + E && a.top < b.bottom - E && a.bottom > b.top + E;
-  const problems = [];
-  for (const t of tiles) {
-    if (t.r.left < -E || t.r.top < -E || t.r.right > vw + E || t.r.bottom > vh + E) problems.push(`${t.uid.slice(0, 4)} off screen`);
-    for (const b of blockers) if (hit(t.r, b.r)) problems.push(`${t.uid.slice(0, 4)} under ${b.s}`);
-    if (chatR && hit(t.r, chatR)) problems.push(`${t.uid.slice(0, 4)} under chat`);
-    if (t.v) {
-      const fit = getComputedStyle(t.v).objectFit;
-      if (tiles.length > 1 && fit !== 'contain') problems.push(`${t.uid.slice(0, 4)} video ${fit}`);
-      if (t.v.videoWidth) { const va = t.v.videoWidth / t.v.videoHeight, ta = t.r.width / t.r.height; if (Math.abs(va - ta) / va > 0.06) problems.push(`${t.uid.slice(0, 4)} shape ${ta.toFixed(2)} vs camera ${va.toFixed(2)}`); }
-    }
-  }
-  for (let i = 0; i < tiles.length; i++) for (let j = i + 1; j < tiles.length; j++) if (hit(tiles[i].r, tiles[j].r)) problems.push(`${tiles[i].uid.slice(0, 4)} overlaps ${tiles[j].uid.slice(0, 4)}`);
-  const minW = Math.min(...tiles.map(t => t.r.width));
-  return { n: tiles.length, problems, minW: Math.round(minW), cls: document.querySelector('.stage')?.className };
-});
+/** Layout check (stage-check.cjs): every box fully visible, no overlaps, nothing on top, the picture filling its box or whole. */
+const layout = async page => {
+  const f = await frames(page);
+  return { n: f.n, problems: [...f.problems, ...edgesOk(f)], minW: Math.round(Math.min(...f.tiles.map(t => t.r.width))), cls: f.stageCls };
+};
 const roomDoc = uid => H.adminGet(`liveRooms/${uid}`);
 const battle = id => H.adminGet(`battles/${id}`);
 
@@ -357,7 +340,7 @@ const battle = id => H.adminGet(`battles/${id}`);
   const gridNow = () => V.page.evaluate(() => { const r = [...document.querySelectorAll('.stage .tile-live')].map(t => t.getBoundingClientRect()); return { xs: new Set(r.map(x => Math.round(x.left))).size, ys: new Set(r.map(x => Math.round(x.top))).size, minW: Math.round(Math.min(...r.map(x => x.width))), at: r.map(x => [Math.round(x.left), Math.round(x.top), Math.round(x.width), Math.round(x.height)]).join(' ') }; });
   const grid4 = (await until(async () => { const a = await gridNow(); await wait(300); const b = await gridNow(); return a.at === b.at && b.minW > 0 && b; }, 6000, 100)) || await gridNow();
   L = await layout(V.page);
-  ok(L.n === 4 && !L.problems.length && /\bn4\b/.test(L.cls) && grid4.xs === 2 && grid4.ys === 2, `grid reorganised to 4 as 2×2 (${L.n} tiles, ${grid4.xs}×${grid4.ys}, ${L.cls}, ${L.problems.join('; ') || 'ok'})`);
+  ok(L.n === 4 && !L.problems.length && /\bn4\b/.test(L.cls) && grid4.xs * grid4.ys >= 4, `the stage re-arranged for 4 (${L.n} boxes, ${grid4.xs} across × ${grid4.ys} down, ${L.cls}, ${L.problems.join('; ') || 'ok'})`);
   // bring them back for the layout tests
   for (const g of [G[3], G[4]]) {
     await host.page.evaluate(async ({ h, g }) => { const L = await import('/legends/js/services/live.js'); const { db } = await import('/legends/js/core/firebase.js'); const { doc, getDoc } = await import('/legends/js/core/fb.js'); const r = await getDoc(doc(db, 'liveRooms', h)); await L.inviteToSeat(h, { uid: g.uid, name: g.name }, L.normalizeRoom(r.id, r.data())); }, { h: host.uid, g: { uid: g.uid, name: g.name } });

@@ -22,7 +22,8 @@ import { fmtNum, fmtTimer } from '../core/format.js';
 import { mountBattle } from '../ui/battle-ui.js';
 import { mountStageBattle } from '../ui/stage-battle-ui.js';
 import * as SB from '../services/battle-session.js';
-import { layoutStage, arrange, LAYOUTS, layoutKey } from '../ui/stage-layout.js';
+import { layoutStage, arrange, LAYOUTS, layoutKey, keepBackdrop, FOCUS } from '../ui/stage-layout.js';
+import { speakingMeter } from '../ui/speaking.js';
 import { mountLink } from '../ui/live-link.js';
 import * as DFS from '../services/daily-flame.js';
 import * as DF from '../../shared/daily-flame.js';
@@ -61,6 +62,9 @@ export async function render(root, { params }) {
   const layoutTray = h('div.layout-tray', { 'data-layout-tray': '1', hidden: true });
   wrap.insertBefore(layoutTray, overlay);
   let previewLayout = null, trayOpen = false, prevSeats = 0, lastBox = null, trayKey = '';
+  // Host only: whose picture is being moved in its box (the picker's Framing row), and the
+  // positions not yet saved (shown at once on this phone, saved a moment later for everyone).
+  let framingFor = null, framingLocal = {}, framingT = 0;
   // Co-hosting with another live: the link on screen, invites to me, the invite I sent.
   let linkCtl = null, linkInvites = [], sentLink = null;
   const duelOn = () => battleCtl?.kind === 'duel' && battleCtl.active;
@@ -250,7 +254,7 @@ export async function render(root, { params }) {
     if (on && stage?.micOn) { stage.setMic(false); toast('The host muted your microphone.'); }
   }
 
-  /* ── Stage rendering: adapts to 1–6 participants ── */
+  /* ── Stage rendering: 1–6 cameras, placed by ui/stage-layout.js ── */
   // Keyed by the Track object, not its sid: publication sids survive a reconnect
   // (viewer ↔ guest), but the old Track objects are dead after it.
   let videoEls = new WeakMap();
@@ -259,11 +263,12 @@ export async function render(root, { params }) {
     let v = videoEls.get(track);
     if (!v) {
       v = track.attach(); v.muted = true; v.playsInline = true; videoEls.set(track, v);
-      // The tile's shape follows the camera's, so lay out again once its size is known / changes.
+      // How a picture fills its box depends on the camera's shape: lay out again once it is known / changes.
       v.addEventListener('loadedmetadata', relayout); v.addEventListener('resize', relayout);
     }
     container.classList.toggle('mirror', !!mirror);
     container.prepend(v);
+    keepBackdrop(container, v); // its blurred copy, if it has one, moves with it
     if (v.paused) v.play().catch(() => {}); // moving a <video> in the DOM can pause it
   }
   function syncAudio() {
@@ -271,58 +276,59 @@ export async function render(root, { params }) {
     for (const t of live) if (!audioEls.has(t)) { const a = t.attach(); a.hidden = true; document.body.appendChild(a); audioEls.set(t, a); }
     for (const [t, a] of audioEls) if (!live.has(t)) { try { t.detach(a); } catch {} a.remove(); audioEls.delete(t); }
   }
+  /* Who is talking: their camera's microphone badge lights up (ui/speaking.js). Only the badges
+     change, so a moment of talk never rebuilds the stage. */
+  const meter = speakingMeter(talking => {
+    for (const t of stageEl.querySelectorAll('.tile-live[data-seat]')) {
+      const on = talking.has(t.dataset.seat);
+      t.classList.toggle('speaking', on);
+      t.querySelector('.tl-mic:not(.off)')?.classList.toggle('talking', on);
+    }
+  });
+  cleanups.push(() => meter.destroy());
+  function syncMeter(pmap) {
+    const tracks = new Map();
+    for (const [uid, p] of pmap) {
+      const t = p.isLocal ? stage?.local?.audio : p.audio?.mediaStreamTrack;
+      if (t && p.micOn) tracks.set(uid, t);
+    }
+    meter.sync(tracks);
+  }
   function paintStage() {
     if (!room || ended) return;
-    // Remote audio tracks must be attached to play (also while a battle covers the stage).
+    // Remote audio tracks must be attached to play (also while a battle runs on the stage).
     syncAudio();
-    // A duel with another live shows its split screen instead of this stage.
-    if (battleCtl?.kind === 'duel' && battleCtl.active) { stageEl.classList.add('hidden'); battleCtl.refresh(); return; }
-    stageEl.classList.remove('hidden');
     const seats = Object.entries(room.seats).map(([uid, s]) => ({ uid, ...s })).sort((a, b) => a.slot - b.slot);
     const everyone = [...[{ uid: hostUid, name: room.hostName, avatar: room.hostAvatar, host: true }, ...seats].slice(0, APP.maxSeats), ...linkedPeople()];
-    // A stage battle only re-orders and decorates the tiles (teams side by side); nobody's
-    // connection changes. People on stage who aren't battling sit on the bench.
+    // Battles use this same stage: they only re-order and decorate the boxes, nobody's connection
+    // changes. A stage battle shows its teams side by side; a duel with another live shows this
+    // live's host and the other live's host side by side. People on stage who aren't battling sit
+    // on the bench, small, below them.
     const sb = battleCtl?.kind === 'stage' && battleCtl.active ? battleCtl : null;
+    const duel = duelOn() && battleCtl.opponent ? battleCtl : null;
     // The host's layout (or their preview of one) when no battle is running; a battle keeps its
-    // team columns and the layout comes back when it ends. Changing it only moves tiles.
+    // own arrangement and the layout comes back when it ends. Changing it only moves boxes.
     const lay = currentLayout();
-    let main = everyone;
-    if (!sb && lay.key === 'spotlight') { const spot = everyone.find(p => p.uid === lay.spot) || everyone[0]; main = [spot, ...everyone.filter(p => p !== spot)]; }
-    const { main: people, bench, team } = sb ? sb.arrange(everyone) : { main, bench: [] };
+    let people = everyone, bench = [], team = null;
+    if (duel) {
+      // two sides of one: always side by side, whatever the cameras' shape
+      people = [everyone[0], { ...duel.opponent, host: true, opponent: true }];
+      bench = everyone.slice(1).filter(p => p.uid !== duel.opponent.uid);
+      team = [1, 1];
+    } else if (sb) ({ main: people, bench, team } = sb.arrange(everyone));
+    else if (lay.key === 'spotlight') { const spot = everyone.find(p => p.uid === lay.spot) || everyone[0]; people = [spot, ...everyone.filter(p => p !== spot)]; }
     const ordered = [...people, ...bench];
-    stageEl.className = `stage n${ordered.length}${ordered.length > 1 ? ' fit' : ''}${sb ? ' battling' : ''}`;
+    stageEl.className = `stage n${ordered.length}${ordered.length > 1 ? ' fit' : ''}${sb || duel ? ' battling' : ''}${duel ? ' dueling' : ''}`;
     const pmap = new Map(participants.map(p => [p.identity, p]));
     const lp = linkCtl?.mutual ? linkCtl.participant() : null;
     if (lp) pmap.set(lp.identity, lp);
-    const tiles = ordered.map((person, i) => {
-      const p = pmap.get(person.uid);
-      // data-rec*: what the host's live replay recording draws (media/stage-recorder.js).
-      const tile = h(`div.tile-live${p?.speaking ? '.speaking' : ''}`, { 'data-seat': person.uid, 'data-slot': String(person.host ? 0 : person.slot), 'data-rec': 'bg', 'data-rec-fill': '#081329' });
-      if (p?.video) attachVideo(tile, p.video, p.isLocal);
-      else {
-        const av = avatar({ displayName: person.name, avatar: person.avatar }, people.length > 2 ? 'lg' : 'xl', { ring: true });
-        Object.assign((av.querySelector('.av') || av).dataset, { rec: '', recFill: '#1a3a6e' });
-        tile.appendChild(h('div.tl-ph', h('div.col.gap-sm', { style: { alignItems: 'center' } }, av,
-          h('span.tiny.muted', { 'data-rec': '' }, !p ? (videoNote && person.uid === hostUid ? videoNote : (person.host ? 'Connecting…' : 'Joining stage…')) : p.camOn ? 'Loading video…' : 'Camera off'))));
-      }
-      const q = p?.quality === 'poor' ? 'poor' : p?.quality === 'lost' ? 'lost' : '';
-      if (person.linked) tile.append(h('span.tl-slot.tl-linked', { 'data-rec': '' }, 'CO-HOST LIVE'));
-      else if (!person.host) tile.append(h('span.tl-slot', `P${person.slot + 1}`));
-      tile.append(
-        h('div.tl-status', p && !p.micOn ? h('span.warn', { title: 'Microphone off' }, raw(icon('micOff', 14))) : null,
-          p && !p.camOn ? h('span.warn', { title: 'Camera off' }, raw(icon('camOff', 14))) : null,
-          h('span', { title: `Connection: ${p?.quality || 'connecting'}` }, h(`i.q-dot${q ? '.' + q : ''}${p ? '' : '.poor'}`))),
-        h('div.tl-name', { 'data-rec': '' }, person.host ? h('span.tl-host', raw(icon('crown', 13))) : null, h('span.truncate', person.name), person.uid === me ? h('span.muted', ' (you)') : null));
-      if (isHost && person.linked) tile.appendChild(h('div.tl-link-actions',
-        h('button.chip', { 'data-link-battle': person.uid, onclick: e => battleLinked(e) }, raw(icon('battle', 14)), 'Battle'),
-        h('button.chip', { 'data-link-end': person.uid, onclick: () => endLinkAsk() }, 'End')));
-      else if (isHost && !person.host) tile.appendChild(h('button.tl-manage', { 'aria-label': `Manage ${person.name}`, 'data-manage': person.uid, onclick: () => manageGuest(person) }, raw(icon('more', 18))));
-      sb?.decorate(tile, person);
-      return tile;
-    });
+    const op = duel?.participant();
+    if (op) pmap.set(op.identity, op);
+    syncMeter(pmap);
+    const tiles = ordered.map(person => cameraBox(person, pmap.get(person.uid), { sb, duel, big: ordered.length <= 2 }));
     mount(stageEl, ...tiles);
-    stageEl.dataset.layout = sb ? 'battle' : lay.key;
-    lastLayout = { tiles: tiles.slice(0, people.length), bench: tiles.slice(people.length), team, layout: sb ? 'auto' : lay.key, battle: !!sb };
+    stageEl.dataset.layout = sb ? 'battle' : duel ? 'duel' : lay.key;
+    lastLayout = { tiles: tiles.slice(0, people.length), bench: tiles.slice(people.length), team, layout: sb || duel ? 'auto' : lay.key };
     relayout();
     if (videoNote && !participants.length && !people.length) {
       stageEl.appendChild(h('div', { style: { position: 'absolute', left: '12px', right: '12px', top: '45%', display: 'flex', justifyContent: 'center', pointerEvents: 'none' } },
@@ -330,30 +336,99 @@ export async function render(root, { params }) {
     }
   }
 
-  /* Fit the tiles into the screen area nothing covers (stage-layout.js). */
+  /* One camera box: the picture (or the person's photo while their camera is off); who they are
+     (photo, name, HOST / CO-HOST); their microphone (on, lit while they talk, off or muted by the
+     host), camera and connection; and the host's buttons. All of it sits in the corners, small,
+     off faces. data-rec: what the host's live replay recording draws (media/stage-recorder.js). */
+  function cameraBox(person, p, { sb, duel, big }) {
+    const talking = meter.talking.has(person.uid);
+    const role = person.opponent ? 'opponent' : person.host ? 'host' : person.linked ? 'linked' : 'cohost';
+    const tile = h(`div.tile-live${talking ? '.speaking' : ''}`, { 'data-seat': person.uid, 'data-slot': String(person.host ? 0 : person.slot), 'data-role': role, 'data-rec': 'bg', 'data-rec-fill': '#000' });
+    if (p?.video) attachVideo(tile, p.video, p.isLocal);
+    else {
+      const av = avatar({ displayName: person.name, avatar: person.avatar }, big ? 'xl' : 'lg', { ring: true });
+      Object.assign((av.querySelector('.av') || av).dataset, { rec: '', recFill: '#1a3a6e' });
+      const note = p ? (p.camOn ? 'Loading video…' : 'Camera off')
+        : videoNote && person.uid === hostUid ? videoNote
+        : person.opponent ? duel?.note || 'Connecting…'
+        : person.linked ? linkCtl?.note || 'Connecting…'
+        : person.host ? 'Connecting…' : 'Joining stage…';
+      tile.appendChild(h('div.tl-ph', h('div.col.gap-sm', { style: { alignItems: 'center' } }, av, h('span.tiny.muted', { 'data-rec': '' }, note))));
+    }
+    // Who they are on this live (a battle shows its team or side here instead).
+    if (role === 'host') tile.append(h('span.tl-tag.tl-tag-host', { 'data-role-tag': 'host', 'data-rec': '', 'data-rec-fill': '#ffc861' }, raw(icon('crown', 10)), 'HOST'));
+    else if (role === 'linked') tile.append(h('span.tl-tag.tl-slot.tl-linked', { 'data-role-tag': 'linked', 'data-rec': '', 'data-rec-fill': '#c74a9a' }, 'CO-HOST LIVE'));
+    else if (role === 'cohost') tile.append(h('span.tl-tag', { 'data-role-tag': 'cohost', 'data-rec': '', 'data-rec-fill': 'rgba(0,0,0,.5)' }, 'CO-HOST'));
+    // Microphone (on / lit while talking / off / muted by the host), camera, connection.
+    const forced = !!room.seats[person.uid]?.forceMuted;
+    const mic = !p ? null : p.micOn
+      ? h(`span.tl-mic${talking ? '.talking' : ''}`, { 'data-mic-state': 'on', title: 'Microphone on' }, raw(icon('mic', 12)))
+      : h('span.tl-mic.off', { 'data-mic-state': forced ? 'muted' : 'off', title: forced ? 'Muted by the host' : 'Microphone off' }, raw(icon('micOff', 12)));
+    const cam = p && !p.camOn ? h('span.tl-cam.off', { 'data-cam-state': 'off', title: 'Camera off' }, raw(icon('camOff', 12))) : null;
+    const q = !p ? 'wait' : p.isLocal || p.quality === 'good' ? 'good' : p.quality === 'poor' || p.quality === 'lost' ? p.quality : 'wait';
+    const net = h(`i.q-dot.${q}`, { 'data-net': q, title: { good: 'Connected', poor: 'Weak connection', lost: 'Connection lost', wait: 'Connecting…' }[q] });
+    const photo = avatar({ displayName: person.name, avatar: person.avatar }, 'xs');
+    Object.assign((photo.querySelector?.('.av') || photo).dataset, { rec: '', recFill: '#1a3a6e' });
+    tile.append(h('div.tl-name', { 'data-rec': 'box', 'data-rec-fill': 'rgba(0,0,0,.5)' }, photo,
+      person.host ? h('span.tl-host', { title: person.opponent ? 'Host of the other live' : 'Host' }, raw(icon('crown', 12))) : null,
+      h('span.truncate.tl-nm', { 'data-rec': '' }, person.name), person.uid === me ? h('span.tl-you', 'you') : null, mic, cam, net));
+    if (isHost && person.linked && !duel) tile.appendChild(h('div.tl-link-actions',
+      h('button.chip', { 'data-link-battle': person.uid, onclick: e => battleLinked(e) }, raw(icon('battle', 14)), 'Battle'),
+      h('button.chip', { 'data-link-end': person.uid, onclick: () => endLinkAsk() }, 'End')));
+    else if (isHost && !person.host && !person.linked) tile.appendChild(h('button.tl-manage', { 'aria-label': `Manage ${person.name}`, 'data-manage': person.uid, onclick: () => manageGuest(person) }, raw(icon('more', 16))));
+    sb?.decorate(tile, person);
+    duel?.decorate(tile, person);
+    return tile;
+  }
+
+  /* Lays the cameras out in the area nothing covers (stage-layout.js), then puts the chat and the
+     buttons around them: below the stage on an upright screen, beside it on a wide one. */
   let lastLayout = null, layoutRaf = 0;
+  const framingNow = () => ({ ...(room?.framing || {}), ...framingLocal });
   function relayout() {
     cancelAnimationFrame(layoutRaf);
     layoutRaf = requestAnimationFrame(() => {
-      if (!lastLayout || ended || !stageEl.classList.contains('fit')) { wrap.style.removeProperty('--chat-max'); wrap.style.removeProperty('--chat-w'); return; }
+      if (ended) return;
+      const R = wrap.getBoundingClientRect();
+      const fit = !!lastLayout && stageEl.classList.contains('fit') && R.width > 0 && R.height > 0;
+      const wide = R.width > R.height * 1.1;
+      // A live with one camera keeps its full-screen picture and its button column.
+      wrap.classList.toggle('room-wide', fit && wide); wrap.classList.toggle('room-tall', fit && !wide);
+      if (!fit) {
+        for (const k of ['--chat-max', '--chat-w', '--chat-bottom', '--chat-room', '--below-top', '--below-h', '--tools-h', '--bar-h']) wrap.style.removeProperty(k);
+        wrap.style.setProperty('--tray-h', '0px'); wrap.classList.remove('room-below-ok');
+        return;
+      }
+      // Upright screens: the buttons are a row just above the bottom bar, off the cameras. A short
+      // row (a viewer's one button) sits beside the chat; a longer one has its own line.
+      const barH = Math.round(R.bottom - bar.getBoundingClientRect().top);
+      wrap.style.setProperty('--bar-h', `${barH}px`);
+      const toolsOn = tools.childElementCount > 0, T = tools.getBoundingClientRect();
+      const toolsH = !wide && toolsOn ? Math.round(T.height) + 6 : 0, beside = !wide && toolsOn && T.width <= R.width * 0.3;
+      wrap.style.setProperty('--tools-h', `${toolsH}px`);
+      const trayOn = !layoutTray.hidden, trayH = trayOn ? Math.round(layoutTray.getBoundingClientRect().height) + 6 : 0;
+      wrap.style.setProperty('--tray-h', `${trayH}px`);
+      const chatBottom = barH + (beside || wide ? 0 : toolsH) + (wide ? 0 : trayH) + 6;
+      wrap.style.setProperty('--chat-bottom', `${chatBottom}px`);
+      wrap.style.setProperty('--chat-room', beside ? `${Math.round(T.width) + 30}px` : '20px');
       const sbHud = battleCtl?.kind === 'stage' && battleCtl.active ? battleCtl.hud : null;
-      const trayOn = !layoutTray.hidden;
-      wrap.style.setProperty('--tray-h', trayOn ? `${layoutTray.offsetHeight - 6}px` : '0px');
-      const { free, chatW, freeTop, right, left, box, aspect } = layoutStage(stageEl, lastLayout.tiles, {
-        bench: lastLayout.bench, team: lastLayout.team, layout: lastLayout.layout, battle: lastLayout.battle,
-        reserve: { top: [wrap.querySelector('.room-top'), sbHud], bottom: [bar, trayOn ? layoutTray : null], right: [tools], chat: chatEl },
+      const duelHud = battleCtl?.kind === 'duel' && battleCtl.active ? battleCtl.hud : null;
+      const L = layoutStage(stageEl, lastLayout.tiles, {
+        bench: lastLayout.bench, team: lastLayout.team, layout: lastLayout.layout, framing: framingNow(),
+        reserve: { top: [wrap.querySelector('.room-top'), sbHud, duelHud], bottom: [bar, !wide && toolsOn ? tools : null, trayOn ? layoutTray : null], right: [tools], chat: true },
       });
-      // The picker's thumbnails are drawn for this screen's real free area.
-      if (box) { const k = `${Math.round(box.w)}x${Math.round(box.h)}:${aspect}`; if (lastBox?.k !== k) { lastBox = { k, box, aspect }; if (trayOn) paintTray(); } }
-      // Tall screens: the chat sits in the space left below the cameras.
-      // Wide screens: it has its own column on the left, beside them.
-      wrap.style.setProperty('--chat-max', chatW ? '62%' : `${Math.max(110, Math.round(free - 8))}px`);
-      if (chatW) wrap.style.setProperty('--chat-w', `${chatW}px`); else wrap.style.removeProperty('--chat-w');
-      // Battle results go in the space below the cameras when it is big enough, so both people
-      // stay on screen while the host chooses; otherwise they sit centred beside the rail.
-      wrap.style.setProperty('--panel-l', `${left}px`); wrap.style.setProperty('--panel-r', `${right}px`);
-      wrap.style.setProperty('--below-top', `${freeTop}px`); wrap.style.setProperty('--below-h', `${Math.round(free)}px`);
-      wrap.classList.toggle('room-below-ok', free >= 250);
+      if (!L) return;
+      // The picker's drawings are made for this screen's real free area.
+      const k = `${Math.round(L.box.w)}x${Math.round(L.box.h)}:${L.aspect}`;
+      if (lastBox?.k !== k) { lastBox = { k, box: L.box, aspect: L.aspect }; if (trayOn) { trayKey = ''; paintTray(); } }
+      // Upright: the chat fills the space between the stage and the buttons. Wide: its own column.
+      wrap.style.setProperty('--chat-max', wide ? '62%' : `${Math.max(56, Math.round(R.height - chatBottom - L.freeTop - 8))}px`);
+      if (L.chatW) wrap.style.setProperty('--chat-w', `${L.chatW}px`); else wrap.style.removeProperty('--chat-w');
+      // Battle results go in the space below the cameras when it is big enough, so everyone stays
+      // in view while the host chooses; otherwise they sit centred.
+      wrap.style.setProperty('--panel-l', `${wide ? L.left : 12}px`); wrap.style.setProperty('--panel-r', `${wide ? L.right : 12}px`);
+      wrap.style.setProperty('--below-top', `${L.freeTop}px`); wrap.style.setProperty('--below-h', `${L.free}px`);
+      wrap.classList.toggle('room-below-ok', L.free >= 250);
     });
   }
   const ro = new ResizeObserver(relayout);
@@ -395,7 +470,7 @@ export async function render(root, { params }) {
       rail.push(
         h('button.round-btn.df-host-btn', { 'aria-label': `Daily Flame community${dfToday ? ` (${dfToday} today)` : ''}`, 'data-df-community': '1', onclick: () => { dfSheet?.close(); dfSheet = openCommunitySheet(me); } }, raw(flameSvg(22)), dfToday ? h('span.badge.df-badge', String(dfToday)) : null),
         h('button.round-btn', { 'aria-label': 'Invite co-hosts', 'data-invite': '1', onclick: inviteSheet }, raw(icon('userPlus', 20)), pending ? h('span.badge', String(pending)) : null),
-        Object.keys(room?.seats || {}).length ? h(`button.round-btn${trayOpen ? '.lit' : ''}`, { 'aria-label': 'Camera layout', 'data-layout-btn': '1', onclick: () => { trayOpen = !trayOpen; if (!trayOpen) previewLayout = null; paintTray(); paintStage(); paintBar(); } }, raw(LAYOUT_ICON)) : null,
+        Object.keys(room?.seats || {}).length || linkCtl?.mutual ? h(`button.round-btn${trayOpen ? '.lit' : ''}`, { 'aria-label': 'Camera layout', 'data-layout-btn': '1', onclick: () => { trayOpen = !trayOpen; if (!trayOpen) { previewLayout = null; framingFor = null; } paintTray(); paintStage(); paintBar(); } }, raw(LAYOUT_ICON)) : null,
         h('button.round-btn', { 'aria-label': 'Battle', 'data-battle-btn': '1', onclick: battleSheet }, raw(icon('battle', 20)), incomingBattles.length ? h('span.badge', '!') : null),
         h('button.round-btn.off', { 'aria-label': 'End live', 'data-end-live': '1', onclick: endLive }, raw(icon('logout', 20))));
     } else if (role === 'guest') {
@@ -517,8 +592,12 @@ export async function render(root, { params }) {
   }
   function manageGuest(person) {
     const muted = room.seats[person.uid]?.forceMuted;
+    const battling = !!battleCtl?.active;
     actionSheet(person.name, [
       { label: muted ? 'Allow microphone' : 'Mute microphone', icon: muted ? 'mic' : 'micOff', onClick: () => toggleGuestMute(person) },
+      // Their picture in its box: the picker's Framing row opens on them.
+      { label: 'Adjust framing', icon: 'cam', onClick: () => { trayOpen = true; framingFor = person.uid; trayKey = ''; paintTray(); paintStage(); paintBar(); } },
+      !battling && { label: 'Spotlight on stage', icon: 'sparkle', onClick: () => L.setLayout(hostUid, 'spotlight', person.uid).then(() => toast(`${person.name} is in the spotlight.`)).catch(e => toast(errMsg(e), { type: 'error' })) },
       { label: 'View Legend File', icon: 'legend', onClick: () => window.open(`#/legend/${person.uid}`, '_blank') },
       { label: 'Remove from stage', icon: 'logout', danger: true, onClick: () => removeGuest(person) },
     ]);
@@ -708,6 +787,7 @@ export async function render(root, { params }) {
   /* The battle shown on this live. It only draws on the screen: the live's connection (stage)
      is never handed to it, so starting, ending or restarting a battle can't disconnect anyone. */
   function syncBattle(id, kind) {
+    if (battleCtl) ro.unobserve(battleCtl.hud);
     battleCtl?.destroy(); battleCtl = null;
     if (!id) { mount(battleLayer); paintStage(); paintBar(); return; }
     battleBanner?.remove();
@@ -718,13 +798,17 @@ export async function render(root, { params }) {
         onRematch: b => SB.rematch(b, stagePeople()),
       });
       battleCtl.kind = 'stage';
+      ro.observe(battleCtl.hud); // the stage sits below the score bar: follow its height
     } else {
-      battleCtl = mountBattle(battleLayer, { battleId: id, hostUid, me, isHost, getLocalStage: () => stage, getParticipants: () => participants, getPeople: () => stagePeople(),
+      // A duel draws on this same stage (the two hosts side by side, co-hosts below them).
+      battleCtl = mountBattle(battleLayer, { battleId: id, hostUid, isHost,
         getLink: uid => (linkCtl?.mutual && linkCtl.partner.uid === uid ? linkCtl : null),
-        onActiveChange: () => paintStage(),
+        onActiveChange: () => { paintTray(); paintStage(); paintBar(); },
+        onChange: () => paintStage(),
         onGift: (side, target) => openGiftPanel(target, { type: 'battle', id: hostUid, battleId: id, side }),
       });
       battleCtl.kind = 'duel';
+      ro.observe(battleCtl.hud);
     }
   }
   /** Everyone on this stage now, host first then by seat. */
@@ -750,11 +834,53 @@ export async function render(root, { params }) {
   const layoutLabel = k => LAYOUTS.find(l => l.key === k)?.label || 'Auto';
   /** A small drawing of a layout for the people on stage now, on this screen's shape. */
   function layoutThumb(key, n) {
-    const b = lastBox?.box || { w: 360, h: 480 }, aspect = lastBox?.aspect || 3 / 4;
-    const { tiles } = arrange(n, { x: 0, y: 0, w: b.w, h: b.h, centerY: !!b.centerY }, aspect, { layout: key });
-    return `<svg viewBox="0 0 ${Math.round(b.w)} ${Math.round(b.h)}" width="46" height="46" preserveAspectRatio="xMidYMid meet" aria-hidden="true">`
-      + `<rect x="0" y="0" width="${Math.round(b.w)}" height="${Math.round(b.h)}" rx="18" class="lt-bg"/>`
-      + tiles.map((t, i) => `<rect x="${t.left}" y="${t.top}" width="${t.width}" height="${t.height}" rx="10" class="${i === 0 && key === 'spotlight' ? 'lt-big' : 'lt-cam'}"/>`).join('') + '</svg>';
+    const b = lastBox?.box || { x: 0, y: 0, w: 390, h: 520 }, aspect = lastBox?.aspect || 9 / 16;
+    const { tiles } = arrange(n, { x: 0, y: 0, w: b.w, h: b.h }, aspect, { layout: key });
+    // Drawn around the boxes themselves, so the arrangement is what shows.
+    const x0 = Math.min(...tiles.map(t => t.left)), y0 = Math.min(...tiles.map(t => t.top));
+    const w = Math.max(...tiles.map(t => t.left + t.width)) - x0, hh = Math.max(...tiles.map(t => t.top + t.height)) - y0;
+    const pad = Math.max(w, hh) * 0.06, sw = Math.max(1.5, Math.max(w, hh) / 46 * 1.6);
+    return `<svg viewBox="${Math.round(x0 - pad)} ${Math.round(y0 - pad)} ${Math.round(w + 2 * pad)} ${Math.round(hh + 2 * pad)}" width="46" height="46" preserveAspectRatio="xMidYMid meet" aria-hidden="true">`
+      + `<rect x="${Math.round(x0 - pad)}" y="${Math.round(y0 - pad)}" width="${Math.round(w + 2 * pad)}" height="${Math.round(hh + 2 * pad)}" rx="${Math.round(pad * 1.5)}" class="lt-bg"/>`
+      + tiles.map((t, i) => `<rect x="${t.left + sw / 2}" y="${t.top + sw / 2}" width="${Math.max(1, t.width - sw)}" height="${Math.max(1, t.height - sw)}" rx="${Math.round(sw)}" class="${i === 0 && (key === 'spotlight' || key === 'host') ? 'lt-big' : 'lt-cam'}"/>`).join('') + '</svg>';
+  }
+  /* Framing: the host moves one person's picture in its box (when the box crops it), for
+     everyone. Shown at once on this phone; saved a moment after the last tap. */
+  const FRAME_STEP = 10;
+  function nudgeFraming(uid, dx, dy) {
+    const cur = framingNow()[uid] || FOCUS;
+    framingLocal[uid] = { x: Math.max(0, Math.min(100, cur.x + dx)), y: Math.max(0, Math.min(100, cur.y + dy)) };
+    relayout(); trayKey = ''; paintTray();
+    clearTimeout(framingT); framingT = setTimeout(saveFraming, 400);
+  }
+  async function saveFraming() {
+    for (const [uid, pos] of Object.entries(framingLocal)) {
+      try { await L.setFraming(hostUid, uid, pos); } catch (e) { toast(errMsg(e), { type: 'error' }); }
+      if (framingLocal[uid] === pos) delete framingLocal[uid];
+    }
+  }
+  function resetFraming(uid) {
+    clearTimeout(framingT); delete framingLocal[uid];
+    L.setFraming(hostUid, uid, null).catch(e => toast(errMsg(e), { type: 'error' }));
+    relayout(); trayKey = ''; paintTray();
+  }
+  cleanups.push(() => { clearTimeout(framingT); if (Object.keys(framingLocal).length && room?.status === 'live') saveFraming(); });
+  /* Open from the picker's Framing button or a guest's ⋯ menu: whose picture, then the arrows. */
+  function framingRow(people) {
+    const who = people.find(p => p.uid === framingFor);
+    if (!who) return null;
+    const pos = framingNow()[who.uid] || FOCUS;
+    // The host's own picture is mirrored on their phone: left and right follow what they see.
+    const flip = who.uid === me ? -1 : 1;
+    const move = (dir, label, dx, dy) => h('button.lt-move', { type: 'button', 'data-frame-move': dir, 'aria-label': label, title: label, onclick: () => nudgeFraming(who.uid, dx * flip, dy) }, { up: '↑', down: '↓', left: '←', right: '→' }[dir]);
+    return h('div.lt-frame', { 'data-framing': who.uid },
+      h('div.lt-spot', h('span.tiny.muted', 'Framing:'),
+        people.map(p => h(`button.chip${framingFor === p.uid ? '.on' : ''}`, { type: 'button', 'data-frame-pick': p.uid, onclick: () => { framingFor = p.uid; trayKey = ''; paintTray(); } }, p.name))),
+      h('div.lt-frame-ctl',
+        h('span.tiny.muted.truncate', { 'data-frame-pos': `${Math.round(pos.x)},${Math.round(pos.y)}` }, `Move ${who.name}'s picture in its box`),
+        move('up', 'Show more of the top', 0, -FRAME_STEP), move('down', 'Show more of the bottom', 0, FRAME_STEP),
+        move('left', 'Show more of the left', -FRAME_STEP, 0), move('right', 'Show more of the right', FRAME_STEP, 0),
+        h('button.chip', { type: 'button', 'data-frame-reset': who.uid, onclick: () => resetFraming(who.uid) }, 'Reset')));
   }
   function paintTray() {
     const n = room ? Math.min(APP.maxSeats, 1 + Object.keys(room.seats).length) + linkedPeople().length : 1;
@@ -765,24 +891,28 @@ export async function render(root, { params }) {
     if (!show) { trayKey = ''; mount(layoutTray); if (!wasHidden) relayout(); return; }
     const battling = battleCtl?.kind === 'stage' && battleCtl.active;
     const applied = layoutKey(room.layout), cur = currentLayout(), spotNow = cur.spot || hostUid;
+    const onStage = [...stagePeople(), ...linkedPeople()];
+    if (framingFor && !onStage.some(p => p.uid === framingFor)) framingFor = null;
     // Redraw only when something it shows changed (not on every flame / viewer count), so a
     // tap never lands on a button that is being replaced.
-    const key = JSON.stringify([n, battling, applied, room.spotlight, previewLayout, lastBox?.k, [...stagePeople(), ...linkedPeople()].map(p => p.uid + p.name)]);
+    const key = JSON.stringify([n, battling, applied, room.spotlight, previewLayout, lastBox?.k, onStage.map(p => p.uid + p.name), framingFor, framingFor && framingNow()[framingFor]]);
     if (key === trayKey) return;
     trayKey = key;
-    const repaint = () => { paintTray(); paintStage(); };
+    const repaint = () => { trayKey = ''; paintTray(); paintStage(); };
     const same = p => p.key === applied && (p.key !== 'spotlight' || (p.spot || hostUid) === (room.spotlight || hostUid));
     const preview = p => { previewLayout = same(p) ? null : p; repaint(); };
     mount(layoutTray,
       h('div.lt-head', h('b', 'Camera layout'),
-        h('span.tiny.muted.truncate', { 'data-layout-note': '1' }, battling ? 'Battle on: teams stay side by side until it ends.' : previewLayout ? 'Preview: only you see this until you apply it.' : `${n} on stage · everyone sees the layout you apply`),
+        h('span.tiny.muted.truncate', { 'data-layout-note': '1' }, battling ? 'Battle on: the teams keep their places until it ends.' : previewLayout ? 'Preview: only you see this until you apply it.' : `${n} on stage · everyone sees the layout you apply`),
         h('div.grow'),
-        h('button.lt-x', { 'aria-label': 'Close layouts', 'data-layout-close': '1', onclick: () => { trayOpen = false; previewLayout = null; repaint(); paintBar(); } }, raw(icon('close', 16)))),
+        h(`button.chip.lt-frame-btn${framingFor ? '.on' : ''}`, { type: 'button', 'data-framing-btn': '1', title: 'Move a picture in its box', onclick: () => { framingFor = framingFor ? null : (onStage.find(p => p.uid !== hostUid) || onStage[0]).uid; trayKey = ''; paintTray(); } }, raw(icon('cam', 13)), 'Framing'),
+        h('button.lt-x', { 'aria-label': 'Close layouts', 'data-layout-close': '1', onclick: () => { trayOpen = false; previewLayout = null; framingFor = null; repaint(); paintBar(); } }, raw(icon('close', 16)))),
       h('div.lt-row', LAYOUTS.map(l => h(`button.lt-opt${l.key === applied ? '.on' : ''}${previewLayout?.key === l.key ? '.preview' : ''}`,
         { type: 'button', 'data-layout-pick': l.key, title: l.hint, disabled: battling, onclick: () => preview({ key: l.key, spot: l.key === 'spotlight' ? spotNow : null }) },
         raw(layoutThumb(l.key, n)), h('span', l.label)))),
       cur.key === 'spotlight' && !battling ? h('div.lt-spot', h('span.tiny.muted', 'Big camera:'),
-        [...stagePeople(), ...linkedPeople()].map(p => h(`button.chip${spotNow === p.uid ? '.on' : ''}`, { type: 'button', 'data-spot-pick': p.uid, onclick: () => preview({ key: 'spotlight', spot: p.uid }) }, p.name))) : null,
+        onStage.map(p => h(`button.chip${spotNow === p.uid ? '.on' : ''}`, { type: 'button', 'data-spot-pick': p.uid, onclick: () => preview({ key: 'spotlight', spot: p.uid }) }, p.name))) : null,
+      framingRow(onStage),
       previewLayout ? h('div.lt-actions',
         h('button.btn.btn-sm', { 'data-layout-cancel': '1', onclick: () => { previewLayout = null; repaint(); } }, 'Cancel'),
         h('button.btn.btn-sm.btn-primary', { 'data-layout-apply': '1', onclick: async e => {
