@@ -3,7 +3,7 @@ import { h, raw, mount } from '../core/dom.js';
 import { icon } from './icons.js';
 import { openSheet } from './sheet.js';
 import { toast, errMsg } from './toast.js';
-import { getCatalog, loadCatalog, watchWallet, sendGift, giftById, startCoinPurchase } from '../services/gifts.js';
+import { getCatalog, loadCatalog, watchWallet, sendGift, giftById, startCoinPurchase, getGiftCategories } from '../services/gifts.js';
 import * as G from '../services/gifts.js';
 import { store } from '../core/store.js';
 import { fmtNum } from '../core/format.js';
@@ -19,6 +19,8 @@ const ART = {
 };
 const TIER_COLOR = { 1: ['#7fe3ff', '#2e7dff'], 2: ['#b9a8ff', '#4fb4ff'], 3: ['#ffe29a', '#ff9f3d'] };
 export function giftArt(gift, cls = 'gift-art') {
+  // A picture uploaded in the Admin Control Center replaces the built-in drawing.
+  if (gift.image) return h(`img.${cls.trim().split(/\s+/).join('.')}.gift-img`, { src: gift.image, alt: '', loading: 'lazy', decoding: 'async', draggable: 'false' });
   const [c1, c2] = TIER_COLOR[gift.tier] || TIER_COLOR[1];
   const id = `g-${gift.id}-${Math.random().toString(36).slice(2, 6)}`;
   return raw(`<svg class="${cls}" viewBox="0 0 64 64" fill="none" stroke="url(#${id})" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -27,11 +29,16 @@ export function giftArt(gift, cls = 'gift-art') {
 }
 
 /** username shows under the name as @username; test adds a TEST tag (a free gift that moved no coins). */
-export function playGiftFx(giftOrId, senderName = '', { username = '', test = false } = {}) {
+export function playGiftFx(giftOrId, senderName = '', { username = '', test = false } = {}, retried = false) {
   const g = typeof giftOrId === 'string' ? giftById(giftOrId) : giftOrId;
-  if (!g) return;
+  // A gift added in the Admin Control Center: load the catalog once, then play it.
+  if (!g) { if (!retried && typeof giftOrId === 'string') loadCatalog().then(() => playGiftFx(giftOrId, senderName, { username, test }, true)).catch(() => {}); return; }
+  // An uploaded animation plays in place of the picture: a short video (muted), or an animated image.
+  const motion = !g.animation ? null : /\.(webm|mp4)(\?|$)/i.test(g.animation)
+    ? h('video.gift-art.gift-motion', { src: g.animation, autoplay: true, muted: true, playsinline: '', 'aria-hidden': 'true', disablepictureinpicture: '' })
+    : h('img.gift-art.gift-motion', { src: g.animation, alt: '', 'aria-hidden': 'true' });
   const fx = h(`div.gift-fx.tier${g.tier}`, { 'data-gift-fx': g.id }, g.tier >= 2 ? h('div.gfx-ring') : null,
-    h('div.gfx-core', giftArt(g), h('div.gfx-label', senderName ? `${senderName} sent ${g.name}` : g.name),
+    h('div.gfx-core', motion || giftArt(g), h('div.gfx-label', senderName ? `${senderName} sent ${g.name}` : g.name),
       username || test ? h('div.gfx-sub', username ? `@${username}` : null, test ? h('span.test-pill', 'TEST') : null) : null));
   document.body.appendChild(fx);
   setTimeout(() => fx.remove(), 2700);
@@ -54,13 +61,16 @@ export async function openGiftPanel(target, context, { onSent } = {}) {
   const testNote = h('p.tiny.test-note.hidden', { 'data-test-note': '1' },
     'TEST coins are unlimited and free, for testing gifts. They are not real coins: the creator receives no coins or earnings from TEST gifts.');
   const grid = h('div.gift-grid');
+  // Categories from the Admin Control Center: chips above the grid, only when gifts use them.
+  const catRow = h('div.gift-cats.hidden', { role: 'tablist', 'aria-label': 'Gift categories' });
+  let cat = '';
   const sendBtn = h('button.btn.btn-gold.btn-block', { disabled: true, 'data-send-gift': '1' }, 'Select a gift');
   const status = h('div.error-text');
   const foot = h('p.tiny.muted', { style: { textAlign: 'center', marginTop: '10px' } });
   let unsub = null, unsubTest = null, catalog = getCatalog();
   const s = openSheet({ title: `Gift ${target.name}`, onClose: () => { unsub?.(); unsubTest?.(); }, content: [
     h('div.wallet-row', h('div', balLabel, balEl), getCoins),
-    testNote, grid, h('div', { style: { height: '14px' } }), status, sendBtn, foot,
+    testNote, catRow, grid, h('div', { style: { height: '14px' } }), status, sendBtn, foot,
   ] });
   unsub = watchWallet(me.uid, b => { balance = b; paint(); });
   unsubTest = G.watchTestCoins?.(me.uid, on => { testCoins = on; testKnown = true; paint(); }) || null;
@@ -84,7 +94,12 @@ export async function openGiftPanel(target, context, { onSent } = {}) {
       ? (context.type === 'battle' ? 'TEST gift: it shows in the live like any gift. It doesn\'t change the battle score (only taps do). The creator receives no coins.' : 'TEST gift: it shows in the live like any gift. The creator receives no coins.')
       : (context.type === 'battle' ? '90% of every gift goes to the creator. Gifts don\'t change the battle score: only taps do.' : '90% of every gift goes to the creator.');
     const short = g => testKnown && !testCoins && balance != null && balance < g.coins;
-    mount(grid, ...catalog.map(g => h(`button.gift-item${selected?.id === g.id ? '.selected' : ''}${short(g) ? '.unaffordable' : ''}`,
+    const cats = getGiftCategories().filter(c => catalog.some(g => g.category === c.id));
+    if (cat && !cats.some(c => c.id === cat)) cat = '';
+    catRow.classList.toggle('hidden', !cats.length);
+    mount(catRow, ...(cats.length ? [['', 'All'], ...cats.map(c => [c.id, c.name])] : []).map(([id, name]) =>
+      h(`button.chip${cat === id ? '.active' : ''}`, { role: 'tab', 'aria-selected': String(cat === id), 'data-gift-cat': id || 'all', onclick: () => { cat = id; paint(); } }, name)));
+    mount(grid, ...catalog.filter(g => !cat || g.category === cat).map(g => h(`button.gift-item${selected?.id === g.id ? '.selected' : ''}${short(g) ? '.unaffordable' : ''}`,
       { 'data-gift': g.id, onclick: () => { selected = g; paint(); } },
       giftArt(g), h('span.g-name', g.name), h('span.coin.g-cost', raw(icon('coin', 12)), g.coins))));
     sendBtn.disabled = !selected || sending || !testKnown;

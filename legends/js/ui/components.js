@@ -73,6 +73,7 @@ export function postTile(p, onClick) {
   return h('div.tile', { onclick: onClick || (() => navigate(`/post/${p.id}`)), role: 'link', tabindex: 0, 'data-post': p.id },
     media,
     p.mediaType !== 'text' ? h('span.tile-type', raw(icon(p.mediaType === 'video' ? 'play' : 'image', 16))) : null,
+    p.status === 'removed' ? h('span.tile-removed', { 'data-removed': '1' }, raw(icon('shield', 14)), 'Removed by LEGENDS') : null,
     h('div.tile-meta', raw(icon('flame', 14)), fmtNum(p.flames + p.dailyFlames * 10)));
 }
 

@@ -814,6 +814,10 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .gift-item .g-name { font-size: 12px; font-weight: 700; text-align: center; }
 .gift-item .g-cost { font-size: 12px; }
 .gift-art { width: 52px; height: 52px; }
+/* Gift pictures and animations uploaded in the Admin Control Center */
+.gift-cats { display: flex; gap: 6px; overflow-x: auto; margin: 0 0 10px; padding-bottom: 2px; scrollbar-width: none; }
+.gift-cats .chip { flex: none; }
+img.gift-art, video.gift-art { object-fit: contain; display: block; user-select: none; -webkit-user-drag: none; }
 .gift-fx { position: fixed; inset: 0; z-index: 450; pointer-events: none; display: grid; place-items: center; }
 .gift-fx .gfx-core { display: flex; flex-direction: column; align-items: center; gap: 10px; animation: giftIn 2.6s var(--ease) forwards; }
 .gift-fx .gfx-core .gift-art { width: 150px; height: 150px; filter: drop-shadow(0 0 30px rgba(127,227,255,.6)); }
@@ -1154,3 +1158,41 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .rm-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .rm-thumb span { position: absolute; right: 3px; bottom: 3px; font-size: 10px; font-weight: 800; padding: 1px 4px; border-radius: 4px; background: rgba(0,0,0,.7); }
 .rm-item .meta .sub + .sub { margin-top: 2px; }
+
+/* ═══ Admin Control Center: the pieces that live in the public app (the Control Center's own styles are in admin.css) ═══ */
+/* Admin button: only added to the top bar for accounts the Worker names as admins */
+.admin-btn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(61,255,166,.45); background: linear-gradient(135deg, rgba(61,255,166,.14), rgba(46,125,255,.14)); color: #c9ffe9; font: 800 11px/1 var(--font-display); letter-spacing: .12em; text-transform: uppercase; cursor: pointer; box-shadow: 0 0 16px rgba(61,255,166,.15); transition: .2s var(--ease); }
+.admin-btn:hover { border-color: #3dffa6; color: #fff; box-shadow: 0 0 22px rgba(61,255,166,.3); }
+.admin-btn:focus-visible { outline: 2px solid #3dffa6; outline-offset: 2px; }
+/* Phones: the shield alone (the button keeps its label for screen readers) */
+@media (max-width: 429px) { .admin-btn { width: 34px; padding: 0; justify-content: center; } .admin-btn span { display: none; } }
+@media (max-width: 359px) { .topbar:has(.admin-btn) { gap: 4px; } .admin-btn { width: 32px; } }
+/* The home feed's tabs sit over the middle of the top bar below ~820px (as they do over search):
+   there the Admin button shows on every other page, and from wider screens on the feed too. */
+@media (max-width: 819px) { .app[data-immersive="1"] .admin-btn { display: none; } }
+/* Platform announcements */
+.ann-bar { display: grid; gap: 8px; padding: 10px 12px 0; }
+.ann-bar.hidden { display: none; }
+.app[data-immersive="1"] .ann-bar { position: fixed; left: 0; right: 0; top: calc(var(--top-h) + var(--safe-t)); z-index: 39; }
+@media (min-width: 960px) { .app[data-immersive="1"] .ann-bar { left: 92px; } }
+.ann { display: flex; align-items: flex-start; gap: 10px; width: 100%; max-width: 760px; margin: 0 auto; padding: 10px 6px 10px 12px; border-radius: 14px; border: 1px solid rgba(79,180,255,.35); background: linear-gradient(135deg, rgba(14,32,66,.94), rgba(6,14,30,.94)); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+.ann-ico { flex: none; width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; background: rgba(79,180,255,.15); color: var(--electric); }
+.ann-t { flex: 1; min-width: 0; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.ann-t b { display: block; font-size: 14px; }
+.ann-t p { margin: 2px 0 0; color: var(--text-2); }
+.ann-link { display: inline-block; margin-top: 4px; color: var(--electric); font-weight: 700; }
+.ann-x { flex: none; width: 32px; height: 32px; }
+.ann-success { border-color: rgba(62,230,168,.4); } .ann-success .ann-ico { background: rgba(62,230,168,.14); color: var(--ok); }
+.ann-warning { border-color: rgba(255,200,97,.45); } .ann-warning .ann-ico { background: rgba(255,200,97,.14); color: var(--gold); }
+.ann-critical { border-color: rgba(255,79,110,.5); } .ann-critical .ann-ico { background: rgba(255,79,110,.16); color: var(--danger); }
+/* Suspended / banned / live-restricted accounts */
+.restricted-card { text-align: center; }
+.restricted-card h2 { margin: 4px 0 6px; }
+.restricted-ico { width: 60px; height: 60px; margin: 0 auto 12px; display: grid; place-items: center; clip-path: var(--hex); background: rgba(255,79,110,.16); color: var(--danger); }
+.restricted-card .notice { text-align: left; margin: 14px 0 8px; }
+.restricted-appeal { display: grid; gap: 8px; margin: 16px 0 6px; text-align: left; }
+.restricted-card .btn-block { margin-top: 10px; }
+/* A post the LEGENDS team removed (only its creator still sees it) */
+.tile .tile-removed { position: absolute; left: 6px; right: 6px; bottom: 6px; display: flex; align-items: center; justify-content: center; gap: 4px; padding: 4px 6px; border-radius: 8px; background: rgba(40,6,14,.88); border: 1px solid rgba(255,79,110,.5); color: #ffd3dc; font-size: 10px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+/* Notices from the LEGENDS team */
+.notif .n-type.team { background: linear-gradient(135deg, #3dffa6, var(--blue)); color: #01140b; }

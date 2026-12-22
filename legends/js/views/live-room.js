@@ -949,6 +949,7 @@ export async function render(root, { params }) {
     mount(overlay, h('div.room-ended', h('div.col.gap', { style: { alignItems: 'center' } },
       r && r.engine && r.engine !== 'livekit' ? null : avatar({ displayName: r?.hostName || 'Legend', avatar: r?.hostAvatar }, 'xl', { ring: true }),
       h('h2.display', 'This live has ended'),
+      r?.endedBy === 'admin' ? h('p.muted', { 'data-ended-by-admin': '1' }, 'It was ended by the LEGENDS team.') : null,
       r && r.engine !== 'livekit' && r.status === 'live' ? h('a.btn', { href: L.roomHref(r) }, 'Open in classic player') : null,
       h('div.row.gap', h('button.btn', { onclick: () => navigate('/live-feed') }, 'Live Feed'), r ? h('button.btn.btn-primary', { onclick: () => navigate(`/legend/${hostUid}`) }, 'View Legend File') : null))));
   }

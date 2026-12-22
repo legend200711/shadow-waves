@@ -2,7 +2,8 @@
 import { h, raw, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { navigate } from '../core/router.js';
-import { startRoom } from '../services/live.js';
+import { startRoom, goLiveRefusal } from '../services/live.js';
+import { ping } from '../services/presence.js';
 import { LIVE_CATEGORIES } from '../core/config.js';
 import { toast, errMsg } from '../ui/toast.js';
 import { toggle } from '../ui/components.js';
@@ -36,10 +37,13 @@ export async function render(root) {
     status.textContent = 'Camera/microphone unavailable — allow access in your browser to broadcast. You can still start the live and enable them later.';
   }
   goBtn.addEventListener('click', async () => {
+    const refusal = goLiveRefusal();
+    if (refusal) { toast(refusal.text, { type: 'error', ms: 6000, action: refusal.kind === 'live' ? { label: 'Details', onClick: () => navigate('/restricted?type=live') } : undefined }); return; }
     goBtn.disabled = true; goBtn.textContent = 'Starting…';
     try {
       stream?.getTracks().forEach(t => t.stop()); stream = null;
       const id = await startRoom({ title: title.value, category: cat, recordReplay: record });
+      ping({ live: true }).catch(() => {});
       navigate(`/live/${id}`, { replace: true });
     } catch (e) { toast(errMsg(e), { type: 'error' }); goBtn.disabled = false; goBtn.textContent = 'Go Live'; }
   });

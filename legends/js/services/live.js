@@ -16,6 +16,8 @@ import { COL, APP } from '../core/config.js';
 import { store } from '../core/store.js';
 import { notify } from './notifications.js';
 import { watchIndexed, desc } from '../core/index-fallback.js';
+import { restrictionOf } from '../../shared/admin-roles.js';
+import { featureOn } from './platform.js';
 
 export const roomNameFor = hostUid => `legends_${hostUid}`;
 const roomRef = hostUid => doc(db, COL.liveRooms, hostUid);
@@ -27,6 +29,7 @@ export function normalizeRoom(id, d = {}) {
     title: d.title || 'Live now', category: d.category || 'Just Chatting',
     engine: d.engine || 'legacy',
     status: d.status || (d.isLive ? 'live' : 'ended'),
+    endedBy: d.endedBy === 'admin' ? 'admin' : null,   // ended from the Admin Control Center
     viewers: Math.max(0, d.viewers || d.viewerCount || 0),
     flames: Math.max(0, d.flames || d.likes || 0),
     giftCount: Math.max(0, d.giftCount || 0), // gifts received this live (written by the Worker)
@@ -79,7 +82,21 @@ export function watchRoom(hostUid, cb) {
     e => { console.error('[live] room', e); cb(null, e); });
 }
 
+/**
+ * Why this Legend can't go live right now, or null: { kind: 'account' | 'live' | 'paused', text }.
+ * The security rules refuse the live in each case; this only explains it first.
+ */
+export function goLiveRefusal() {
+  const r = restrictionOf(store.get().profile);
+  if (r.account) return { kind: 'account', text: 'Your account is restricted, so you can\'t go live.' };
+  if (r.live) return { kind: 'live', text: `You can't go live until ${new Date(r.live.until).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.` };
+  if (!featureOn('live')) return { kind: 'paused', text: 'Going live is paused by the LEGENDS team right now. Try again later.' };
+  return null;
+}
+
 export async function startRoom({ title, category, recordReplay = false }) {
+  const refusal = goLiveRefusal();
+  if (refusal) throw Object.assign(new Error('live_refused'), { userMessage: refusal.text, code: 'live_refused' });
   const { user, profile } = store.get();
   const t = (title || '').trim().slice(0, 80) || `${profile.displayName} is live`;
   await setDoc(roomRef(user.uid), {

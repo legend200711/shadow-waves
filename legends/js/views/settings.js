@@ -10,6 +10,7 @@ import { pageHeader, toggle, userRow, loader, empty } from '../ui/components.js'
 import { openSheet, confirmSheet } from '../ui/sheet.js';
 import { toast, errMsg } from '../ui/toast.js';
 import { replaySettingsRows } from '../ui/replay-ui.js';
+import { restrictionOf } from '../../shared/admin-roles.js';
 
 export async function render(root) {
   const p = store.get().profile, user = store.get().user;
@@ -47,6 +48,12 @@ export async function render(root) {
     h('div.set-group', { 'data-replay-settings': '1' },
       ...replaySettingsRows(),
       row('film', 'Replays & clips', 'Your replays, clip requests to approve, clips of your lives', null, () => navigate('/replays'))),
+    // Only for accounts the Worker names as admins (it checks the role on every admin request).
+    store.get().admin ? h('div.label', 'Administration') : null,
+    store.get().admin ? h('div.set-group', { 'data-admin-settings': '1' },
+      row('shield', 'Admin Control Center', `${store.get().admin.label} access`, null, () => navigate('/admin'))) : null,
+    restrictionOf(p).live ? h('div.label', 'Account status') : null,
+    restrictionOf(p).live ? h('div.set-group', row('live', 'Live restriction', 'See why and appeal', null, () => navigate('/restricted?type=live'))) : null,
     h('div.label', 'Session'),
     h('div.set-group',
       row('logout', 'Sign out', 'You can sign back in anytime', null, async () => {

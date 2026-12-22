@@ -29,6 +29,7 @@ import { db } from '../core/firebase.js';
 import { doc, addDoc, updateDoc, collection, onSnapshot, serverTimestamp, increment, runTransaction } from '../core/fb.js';
 import { COL, APP } from '../core/config.js';
 import { phaseOf, TAP_WINDOW_MS } from './battles.js';
+import { requireFeature } from './platform.js';
 
 export { phaseOf };
 export const TEAM_KEYS = ['t0', 't1', 't2', 't3', 't4', 't5'];
@@ -85,6 +86,7 @@ export function setupError(format, teamOf, onStage) {
  * Links it to the room (battleId) in a second write; the live itself is untouched.
  */
 export async function startStageBattle({ hostUid, format, teamOf, people, durationSec = APP.battleSeconds, round = 1 }) {
+  requireFeature('battles');
   const onStage = new Set(people.map(p => p.uid));
   const err = setupError(format, teamOf, onStage);
   if (err) throw Object.assign(new Error('setup'), { userMessage: err });

@@ -33,8 +33,23 @@ const TYPES = {
   clip_new:       { ico: 'scissors', cls: 'live', text: () => 'clipped a moment from your live', go: n => `/post/${n.postId}`, cat: 'clips' },
   clip_approved:  { ico: 'scissors', cls: 'live', text: () => 'approved your clip — it\'s live in Moments', go: n => `/post/${n.postId}`, cat: 'clips' },
   clip_rejected:  { ico: 'scissors', cls: '', text: () => 'didn\'t approve your clip', go: () => '/replays?tab=mine', cat: 'clips' },
+  // From the LEGENDS team (Admin Control Center): warnings, account decisions, coins, roles, updates.
+  admin:          TEAM('bell'),
+  admin_info:     TEAM('bell'),
+  admin_warning:  TEAM('flag'),
+  admin_action:   TEAM('shield'),
+  admin_coins:    { ...TEAM('coin'), go: n => teamLink(n) || '/insights?tab=gifts' },
+  admin_role:     { ...TEAM('crown'), go: n => teamLink(n) || '/admin' },
 };
-const FILTERS = [['all', 'All'], ['flames', 'Flames'], ['legends', 'Legends'], ['comments', 'Comments'], ['messages', 'Messages'], ['live', 'Live & Battles'], ['clips', 'Clips'], ['gifts', 'Gifts']];
+function TEAM(ico) { return { ico, cls: 'team', text: n => `· ${n.title || 'Update'}${n.text ? `: ${n.text}` : ''}`, go: n => teamLink(n), cat: 'team' }; }
+/** A team notice may link to a LEGENDS page (#/…) or an https page (opened in a new tab). */
+function teamLink(n) {
+  const l = typeof n.link === 'string' ? n.link : '';
+  if (l.startsWith('#/')) return l.slice(1);
+  if (l.startsWith('https://')) { window.open(l, '_blank', 'noopener,noreferrer'); return null; }
+  return null;
+}
+const FILTERS = [['all', 'All'], ['flames', 'Flames'], ['legends', 'Legends'], ['comments', 'Comments'], ['messages', 'Messages'], ['live', 'Live & Battles'], ['clips', 'Clips'], ['gifts', 'Gifts'], ['team', 'LEGENDS']];
 
 export function render(root) {
   const uid = store.get().user.uid;
@@ -58,7 +73,7 @@ export function render(root) {
     mount(list, ...shown.map(n => {
       const T = TYPES[n.type];
       const who = T.who ? T.who(n) : { name: n.fromName, avatar: n.fromAvatar };
-      return h(`div.notif${n.read ? '' : '.unread'}`, { 'data-notif': n.type, onclick: () => { if (!n.read) markRead(uid, n.id).catch(() => {}); navigate(T.go(n)); } },
+      return h(`div.notif${n.read ? '' : '.unread'}`, { 'data-notif': n.type, onclick: () => { if (!n.read) markRead(uid, n.id).catch(() => {}); const to = T.go(n); if (to) navigate(to); } },
         h('div.n-ico', avatar({ displayName: who.name, avatar: who.avatar }, 'md'), h(`span.n-type.${T.cls}`, raw(icon(T.ico, 12)))),
         h('div.n-body', h('b', who.name || 'A Legend'), ' ', T.text(n), h('div.n-time', timeAgo(n.ts))),
         n.type === 'follow' ? followButton(n.fromUid, { size: 'xs' }) : n.thumb ? h('img.n-thumb', { src: safeUrl(n.thumb), alt: '' }) : null,

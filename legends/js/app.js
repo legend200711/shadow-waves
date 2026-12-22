@@ -11,6 +11,10 @@ import { watchUnreadCount } from './services/notifications.js';
 import { watchUnreadMessages } from './services/messages.js';
 import { EMULATOR } from './core/config.js';
 import { toast } from './ui/toast.js';
+import { restrictionOf } from '../shared/admin-roles.js';
+import { startPlatform, platform } from './services/platform.js';
+import { startPresence, stopPresence, startCheckIns, stopCheckIns, markAnnouncementSeen } from './services/presence.js';
+import { dropAdminSession } from './services/admin.js';
 
 /* ── Routes (lazy-loaded views) ── */
 const v = name => () => import(`./views/${name}.js`);
@@ -39,6 +43,11 @@ route('/replay/:id', v('replay'), { nav: 'live' });
 route('/clip/:id', v('clip-editor'), { nav: 'live' });
 route('/moments', v('moments'), { nav: 'live', immersive: true });
 route('/replays', v('replay-manager'), { nav: 'legend' });
+// Admin Control Center (the Worker checks the account's role on every request) and account states
+route('/admin', v('admin'), { nav: null, admin: true });
+route('/admin/:section', v('admin'), { nav: null, admin: true });
+route('/restricted', v('restricted'), { bare: true, restricted: true });
+route('/maintenance', v('maintenance'), { bare: true, maintenance: true });
 
 /* ── Shell ── */
 const NAV = [
@@ -48,33 +57,45 @@ const NAV = [
   { id: 'live', label: 'Live Feed', icon: 'live', path: '/live-feed' },
 ];
 const badge = id => h('span.badge.hidden', { id });
+const searchBtn = h('button.icon-btn', { 'aria-label': 'Search', onclick: () => navigate('/search') }, raw(icon('search', 22)));
 const topbar = h('header.topbar',
   h('a', { href: '#/home', 'aria-label': 'LEGENDS home' }, raw(logo(26))),
   h('div.spacer'),
-  h('button.icon-btn', { 'aria-label': 'Search', onclick: () => navigate('/search') }, raw(icon('search', 22))),
+  searchBtn,
   h('button.icon-btn', { 'aria-label': 'Messages', 'data-nav': 'messages', onclick: () => navigate('/messages') }, raw(icon('message', 22)), badge('msgBadge')),
   h('button.icon-btn', { 'aria-label': 'Notifications', 'data-nav': 'notifications', onclick: () => navigate('/notifications') }, raw(icon('bell', 22)), badge('notifBadge')));
 const nav = h('nav.nav', { 'aria-label': 'Primary' },
   h('div.nav-logo', raw(logo(30).replace('<span class="logo-word">LEGENDS</span>', ''))),
   NAV.map(n => h('button.nav-btn', { 'data-nav': n.id, 'aria-label': n.label, onclick: () => navigate(n.path) }, raw(icon(n.icon, 24)), h('span', n.label))));
 const view = h('main.view#view', { tabindex: -1 });
-const app = h('div.app#app', topbar, view, nav);
+const annBar = h('div.ann-bar.hidden', { 'data-announcements': '1', role: 'region', 'aria-label': 'Announcements' });
+const app = h('div.app#app', topbar, annBar, view, nav);
 document.body.appendChild(app);
 if (EMULATOR) document.body.appendChild(h('div', { style: { position: 'fixed', bottom: '4px', right: '6px', zIndex: 999, fontSize: '10px', color: '#ffc861', opacity: .7, pointerEvents: 'none' } }, 'EMULATOR'));
 
 setOutlet(view);
+/** Suspended or banned: the security rules refuse what they can't do; the app shows why. */
+const accountBlocked = () => restrictionOf(store.get().profile).blocked;
+/** Maintenance mode is for everyone but admins (the admin role comes with the daily check-in). */
+const maintenanceFor = () => platform.get().features?.maintenance === true && !store.get().admin;
 setGuard((r, path) => {
   const { user } = store.get();
   if (!r.opts.public && !user) return `/auth?next=${encodeURIComponent(path)}`;
-  if (user && needsOnboarding() && !r.opts.onboarding && !r.opts.public) return '/onboarding';
+  if (user && accountBlocked() && !r.opts.restricted) return '/restricted';
+  if (user && needsOnboarding() && !r.opts.onboarding && !r.opts.public && !r.opts.restricted) return '/onboarding';
   if (user && r.opts.public && !needsOnboarding()) return '/home';
+  if (user && maintenanceFor() && !r.opts.maintenance && !r.opts.restricted && !r.opts.admin && !r.opts.public) return '/maintenance';
+  if (r.opts.maintenance && !maintenanceFor()) return '/home';
   return null;
 });
 document.addEventListener('legends:route', e => {
   const r = e.detail.pattern;
-  const opts = { bare: ['/auth', '/auth/:mode', '/onboarding', '/go-live', '/live/:hostUid'].includes(r), immersive: r === '/home' || r === '/moments' };
+  const adminRoute = r === '/admin' || r === '/admin/:section';
+  const opts = { bare: ['/auth', '/auth/:mode', '/onboarding', '/go-live', '/live/:hostUid', '/restricted', '/maintenance'].includes(r) || adminRoute, immersive: r === '/home' || r === '/moments' };
   topbar.classList.toggle('hidden', opts.bare);
-  nav.classList.toggle('hidden', ['/auth', '/auth/:mode', '/onboarding'].includes(r));
+  nav.classList.toggle('hidden', ['/auth', '/auth/:mode', '/onboarding', '/restricted', '/maintenance'].includes(r) || adminRoute);
+  annRoute = !opts.bare;
+  paintAnnouncements();
   app.dataset.immersive = opts.immersive ? '1' : '0';
   const active = r.startsWith('/live') || ['/replay/:id', '/clip/:id', '/moments'].includes(r) ? 'live' : r.startsWith('/legend') || ['/edit-profile', '/settings', '/insights', '/replays'].includes(r) ? 'legend'
     : r.startsWith('/create') || r === '/go-live' ? 'create' : ['/home', '/post/:id', '/search'].includes(r) ? 'home' : null;
@@ -93,7 +114,10 @@ store.subscribe(s => {
   if (uid === lastUid) return;
   lastUid = uid;
   stopBadges?.(); stopGraph?.(); stopBadges = stopGraph = null;
-  if (!uid) return;
+  if (!uid) { stopCheckIns(); stopPresence(); dropAdminSession(); return; }
+  // Online presence and the daily check-in (activity counts, the admin role, announcements).
+  startPresence(uid);
+  startCheckIns();
   stopGraph = watchMyGraph(uid);
   const a = watchUnreadCount(uid, n => { store.set({ unread: { ...store.get().unread, notifications: n } }); setBadge('notifBadge', n); });
   const b = watchUnreadMessages(uid, n => { store.set({ unread: { ...store.get().unread, messages: n } }); setBadge('msgBadge', n); });
@@ -116,16 +140,55 @@ store.subscribe(s => {
   })).catch(e => console.warn('[replay] recovery', e.message)), 2500);
 });
 
+/* ── Admin button: only for accounts the Worker names as admins (the Worker checks every request) ── */
+let adminBtn = null;
+store.subscribe(s => {
+  if (s.admin && !adminBtn) {
+    adminBtn = h('button.admin-btn', { 'aria-label': 'Admin Control Center', 'data-admin-button': '1', 'data-nav': 'admin', onclick: () => navigate('/admin') }, raw(icon('shield', 16)), h('span', 'Admin'));
+    topbar.insertBefore(adminBtn, searchBtn);
+  } else if (!s.admin && adminBtn) { adminBtn.remove(); adminBtn = null; }
+});
+
+/* ── Platform announcements (from the check-in), shown until dismissed ── */
+let annRoute = false;
+const ANN_HIDDEN = 'legends.annDismissed', ANN_SEEN = 'legends.annSeen';
+const readSet = k => { try { return new Set(JSON.parse(localStorage.getItem(k) || '[]')); } catch { return new Set(); } };
+const writeSet = (k, set) => { try { localStorage.setItem(k, JSON.stringify([...set].slice(-100))); } catch {} };
+function paintAnnouncements() {
+  const hidden = readSet(ANN_HIDDEN);
+  const list = (store.get().announcements || []).filter(a => a && a.id && !hidden.has(a.id)).slice(0, 2);
+  annBar.classList.toggle('hidden', !annRoute || !list.length);
+  if (!annRoute || !list.length) { annBar.replaceChildren(); return; }
+  const seen = readSet(ANN_SEEN);
+  annBar.replaceChildren(...list.map(a => {
+    if (!seen.has(a.id)) { seen.add(a.id); markAnnouncementSeen(a.id); }
+    const level = ['info', 'success', 'warning', 'critical'].includes(a.level) ? a.level : 'info';
+    const link = typeof a.link === 'string' && (a.link.startsWith('#/') || a.link.startsWith('https://')) ? a.link : null;
+    return h(`div.ann.ann-${level}`, { 'data-announcement': a.id },
+      h('span.ann-ico', raw(icon(level === 'critical' || level === 'warning' ? 'flag' : level === 'success' ? 'check' : 'bell', 16))),
+      h('div.ann-t', h('b', a.title), a.body ? h('p', a.body) : null,
+        link ? h('a.ann-link', link.startsWith('#/') ? { href: link } : { href: link, target: '_blank', rel: 'noopener noreferrer' }, 'Open') : null),
+      h('button.icon-btn.ann-x', { 'aria-label': 'Dismiss announcement', onclick: () => { hidden.add(a.id); writeSet(ANN_HIDDEN, hidden); paintAnnouncements(); } }, raw(icon('close', 16))));
+  }));
+  writeSet(ANN_SEEN, seen);
+}
+let lastAnn = null;
+store.subscribe(s => { if (s.announcements !== lastAnn) { lastAnn = s.announcements; paintAnnouncements(); } });
+
 /* ── Boot: wait for the first auth answer, then route ── */
 view.append(h('div.loader', { style: { minHeight: '70vh' } }, h('div.spinner')));
 initAuth();
 let started = false, lastAuthKey = null;
+// What the route guard last decided on: restricted account | maintenance mode (see gateCheck).
+let gateKey = null;
+const gateNow = () => `${accountBlocked()}|${maintenanceFor()}`;
 store.subscribe(s => {
   if (!s.authReady) return;
   const key = `${s.user?.uid || ''}|${needsOnboarding()}`;
-  if (!started) { started = true; lastAuthKey = key; startRouter(); return; }
+  if (!started) { started = true; lastAuthKey = key; gateKey = gateNow(); startRouter(); return; }
   if (key !== lastAuthKey) {
     lastAuthKey = key;
+    gateKey = gateNow();
     const path = currentPath();
     if (!s.user) navigate('/auth', { replace: true });
     else if (needsOnboarding()) navigate('/onboarding', { replace: true });
@@ -135,6 +198,21 @@ store.subscribe(s => {
     } else resolve();
   }
 });
+
+/* ── Account restrictions and maintenance mode: re-check the open page when either changes ── */
+const gateCheck = () => {
+  if (!started || !store.get().user) return;
+  const key = gateNow();
+  if (key === gateKey) return;
+  gateKey = key;
+  const path = currentPath();
+  if (!accountBlocked() && path === '/restricted' && !location.hash.includes('type=live')) navigate('/home', { replace: true });
+  else if (!maintenanceFor() && path === '/maintenance') navigate('/home', { replace: true });
+  else resolve();
+};
+store.subscribe(gateCheck);
+platform.subscribe(gateCheck);
+startPlatform();
 
 /* ── PWA service worker (existing sw.js) ── */
 if ('serviceWorker' in navigator && !EMULATOR && location.protocol === 'https:') {

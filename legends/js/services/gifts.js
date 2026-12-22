@@ -15,7 +15,7 @@
  * them only in testGiftTransactions/{uid}/gifts, never in wallets, earnings or giftTransactions.
  */
 import { db, auth } from '../core/firebase.js';
-import { doc, onSnapshot, collection, query, where, orderBy, limit, getDocs } from '../core/fb.js';
+import { doc, onSnapshot, collection, query, where, orderBy, limit, getDocs, getDoc } from '../core/fb.js';
 import { COL, WORKER_URL } from '../core/config.js';
 import { store } from '../core/store.js';
 import { getDocsIndexed, desc } from '../core/index-fallback.js';
@@ -25,22 +25,48 @@ const TEST_TX = COL.testGiftTx || 'testGiftTransactions';
 
 import { GIFTS } from '../../shared/gift-catalog.js';
 export { GIFTS };
-export const giftById = id => GIFTS.find(g => g.id === id);
+let byId = new Map(GIFTS.map(g => [g.id, g]));
+/** Built-in or custom gift by id (custom gifts once the catalog has loaded). */
+export const giftById = id => byId.get(id) || GIFTS.find(g => g.id === id);
 
-let catalog = GIFTS;
-export async function loadCatalog() {
-  try {
-    const s = await getDocs(collection(db, COL.giftCatalog));
-    const remote = new Map(s.docs.map(d => [d.id, d.data()]));
-    catalog = GIFTS.map(g => {
-      const r = remote.get(g.id);
-      if (!r) return g;
-      return { ...g, coins: typeof r.coins === 'number' ? r.coins : g.coins, enabled: r.enabled !== false };
-    }).filter(g => g.enabled !== false);
-  } catch { catalog = GIFTS; }
-  return catalog;
+/** Gift art and animations are uploaded through the Admin Control Center (https, or the emulator). */
+const assetUrl = u => (typeof u === 'string' && /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)[:/])/.test(u) ? u : '');
+let catalog = GIFTS, categories = [], loading = null;
+/**
+ * The gift catalog: built-in gifts with the Admin Control Center's changes (price, name, on/off,
+ * category, order, uploaded art), plus custom gifts. The Worker re-reads all of it on every gift.
+ */
+export function loadCatalog() {
+  loading ||= (async () => {
+    try {
+      const [s, cats] = await Promise.all([getDocs(collection(db, COL.giftCatalog)), getDoc(doc(db, COL.siteSettings || 'siteSettings', 'giftCategories')).catch(() => null)]);
+      const remote = new Map(s.docs.map(d => [d.id, d.data()]));
+      const built = GIFTS.map((g, i) => {
+        const r = remote.get(g.id);
+        if (!r) return { ...g, order: i };
+        return {
+          ...g, coins: typeof r.coins === 'number' && r.coins > 0 ? r.coins : g.coins, enabled: r.enabled !== false && r.deleted !== true,
+          name: typeof r.name === 'string' && r.name.trim() ? r.name.trim().slice(0, 40) : g.name,
+          image: assetUrl(r.image), animation: assetUrl(r.animation), category: String(r.category || ''), order: typeof r.order === 'number' ? r.order : i,
+        };
+      });
+      const custom = s.docs.filter(d => !GIFTS.some(g => g.id === d.id)).map(d => ({ id: d.id, ...d.data() }))
+        .filter(r => r.custom === true && r.deleted !== true && typeof r.coins === 'number' && r.coins >= 1 && r.name && assetUrl(r.image))
+        .map(r => ({ id: r.id, name: String(r.name).slice(0, 40), coins: r.coins, tier: [1, 2, 3].includes(r.tier) ? r.tier : 1, glyph: 'flame',
+          image: assetUrl(r.image), animation: assetUrl(r.animation), category: String(r.category || ''), enabled: r.enabled !== false, order: typeof r.order === 'number' ? r.order : 100, custom: true }));
+      const all = [...built, ...custom];
+      byId = new Map(all.map(g => [g.id, g]));
+      catalog = all.filter(g => g.enabled !== false).sort((a, b) => a.order - b.order);
+      const list = cats?.exists?.() ? cats.data().list : null;
+      categories = Array.isArray(list) ? list.filter(c => c && c.id && c.name) : [];
+    } catch { catalog = GIFTS; }
+    setTimeout(() => { loading = null; }, 30e3); // read again after a while: prices may change
+    return catalog;
+  })();
+  return loading;
 }
 export const getCatalog = () => catalog;
+export const getGiftCategories = () => categories;
 
 export function watchWallet(uid, cb) {
   return onSnapshot(doc(db, COL.wallets, uid), s => cb(s.exists() ? (s.data().shadowCoins || 0) : 0), () => cb(null));

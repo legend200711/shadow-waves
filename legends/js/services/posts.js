@@ -12,6 +12,8 @@ import { COL, APP } from '../core/config.js';
 import { store } from '../core/store.js';
 import { parseTags } from '../core/format.js';
 import { getDocsIndexed, desc } from '../core/index-fallback.js';
+import { requireFeature } from './platform.js';
+import { restrictionOf } from '../../shared/admin-roles.js';
 
 export function normalizePost(id, d = {}) {
   const mediaType = d.mediaType || (d.videoUrl || d.r2Key || d.cloudflareVideoId ? 'video' : (d.photoUrls?.length ? 'photo' : 'text'));
@@ -37,6 +39,7 @@ export function normalizePost(id, d = {}) {
     visibility: d.visibility || 'public',
     allowComments: d.allowComments !== false,
     status: d.status || 'published',
+    removedReason: d.status === 'removed' ? String(d.removedReason || '') : '',
     width: d.width || 0, height: d.height || 0,
     duration: d.duration || 0,
     createdAt: d.createdAt || null,
@@ -124,6 +127,8 @@ export async function userPosts(uid, { mediaType = null, cursor = null, max = 24
 export async function createPost({ mediaType, caption = '', visibility = 'public', topic = '', allowComments = true, media = {} }) {
   const { user, profile } = store.get();
   if (!user || !profile) throw new Error('Sign in first.');
+  if (restrictionOf(profile).blocked) throw Object.assign(new Error('restricted'), { userMessage: 'Your account is restricted, so you can\'t post right now.' });
+  requireFeature('uploads');
   const text = caption.trim().slice(0, 2200);
   if (mediaType === 'text' && text.length < 2) throw Object.assign(new Error('empty'), { userMessage: 'Write something to share.' });
   const { tags, mentions } = parseTags(text);

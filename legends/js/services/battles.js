@@ -17,10 +17,12 @@ import { COL, APP } from '../core/config.js';
 import { store } from '../core/store.js';
 import { notify } from './notifications.js';
 import { getDocsIndexed, desc } from '../core/index-fallback.js';
+import { requireFeature } from './platform.js';
 
 export const battleRef = id => doc(db, COL.battles, id);
 
 export async function challenge(opponentRoom, durationSec = APP.battleSeconds) {
+  requireFeature('battles');
   const { user, profile } = store.get();
   const opp = await getDoc(doc(db, COL.liveRooms, opponentRoom.hostId));
   if (!opp.exists() || opp.data().status !== 'live') throw Object.assign(new Error('offline'), { userMessage: `${opponentRoom.hostName} is no longer live.` });
