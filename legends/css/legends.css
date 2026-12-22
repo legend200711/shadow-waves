@@ -760,10 +760,11 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .stage.fit .tile-live.tl-narrow:has(> .sb-actions) .tl-name { max-width: calc(100% - 76px); }
 .stage.fit .tile-live.tl-narrow:has(> .sb-actions) .tl-name .av { display: none; }
 .stage.fit .tile-live.tl-narrow:has(> .sb-actions) .tl-name { padding-left: 7px; }
-/* Narrow but tall battlers (3v3 on most phones): the buttons sit just above the name, which gets
-   the box's width. On short boxes (small phones) that would reach the shoulders: one row there. */
-.stage.fit .tile-live.tl-narrow:not(.tl-sm):not(.tl-xs):has(> .sb-actions) .tl-name { max-width: calc(100% - 12px); }
-.stage.fit .tile-live.tl-narrow:not(.tl-sm):not(.tl-xs) > .sb-actions { bottom: 38px; }
+/* Tall battle boxes (1v1 and 3v3 on most phones, tl-tall): the buttons sit just above the name,
+   which gets the box's width. Other boxes keep one row: on a box less tall (2v2 on a phone, any
+   battle on a small phone) the buttons would reach the shoulders, and wide boxes have room. */
+.stage.fit .tile-live.tl-tall:not(.tl-sm):not(.tl-xs):has(> .sb-actions) .tl-name { max-width: calc(100% - 12px); }
+.stage.fit .tile-live.tl-tall:not(.tl-sm):not(.tl-xs) > .sb-actions { bottom: 38px; }
 .stage.fit .tile-live.tl-narrow.tl-sm:has(> .sb-actions) .tl-name { max-width: calc(100% - 64px); } /* its buttons are 24 px */
 .stage.fit .tile-live.tl-sm .sb-pts, .stage.fit .tile-live.tl-xs .sb-pts { top: 4px; left: 4px; }
 /* A duel with another live: the two hosts in the stage's two big boxes, each in its side's

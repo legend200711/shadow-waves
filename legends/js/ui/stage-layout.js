@@ -344,4 +344,6 @@ function sizeClass(t, r) {
   t.classList.toggle('tl-wide', r.width >= r.height);
   t.classList.toggle('tl-narrow', r.width < 170);
   t.classList.toggle('tl-slim', r.width < 72);
+  // Tall enough that a battle's buttons fit above the name, below the shoulders (1v1, 3v3 on phones).
+  t.classList.toggle('tl-tall', r.height >= r.width * 1.6 && r.height >= 220);
 }
