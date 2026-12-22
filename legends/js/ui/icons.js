@@ -59,6 +59,8 @@ const P = {
   film: '<rect x="3.5" y="4" width="17" height="16" rx="1.5"/><path d="M7.5 4v16M16.5 4v16M3.5 8h4M3.5 12h4M3.5 16h4M16.5 8h4M16.5 12h4M16.5 16h4"/>',
   globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.3 2.4 3.5 5.2 3.5 8.5S14.3 18.1 12 20.5C9.7 18.1 8.5 15.3 8.5 12S9.7 5.9 12 3.5z"/>',
   dot: '<circle cx="12" cy="12" r="4" fill="currentColor"/>',
+  bolt: '<path d="M13 3 5 13.5h6L10 21l8-10.5h-6L13 3z"/>',
+  signal: '<path d="M5 18v-2M9.5 18v-5M14 18V9.5M18.5 18V6"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h11"/>',
 };
 export function icon(name, size = 24, cls = '') {

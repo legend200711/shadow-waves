@@ -15,6 +15,16 @@ import { restrictionOf } from '../shared/admin-roles.js';
 import { startPlatform, platform } from './services/platform.js';
 import { startPresence, stopPresence, startCheckIns, stopCheckIns, markAnnouncementSeen } from './services/presence.js';
 import { dropAdminSession } from './services/admin.js';
+import { adaptive } from './core/adaptive.js';
+import { watchRealtime } from './services/connection.js';
+import { mountNetStatus } from './ui/net-status.js';
+
+/* ── This device and connection: performance mode (core/adaptive.js) ── */
+adaptive.get();
+
+/* Which first screen to expect, for index.html's preloading: was this device signed in last time? */
+const SIGNED_IN_HINT = 'legends.signedIn';
+const setSignedInHint = on => { try { on ? localStorage.setItem(SIGNED_IN_HINT, '1') : localStorage.removeItem(SIGNED_IN_HINT); } catch {} };
 
 /* ── Routes (lazy-loaded views) ── */
 const v = name => () => import(`./views/${name}.js`);
@@ -74,6 +84,15 @@ document.body.appendChild(app);
 if (EMULATOR) document.body.appendChild(h('div', { style: { position: 'fixed', bottom: '4px', right: '6px', zIndex: 999, fontSize: '10px', color: '#ffc861', opacity: .7, pointerEvents: 'none' } }, 'EMULATOR'));
 
 setOutlet(view);
+/* Signed in, but the Legend File can't be loaded yet (offline, nothing cached): say so until it
+   arrives. The router replaces this with the first screen. */
+const waitingCard = h('div.page', { 'data-connecting': '1', style: { textAlign: 'center', paddingTop: '22vh' } },
+  h('div.spinner', { style: { margin: '0 auto 14px' } }), h('div', { style: { fontWeight: 800, fontSize: '18px' } }, 'Connecting to LEGENDS…'),
+  h('p.muted', { style: { marginTop: '6px' } }, 'Your Legend File opens as soon as there\'s a connection.'));
+store.subscribe(s => {
+  if (s.profilePending && !s.authReady && !waitingCard.isConnected) view.replaceChildren(waitingCard); // in place of the start-up spinner
+  else if (s.authReady && waitingCard.isConnected) waitingCard.remove();
+});
 /** Suspended or banned: the security rules refuse what they can't do; the app shows why. */
 const accountBlocked = () => restrictionOf(store.get().profile).blocked;
 /** Maintenance mode is for everyone but admins (the admin role comes with the daily check-in). */
@@ -95,6 +114,7 @@ document.addEventListener('legends:route', e => {
   topbar.classList.toggle('hidden', opts.bare);
   nav.classList.toggle('hidden', ['/auth', '/auth/:mode', '/onboarding', '/restricted', '/maintenance'].includes(r) || adminRoute);
   annRoute = !opts.bare;
+  document.body.dataset.bare = opts.bare ? '1' : '0';
   paintAnnouncements();
   app.dataset.immersive = opts.immersive ? '1' : '0';
   const active = r.startsWith('/live') || ['/replay/:id', '/clip/:id', '/moments'].includes(r) ? 'live' : r.startsWith('/legend') || ['/edit-profile', '/settings', '/insights', '/replays'].includes(r) ? 'legend'
@@ -114,6 +134,8 @@ store.subscribe(s => {
   if (uid === lastUid) return;
   lastUid = uid;
   stopBadges?.(); stopGraph?.(); stopBadges = stopGraph = null;
+  watchRealtime(!!uid);
+  if (store.get().authReady) setSignedInHint(!!uid);
   if (!uid) { stopCheckIns(); stopPresence(); dropAdminSession(); return; }
   // Online presence and the daily check-in (activity counts, the admin role, announcements).
   startPresence(uid);
@@ -124,20 +146,30 @@ store.subscribe(s => {
   stopBadges = () => { a(); b(); };
 });
 
-/* ── Live replays: background saving, and replays left unfinished by a crash or closed tab ── */
+/* ── Live replays: background saving, and replays left unfinished by a crash or closed tab.
+   Both load the recorder, so they wait until the first screen is up and the browser is idle:
+   they never compete with the first screen for the connection. ── */
+const firstScreen = new Promise(r => {
+  document.addEventListener('legends:route', r, { once: true });
+  setTimeout(r, 15000); // a first screen that never finishes doesn't hold these back for good
+});
+const afterFirstScreen = fn => firstScreen.then(() => setTimeout(() =>
+  (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 3000 }) : fn()), 2000));
 let replayUid = null;
 store.subscribe(s => {
   const uid = s.user && s.profile ? s.user.uid : null;
   if (uid === replayUid) return;
   replayUid = uid;
   if (!uid) return;
-  import('./ui/replay-ui.js').then(m => { if (!document.querySelector('[data-replay-saving]')) m.mountSavingIndicator(); }).catch(() => {});
-  // A moment after start-up, so it never slows the first screen down.
-  setTimeout(() => import('./services/replay-recorder.js').then(R => R.recoverReplays({
-    onSaved: n => toast(n === 1 ? 'The replay of your last live was saved (only you can see it). Open it from your Legend File.' : `${n} replays of your lives were saved (only you can see them).`,
-      { type: 'success', ms: 7000, action: { label: 'Open', onClick: () => navigate(`/legend/${uid}?tab=replays`) } }),
-    onFailed: () => toast('A replay of an earlier live couldn\'t be saved.', { type: 'error', ms: 6000 }),
-  })).catch(e => console.warn('[replay] recovery', e.message)), 2500);
+  afterFirstScreen(() => {
+    if (store.get().user?.uid !== uid) return;
+    import('./ui/replay-ui.js').then(m => { if (!document.querySelector('[data-replay-saving]')) m.mountSavingIndicator(); }).catch(() => {});
+    import('./services/replay-recorder.js').then(R => R.recoverReplays({
+      onSaved: n => toast(n === 1 ? 'The replay of your last live was saved (only you can see it). Open it from your Legend File.' : `${n} replays of your lives were saved (only you can see them).`,
+        { type: 'success', ms: 7000, action: { label: 'Open', onClick: () => navigate(`/legend/${uid}?tab=replays`) } }),
+      onFailed: () => toast('A replay of an earlier live couldn\'t be saved.', { type: 'error', ms: 6000 }),
+    })).catch(e => console.warn('[replay] recovery', e.message));
+  });
 });
 
 /* ── Admin button: only for accounts the Worker names as admins (the Worker checks every request) ── */
@@ -185,7 +217,7 @@ const gateNow = () => `${accountBlocked()}|${maintenanceFor()}`;
 store.subscribe(s => {
   if (!s.authReady) return;
   const key = `${s.user?.uid || ''}|${needsOnboarding()}`;
-  if (!started) { started = true; lastAuthKey = key; gateKey = gateNow(); startRouter(); return; }
+  if (!started) { started = true; lastAuthKey = key; gateKey = gateNow(); setSignedInHint(!!s.user); startRouter(); return; }
   if (key !== lastAuthKey) {
     lastAuthKey = key;
     gateKey = gateNow();
@@ -214,7 +246,12 @@ store.subscribe(gateCheck);
 platform.subscribe(gateCheck);
 startPlatform();
 
-/* ── PWA service worker (existing sw.js) ── */
+/* ── Connection pill: offline, reconnecting, weak (ui/net-status.js) ── */
+mountNetStatus();
+
+/* ── PWA service worker (existing sw.js). Registered once the first screen is up and the browser
+   is idle: installing it downloads the offline copy of the app, which shouldn't compete with
+   the first screen on a slow connection. ── */
 if ('serviceWorker' in navigator && !EMULATOR && location.protocol === 'https:') {
-  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  afterFirstScreen(() => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 }

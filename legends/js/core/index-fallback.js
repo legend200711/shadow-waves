@@ -41,14 +41,14 @@ export async function getDocsIndexed(name, indexed, fallback, compare) {
   if (!missing.has(name)) {
     try {
       const s = await getDocs(indexed);
-      return { docs: s.docs, last: s.docs.at(-1) || null, indexed: true };
+      return { docs: s.docs, last: s.docs.at(-1) || null, indexed: true, fromCache: s.metadata.fromCache };
     } catch (e) {
       if (!isMissingIndex(e)) throw e;
       noteMissing(name, e);
     }
   }
   const s = await getDocs(fallback);
-  return { docs: [...s.docs].sort(compare), last: s.docs.at(-1) || null, indexed: false };
+  return { docs: [...s.docs].sort(compare), last: s.docs.at(-1) || null, indexed: false, fromCache: s.metadata.fromCache };
 }
 
 /** onSnapshot that survives a missing index: onNext(docs) gets the documents in order. Returns unsubscribe. */

@@ -11,6 +11,7 @@ import { openSheet, confirmSheet } from '../ui/sheet.js';
 import { toast, errMsg } from '../ui/toast.js';
 import { replaySettingsRows } from '../ui/replay-ui.js';
 import { restrictionOf } from '../../shared/admin-roles.js';
+import { adaptive, CHOICES, MODE_LABELS, QUALITY_LABELS } from '../core/adaptive.js';
 
 export async function render(root) {
   const p = store.get().profile, user = store.get().user;
@@ -20,6 +21,29 @@ export async function render(root) {
   const dmSel = h('select.select', { style: { width: 'auto' }, onclick: e => e.stopPropagation(), onchange: async e => {
     try { await updateMyProfile(user.uid, { dmPolicy: e.target.value }); toast('Message settings saved.'); } catch (x) { toast(errMsg(x), { type: 'error' }); }
   } }, [['everyone', 'Everyone'], ['legends', 'Legends I follow'], ['nobody', 'Nobody']].map(([v, l]) => h('option', { value: v, selected: (p.dmPolicy || 'everyone') === v }, l)));
+
+  /* Performance & data (core/adaptive.js): the mode, and the connection as the browser reports it. */
+  const modeSel = h('select.select', { style: { width: 'auto' }, 'data-perf-mode': '1', 'aria-label': 'Performance mode', onclick: e => e.stopPropagation(),
+    onchange: e => { adaptive.setChoice(e.target.value); toast(e.target.value === 'auto' ? 'Performance mode: Automatic.' : `Performance mode: ${MODE_LABELS[e.target.value]}.`); } },
+  CHOICES.map(c => h('option', { value: c }, c === 'auto' ? 'Automatic (recommended)' : MODE_LABELS[c])));
+  const modeSub = h('div', { 'data-perf-sub': '1' }), netSub = h('div', { 'data-net-sub': '1' });
+  const why = a => a.quality === 'offline' ? 'offline, so it stays as it was' : a.net.saveData ? 'Save-Data is on' : a.device.reducedData ? 'reduced data is on' : a.quality === 'weak' ? 'slow connection'
+    : a.mode === 'high' ? 'fast connection, capable device' : a.quality === 'unknown' ? 'this browser doesn\'t report connection speed' : 'connection is fine';
+  const paintPerf = () => {
+    const a = adaptive.get();
+    modeSel.value = a.choice;
+    modeSub.textContent = a.choice === 'auto' ? `Now ${a.label} · ${why(a)}` : {
+      high: 'Prepares more of the feed ahead of time',
+      balanced: 'The everyday setting',
+      saver: 'Less downloaded ahead, smaller photos where available, lower-quality live video, no decorative animations',
+    }[a.mode];
+    const n = a.net;
+    netSub.textContent = !n.online ? 'Offline'
+      : n.supported && n.effectiveType ? `${QUALITY_LABELS[a.quality]}${n.downlink ? ` · about ${n.downlink >= 10 ? '10+' : n.downlink} Mbps` : ''}${n.rtt ? `, ${n.rtt} ms` : ''} (your browser's estimate)`
+      : 'This browser doesn\'t report connection speed';
+  };
+  paintPerf();
+  const offPerf = adaptive.subscribe(paintPerf);
 
   const isPasswordUser = user.providerData.some(x => x.providerId === 'password');
   root.append(h('div.page',
@@ -44,6 +68,11 @@ export async function render(root) {
     h('div.set-group',
       row('chart', 'Insights', 'Flames, Daily Flames and gifts', null, () => navigate('/insights')),
       row('coin', 'Gifts & coins', 'Wallet and gift history', null, () => navigate('/insights?tab=gifts'))),
+    h('div.label', 'Performance & data'),
+    h('div.set-group', { 'data-perf-settings': '1' },
+      h('div.set-row', raw(icon('bolt', 20)), h('div.grow', h('div', 'Performance mode'), modeSub), modeSel),
+      h('div.set-row', raw(icon('signal', 20)), h('div.grow', h('div', 'Connection'), netSub)),
+      h('p.tiny.muted', { style: { margin: '8px 4px 0' } }, 'Automatic picks Data saver when Save-Data is on or the connection is slow, and High performance on a fast connection and a capable device. Your choice is kept on this device.')),
     h('div.label', 'Live replays & clips'),
     h('div.set-group', { 'data-replay-settings': '1' },
       ...replaySettingsRows(),
@@ -60,6 +89,7 @@ export async function render(root) {
         if (await confirmSheet({ title: 'Sign out of LEGENDS?', message: 'You\'ll need your email and password (or Google) to sign back in.', confirm: 'Sign out' })) await logout();
       })),
     h('p.tiny.muted', { style: { textAlign: 'center' } }, 'LEGENDS · built on the Shadow Nexus Wave platform')));
+  return offPerf; // the router calls it on leaving Settings
 
   function passwordSheet() {
     const cur = h('input.input', { type: 'password', autocomplete: 'current-password' });

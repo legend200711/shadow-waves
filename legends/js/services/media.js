@@ -15,12 +15,22 @@
  * Capacity: each publisher uploads one copy per viewer, so video is limited to
  * MAX_VIDEO_VIEWERS viewers (first come, first served); later viewers can still chat.
  *
+ * Weak connections: every viewer has their own connection to each publisher, so the browser's
+ * congestion control lowers bitrate, resolution and frame rate for that viewer alone. Audio is
+ * sent at high priority. A viewer in Data saver asks publishers for lighter video (presence
+ * `lq`); a publisher in Data saver sends lighter video to everyone.
+ * Recovery: when this phone's Realtime Database connection drops, its presence is removed on the
+ * server, so the other phones drop their connections to it. Once it reconnects it joins again
+ * with a new session and everyone reconnects; a seat on stage is never given up for it.
+ * Connections stuck 'disconnected' for a few seconds restart ICE without waiting for 'failed'.
+ *
  * The LiveStage API (participants with Track-like objects that have attach()/detach())
  * is what live-room.js and battle-ui.js render from.
  */
 import { auth, rtdb } from '../core/firebase.js';
 import { dbRef, dbSet, dbRemove, dbPush, onValue, onChildAdded, onDisconnect } from '../core/fb.js';
 import { WORKER_URL, EMULATOR } from '../core/config.js';
+import { adaptive, policy as perfPolicy, isSaver } from '../core/adaptive.js';
 
 export class LiveUnavailableError extends Error {}
 
@@ -28,22 +38,36 @@ export const MAX_VIDEO_VIEWERS = 12;
 const VIDEO = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 30 } };
 const VIDEO_MAX_BITRATE = 600_000;   // per receiver — keeps a phone's upload manageable
 const VIDEO_SMALL_BITRATE = 250_000; // 3+ people on stage: tiles are small, send half resolution
+const VIDEO_SAVER_BITRATE = 350_000; // this phone is in Data saver
+const SAVER_FPS = 15, FULL_FPS = 30;
+const ICE_RESTART_AFTER = 5000;      // 'disconnected' this long → restart ICE (don't wait for 'failed')
 const STUN = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
 
 /* ── ICE servers: STUN, plus Cloudflare TURN when the Worker has it configured ── */
 let iceCache = null;
 async function iceServers() {
   if (iceCache && iceCache.exp > Date.now()) return iceCache.servers;
-  let servers = STUN;
-  try {
-    const r = await fetch(`${WORKER_URL}/legends/ice`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idToken: await auth.currentUser.getIdToken() }),
-    });
-    if (r.ok) { const d = await r.json(); if (Array.isArray(d.iceServers) && d.iceServers.length) servers = d.iceServers; }
-  } catch { /* STUN only */ }
-  iceCache = { servers, exp: Date.now() + 30 * 60 * 1000 };
-  return servers;
+  // Two tries, 8 s each. A STUN-only fallback is kept for a minute only, so a phone that needs
+  // TURN gets it on its next join instead of half an hour later.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const r = await fetch(`${WORKER_URL}/legends/ice`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken: await auth.currentUser.getIdToken() }),
+        signal: AbortSignal.timeout?.(8000),
+      });
+      if (r.ok) {
+        const d = await r.json();
+        const servers = Array.isArray(d.iceServers) && d.iceServers.length ? d.iceServers : STUN;
+        iceCache = { servers, exp: Date.now() + 30 * 60 * 1000 };
+        return servers;
+      }
+      if (r.status < 500) break; // not something a retry fixes
+    } catch { /* offline, timed out: try again */ }
+    if (attempt === 0) await new Promise(r => setTimeout(r, 1000));
+  }
+  iceCache = { servers: STUN, exp: Date.now() + 60 * 1000 };
+  return STUN;
 }
 
 /* ── Track wrapper: same shape the views used with LiveKit (sid, attach, detach) ── */
@@ -127,8 +151,29 @@ export class LiveStage {
     this.active = true;
     this._unsubs.push(onValue(dbRef(rtdb, `${base}/peers`), s => {
       this.peers = new Map(Object.entries(s.val() || {}));
+      // Our presence is gone while we're connected (removed by the server for an earlier
+      // connection of ours that dropped): join again. Another session of ours in its place
+      // (same account in another tab) is left alone.
+      if (this.active && this._rtdbUp !== false && !this.peers.has(this.me)) this.scheduleRejoin(1000);
       this.reconcile();
     }, e => console.warn('[mesh] peers', e.message)));
+    // This phone's Realtime Database connection: after it drops and comes back, join again.
+    this._unsubs.push(onValue(dbRef(rtdb, '.info/connected'), s => {
+      const up = s.val() === true;
+      if (!up) { if (this._rtdbUp) this._dropped = true; this._rtdbUp = false; return; }
+      this._rtdbUp = true;
+      if (this._dropped) { this._dropped = false; this.scheduleRejoin(1000); }
+    }));
+    // Back online, or the performance mode changed: restart stuck connections, re-tune video.
+    const onOnline = () => this.restartStuck(true);
+    window.addEventListener('online', onOnline);
+    this._unsubs.push(() => window.removeEventListener('online', onOnline));
+    let lowQ = perfPolicy().liveLowQuality, saver = isSaver();
+    this._unsubs.push(adaptive.subscribe(() => {
+      const nextLowQ = perfPolicy().liveLowQuality, nextSaver = isSaver();
+      if (nextLowQ !== lowQ) { lowQ = nextLowQ; this.pushPresence(); }
+      if (nextSaver !== saver) { saver = nextSaver; this.tuneSenders(); }
+    }));
     this._unsubs.push(onChildAdded(dbRef(rtdb, `${base}/signals/${me}`), s => {
       const m = s.val(); dbRemove(s.ref).catch(() => {});
       this.enqueue(m);
@@ -139,9 +184,56 @@ export class LiveStage {
   }
 
   presence() {
-    return { session: this.session, publish: this.publishing, cam: !!this.camState, mic: !!this.micState, ts: this.joinedAt };
+    const p = { session: this.session, publish: this.publishing, cam: !!this.camState, mic: !!this.micState, ts: this.joinedAt };
+    if (!this.publishing && perfPolicy().liveLowQuality) p.lq = true; // Data saver: lighter video, please
+    return p;
   }
   pushPresence() { if (this.meRef && this.active) dbSet(this.meRef, this.presence()).catch(() => {}); }
+
+  /* ── Recovery after this phone's Realtime Database connection dropped ── */
+  scheduleRejoin(ms) {
+    if (!this.active || this._rejoinTimer || this._rejoining) return;
+    this._rejoinTimer = setTimeout(() => { this._rejoinTimer = null; this.rejoin(); }, ms);
+  }
+  /** Join again with a new session: the server removed our presence when the old connection
+   *  dropped, so the other phones have closed their connections to us. Our place in the video
+   *  queue (joinedAt) and our seat are kept; only the connections are made afresh. */
+  async rejoin() {
+    if (!this.active || this._rejoining || !this.meRef || this._rtdbUp === false) return;
+    this._rejoining = true;
+    let failed = false;
+    try {
+      for (const uid of [...this.conns.keys()]) this.closeConn(uid);
+      this.early = [];
+      this.session = newSession();
+      this.ice = await iceServers();
+      if (!this.active || !this.meRef) return;
+      await onDisconnect(this.meRef).remove();
+      await dbSet(this.meRef, this.presence());
+      this._rejoinFails = 0;
+      this.rejoins = (this.rejoins || 0) + 1; // diagnostics
+    } catch (e) {
+      console.warn('[mesh] rejoin', e?.message || e);
+      failed = true;
+    } finally {
+      this._rejoining = false;
+    }
+    if (!this.active) return;
+    if (failed) {
+      this._rejoinFails = (this._rejoinFails || 0) + 1;
+      this.scheduleRejoin(Math.min(30000, 2000 * 2 ** Math.min(this._rejoinFails, 4)));
+    } else this.reconcile();
+  }
+  /** Restart ICE on the connections we offer for that aren't connected (all of them = after the
+   *  browser was offline). The other side never restarts: offers only ever come from one side. */
+  restartStuck(all = false) {
+    if (!this.active) return;
+    for (const c of this.conns.values()) {
+      const st = c.pc.connectionState;
+      if (!this.isOfferer(c.uid) || st === 'connected' || st === 'new' || st === 'closed') continue;
+      if (all || st === 'disconnected' || st === 'failed') this.makeOffer(c, { restart: true });
+    }
+  }
 
   /* ── Who connects to whom ── */
   isPub(uid) { const p = this.peers.get(uid); return !!p?.publish && this.policy.isPublisher(uid); }
@@ -233,24 +325,44 @@ export class LiveStage {
     pc.ontrack = e => { e.track.onunmute = () => this.emit(); e.track.onended = () => this.emit(); this.emit(); };
     pc.onsignalingstatechange = () => { if (pc.signalingState === 'stable') this.tuneSenders(); this.emit(); };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' && this.conns.get(uid) === c && this.isOfferer(uid)) this.makeOffer(c, { restart: true });
+      const st = pc.connectionState, mine = this.conns.get(uid) === c && this.isOfferer(uid);
+      clearTimeout(c.stuckTimer);
+      if (st === 'failed' && mine) this.makeOffer(c, { restart: true });
+      // Still 'disconnected' a few seconds later (a network change, say): restart ICE now.
+      if (st === 'disconnected' && mine) c.stuckTimer = setTimeout(() => {
+        if (this.conns.get(uid) === c && pc.connectionState === 'disconnected') this.makeOffer(c, { restart: true });
+      }, ICE_RESTART_AFTER);
       this.emit();
     };
     if (!answerer && this.isOfferer(uid)) this.makeOffer(c);
     return c;
   }
   /** Each phone encodes one copy of its video per receiver: with 3+ people on stage the tiles
-   *  are small, so send half resolution at a lower bitrate (about 4× less encoding work). */
+   *  are small, so send half resolution at a lower bitrate (about 4× less encoding work).
+   *  A receiver in Data saver (presence lq) gets the small, 15 fps version; this phone in Data
+   *  saver sends at most 350 kbps at 15 fps. Within these caps the browser adapts to each
+   *  receiver's connection by itself. Audio goes first when bandwidth is short. */
   tuneSenders() {
     const pubs = [...this.peers.keys()].filter(u => this.isPub(u)).length;
-    const scale = pubs >= 3 ? 2 : 1, maxBitrate = pubs >= 3 ? VIDEO_SMALL_BITRATE : VIDEO_MAX_BITRATE;
+    const saver = isSaver();
     for (const c of this.conns.values()) {
+      const lq = !!this.peers.get(c.uid)?.lq;
+      const scale = pubs >= 3 || lq ? 2 : 1;
+      const maxBitrate = Math.min(pubs >= 3 || lq ? VIDEO_SMALL_BITRATE : VIDEO_MAX_BITRATE, saver ? VIDEO_SAVER_BITRATE : Infinity);
+      const maxFramerate = lq || saver ? SAVER_FPS : FULL_FPS;
       for (const sender of c.pc.getSenders()) {
-        if (sender.track?.kind !== 'video') continue;
+        const kind = sender.track?.kind;
+        if (!kind) continue;
         const prm = sender.getParameters();
         const e = prm.encodings?.[0];
-        if (!e || (e.scaleResolutionDownBy === scale && e.maxBitrate === maxBitrate)) continue;
-        e.scaleResolutionDownBy = scale; e.maxBitrate = maxBitrate;
+        if (!e) continue;
+        if (kind === 'audio') {
+          if (e.priority === 'high') continue;
+          e.priority = 'high'; e.networkPriority = 'high';
+        } else {
+          if (e.scaleResolutionDownBy === scale && e.maxBitrate === maxBitrate && e.maxFramerate === maxFramerate) continue;
+          e.scaleResolutionDownBy = scale; e.maxBitrate = maxBitrate; e.maxFramerate = maxFramerate;
+        }
         sender.setParameters(prm).catch(() => {});
       }
     }
@@ -267,6 +379,7 @@ export class LiveStage {
   closeConn(uid) {
     const c = this.conns.get(uid); if (!c) return;
     this.conns.delete(uid);
+    clearTimeout(c.stuckTimer);
     c.markClosed();
     try { c.pc.close(); } catch {}
     this.emit();
@@ -395,6 +508,7 @@ export class LiveStage {
     this._unsubs.splice(0).forEach(u => { try { u(); } catch {} });
     for (const uid of [...this.conns.keys()]) this.closeConn(uid);
     this.early = []; clearTimeout(this._earlyTimer); this._earlyTimer = null; this._queues.clear();
+    clearTimeout(this._rejoinTimer); this._rejoinTimer = null; this._rtdbUp = undefined; this._dropped = false; this._rejoinFails = 0;
     const ref = this.meRef; this.meRef = null;
     let pending = null;
     if (ref) { onDisconnect(ref).cancel().catch(() => {}); pending = dbRemove(ref).catch(() => {}); }

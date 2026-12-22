@@ -12,7 +12,10 @@ import { toast, errMsg } from './toast.js';
 import { avatar } from './components.js';
 import { fmtNum, timeAgo } from '../core/format.js';
 import { CLIP_POLICIES, replaySettings, momentLabel, MOMENTS } from '../services/replays.js';
-import { onReplayState, savingSessions, retrySaving } from '../services/replay-recorder.js';
+// The recorder (with its WebM engine) loads only where it's needed: the save sheet after a live
+// and the saving chip. Screens that just list replays don't download it.
+let Rec = null;
+const recorder = () => (Rec ? Promise.resolve(Rec) : import('../services/replay-recorder.js').then(m => (Rec = m)));
 
 export const VISIBILITY = [['public', 'Everyone', 'globe'], ['followers', 'Legends only', 'users'], ['private', 'Only me', 'lock']];
 export const visibilityLabel = v => VISIBILITY.find(x => x[0] === v)?.[1] || 'Everyone';
@@ -78,7 +81,7 @@ export function openSaveReplaySheet(session) {
   const meta = h('div.small.muted');
   const save = h('button.btn.btn-primary.grow', { 'data-replay-save': '1' }, raw(icon('check', 16)), 'Save replay');
   const discard = h('button.btn.btn-danger', { 'data-replay-discard': '1' }, raw(icon('trash', 16)), 'Discard');
-  const retry = h('button.btn.btn-sm.hidden', { 'data-replay-retry': '1', onclick: () => { retrySaving(session); paint(); } }, 'Try again');
+  const retry = h('button.btn.btn-sm.hidden', { 'data-replay-retry': '1', onclick: () => recorder().then(R => { R.retrySaving(session); paint(); }) }, 'Try again');
   const paint = () => {
     status.textContent = stateText(session);
     bar.style.width = `${Math.round((session.state === 'done' ? 1 : session.progress || 0) * 100)}%`;
@@ -88,11 +91,12 @@ export function openSaveReplaySheet(session) {
     status.classList.toggle('error-text', session.state === 'failed');
   };
   paint();
-  const off = onReplayState(paint);
+  let off = () => {}, closed = false;
+  recorder().then(R => { if (!closed) off = R.onReplayState(paint); });
   const s = openSheet({
     title: 'Save your live replay', cls: 'sheet-tall',
     onClose: () => {
-      off();
+      closed = true; off();
       if (!chosen && session.state !== 'discarded') toast('Your replay is kept private. Change it anytime on your Legend File.', { ms: 5000 });
     },
     content: [
@@ -131,7 +135,7 @@ export function mountSavingIndicator() {
   document.body.appendChild(el);
   let shown = null;
   const paint = () => {
-    const list = savingSessions().filter(s => !['recording', 'paused', 'discarded'].includes(s.state));
+    const list = (Rec ? Rec.savingSessions() : []).filter(s => !['recording', 'paused', 'discarded'].includes(s.state));
     const inRoom = currentPath().startsWith('/live/');
     shown = list.find(s => s.state === 'failed') || list.find(s => s.state !== 'done') || list[0] || null;
     el.classList.toggle('hidden', !shown || inRoom);
@@ -144,10 +148,10 @@ export function mountSavingIndicator() {
   };
   el.addEventListener('click', () => {
     if (!shown) return;
-    if (shown.state === 'failed') { retrySaving(shown); paint(); return; }
+    if (shown.state === 'failed') { Rec?.retrySaving(shown); paint(); return; }
     navigate(`/replay/${shown.id}`);
   });
-  onReplayState(paint);
+  recorder().then(R => { R.onReplayState(paint); paint(); }).catch(e => console.warn('[replay] saving chip', e.message));
   window.addEventListener('hashchange', paint);
   paint();
 }
@@ -190,16 +194,7 @@ export function clipCard(c, { onClick } = {}) {
 }
 
 /** "Clipped from @host's live · Watch full replay" — credit and link back on every clip. */
-export function clipCredit(post, { dark = true } = {}) {
-  if (post.kind !== 'clip' || !post.clip) return null;
-  const c = post.clip;
-  return h(`div.clip-credit${dark ? '' : '.light'}`, { 'data-clip-credit': post.id },
-    raw(icon('scissors', 13)),
-    h('span', c.hostId === post.creatorId ? 'From ' : 'Clipped from ',
-      h('b', { role: 'link', onclick: e => { e.stopPropagation(); navigate(`/legend/${c.hostId}`); } }, `@${c.hostUsername || c.hostName}`),
-      c.hostId === post.creatorId ? '\'s live' : '\'s live'),
-    c.replayId ? h('button.link-btn', { 'data-open-replay': c.replayId, onclick: e => { e.stopPropagation(); navigate(`/replay/${c.replayId}?t=${Math.floor(c.start)}`); } }, 'Watch full replay') : null);
-}
+export { clipCredit } from './clip-credit.js';
 
 /** Moment picker chips for the clip editor. */
 export function momentChips(value, onChange) {
