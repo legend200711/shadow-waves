@@ -97,8 +97,6 @@ To change the picture:
 2. Raise the `?v=` on the icon URLs in `manifest.json` and `index.html`. Chrome only notices new icons for an installed app when their URLs change.
 3. Raise the service worker's `CACHE_VERSION`.
 
-The old `generate_icons.py` and `generate_icons_snw.py` draw the earlier Shadow Nexus Wave icon over these files: don't run them.
-
 ## 3. Data model (Firestore)
 
 | Path | Purpose | Writers |
