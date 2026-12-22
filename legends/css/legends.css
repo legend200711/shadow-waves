@@ -538,6 +538,19 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .room-top > * { flex-shrink: 0; }
 .host-chip { display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 4px; border-radius: 99px; background: rgba(0,0,0,.5); backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,.08); max-width: 60%; flex-shrink: 1 !important; min-width: 0; }
 @media (max-width: 440px) { .room-top [data-room-flames] { display: none; } }
+/* Phones: a tighter header, the Follow button a round icon (its label kept for screen readers),
+   so the host's chip keeps room for the name and Follow stays tappable. A viewer's header shows
+   one status badge there: REC while the live is being recorded (it is live, too), else LIVE. */
+@media (max-width: 440px) {
+  .room > .room-top { column-gap: 6px; }
+  .room > .room-top .pill { padding: 3px 7px; gap: 4px; }
+  .room > .room-top > .row { gap: 4px; }
+  .host-chip { gap: 6px; padding: 3px 10px 3px 3px; }
+  .host-chip:has(> [data-follow]) { padding-right: 4px; }
+  .host-chip > [data-follow] { width: 28px; height: 28px; padding: 0; gap: 0; border-radius: 50%; font-size: 0; justify-content: center; flex-shrink: 0; }
+  .room > .room-top:has(> .host-chip > [data-follow]) > .row:has(> [data-rec-badge]) > .pill-live { display: none; }
+}
+@media (max-width: 340px) { .room > .room-top > [data-gift-count] { display: none; } }
 .host-chip .hc-name { font-weight: 800; font-size: 13px; }
 .host-chip .hc-sub { font-size: 11px; color: var(--text-2); }
 .room-chat { position: absolute; z-index: 4; left: 10px; bottom: calc(76px + var(--safe-b) + var(--tray-h, 0px)); width: min(72%, 380px); max-height: 38%; overflow-y: auto; display: flex; flex-direction: column; gap: 5px;
@@ -601,7 +614,7 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .invite-banner { position: absolute; z-index: 9; left: 50%; top: calc(var(--safe-t) + 64px); transform: translateX(-50%); width: min(92%, 420px); padding: 14px; border-radius: var(--r-lg); background: rgba(10,22,46,.95); border: 1px solid var(--electric); box-shadow: var(--glow), var(--shadow); animation: pop .3s var(--ease); }
 
 /* ── Battles ── */
-.battle-hud { position: absolute; z-index: 5; top: calc(var(--safe-t) + 58px); left: 8px; right: 8px; }
+.battle-hud { position: absolute; z-index: 5; top: calc(var(--head-b, calc(var(--safe-t) + 56px)) + 2px); left: 8px; right: 8px; }
 .battle-bar { position: relative; height: 26px; border-radius: 13px; overflow: hidden; display: flex; background: #111; border: 1px solid rgba(255,255,255,.15); box-shadow: 0 0 20px rgba(0,0,0,.5); }
 .battle-bar .bb-a, .battle-bar .bb-b { display: flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 900; transition: flex-grow .6s var(--ease); min-width: 56px; }
 .battle-bar .bb-a { background: linear-gradient(90deg, #1f5fff, var(--side-a)); padding-left: 10px; }
@@ -637,7 +650,6 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .tile-live > .tl-blur { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 50%; transform: scale(1.15); pointer-events: none; }
 .tile-live.mirror > .tl-blur { transform: scale(-1.15, 1.15); }
 .stage:not(.fit) .tile-live > .tl-blur, .tile-live:not([data-fit="contain"]) > .tl-blur { display: none; }
-.tile-live.speaking { box-shadow: inset 0 0 0 2px var(--ok); }
 
 /* Who's who and how they're doing: small, in the corners, off faces. Top left: HOST / CO-HOST
    (a battle shows the team's taps there instead). Bottom left: photo, name, microphone (lit
@@ -658,8 +670,9 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .tile-live .tl-mic, .tile-live .tl-cam { display: grid; place-items: center; flex-shrink: 0; color: #fff; }
 .tile-live .tl-mic svg, .tile-live .tl-cam svg { width: 12px; height: 12px; }
 .tile-live .tl-mic.off, .tile-live .tl-cam.off { color: var(--danger); }
-.tile-live .tl-mic.talking { color: var(--ok); animation: talking .8s ease-in-out infinite; }
-@keyframes talking { 50% { transform: scale(1.3); } }
+/* Who is talking: their microphone badge turns green. Nothing pulses (an endless animation in every
+   talking box kept a six-camera live's phones measurably busier) and nothing is drawn over the picture. */
+.tile-live .tl-mic.talking { color: var(--ok); }
 .tile-live .tl-name .q-dot { width: 7px; height: 7px; flex-shrink: 0; }
 .tile-live .tl-manage { position: absolute; z-index: 5; top: 4px; right: 4px; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; border: 1px solid rgba(255,255,255,.18); background: rgba(0,0,0,.5); backdrop-filter: blur(6px); color: #fff; cursor: pointer; }
 .tile-live .tl-manage:hover { border-color: var(--electric); }
@@ -696,8 +709,8 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .stage.fit .tile-live.tl-xs .tl-manage svg { width: 12px; height: 12px; }
 /* A box this slim has no corner clear of the face: the host manages that guest from a bigger layout or the Invite sheet. */
 .stage.fit .tile-live.tl-slim .tl-manage { display: none; }
-/* Thumbnails: just the picture and the talking ring; the host manages that guest from the
-   Invite sheet or a bigger layout. */
+/* Thumbnails: just the picture; the host manages that guest from the Invite sheet or a bigger
+   layout. */
 .stage.fit .tile-live.tl-thumb > :not(video):not(.tl-ph) { display: none; }
 
 /* Upright screens with co-hosts: the chat fills the space below the stage; the buttons are a row
@@ -711,7 +724,7 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .room-wide .layout-tray { left: calc(var(--chat-w, 0px) + 16px); right: 70px; }
 
 /* ════════ STAGE BATTLES (js/ui/stage-battle-ui.js) ════════ */
-.sb-hud { position: absolute; z-index: 5; top: calc(var(--safe-t) + 60px); left: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.sb-hud { position: absolute; z-index: 5; top: calc(var(--head-b, calc(var(--safe-t) + 56px)) + 4px); left: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
 .sb-hud > * { pointer-events: auto; }
 .sb-bar { height: 24px; border-radius: 12px; overflow: hidden; display: flex; background: #111; border: 1px solid rgba(255,255,255,.15); }
 .sb-bar > div { display: flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 900; min-width: 52px; transition: flex-grow .6s var(--ease); padding: 0 10px; }
@@ -747,6 +760,11 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .stage.fit .tile-live.tl-narrow:has(> .sb-actions) .tl-name { max-width: calc(100% - 76px); }
 .stage.fit .tile-live.tl-narrow:has(> .sb-actions) .tl-name .av { display: none; }
 .stage.fit .tile-live.tl-narrow:has(> .sb-actions) .tl-name { padding-left: 7px; }
+/* Narrow but tall battlers (3v3 on most phones): the buttons sit just above the name, which gets
+   the box's width. On short boxes (small phones) that would reach the shoulders: one row there. */
+.stage.fit .tile-live.tl-narrow:not(.tl-sm):not(.tl-xs):has(> .sb-actions) .tl-name { max-width: calc(100% - 12px); }
+.stage.fit .tile-live.tl-narrow:not(.tl-sm):not(.tl-xs) > .sb-actions { bottom: 38px; }
+.stage.fit .tile-live.tl-narrow.tl-sm:has(> .sb-actions) .tl-name { max-width: calc(100% - 64px); } /* its buttons are 24 px */
 .stage.fit .tile-live.tl-sm .sb-pts, .stage.fit .tile-live.tl-xs .sb-pts { top: 4px; left: 4px; }
 /* A duel with another live: the two hosts in the stage's two big boxes, each in its side's
    colour (this live on the left, blue, as in the score bar); this live's co-hosts below them. */

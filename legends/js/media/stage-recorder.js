@@ -230,7 +230,18 @@ export class StageRecorder {
     this.mixer = new Mixer();
     this.mixer.sync(this.getAudioTracks());
     this.audioPoll = setInterval(() => this.mixer.sync(this.getAudioTracks()), 1000);
-    this.stopTick = ticker(1000 / FPS, () => { if (this.state === 'recording') this.comp.draw(); });
+    // Every frame is drawn on the phone's main thread, between the live's own work (taps, gifts,
+    // chat). A frame that took long to draw (a slow phone, six cameras) is followed by at least as
+    // long for the live before the next one, and ticks that queued up meanwhile are dropped: there
+    // the replay gets fewer frames a second, and the live stays quick. Fast phones draw every tick.
+    let drawnAt = 0, took = 0;
+    this.stopTick = ticker(1000 / FPS, () => {
+      if (this.state !== 'recording') return;
+      const t = performance.now();
+      if (t - drawnAt < took) return;
+      this.comp.draw();
+      drawnAt = performance.now(); took = drawnAt - t;
+    });
     const video = this.comp.canvas.captureStream(FPS).getVideoTracks()[0];
     this.stream = new MediaStream([video, this.mixer.track]);
     const opts = { mimeType: this.mimeType, videoBitsPerSecond: VIDEO_BPS, audioBitsPerSecond: AUDIO_BPS, videoKeyFrameIntervalDuration: KEYFRAME_MS };

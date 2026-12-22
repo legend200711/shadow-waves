@@ -73,6 +73,9 @@ const frames = page => page.evaluate(async () => {
   const blockers = ['.room-top', '.room-bar', '.room-tools', '.sb-hud:not(.hidden)', '.battle-hud', '.layout-tray'].map(s => document.querySelector(s)).filter(vis).map(e => ({ s: e.className.split(' ')[0], r: R(e) }));
   const chat = document.querySelector('.room-chat'); if (chat && chat.children.length && vis(chat)) blockers.push({ s: 'chat', r: R(chat) });
   const problems = [];
+  // The header and a battle's score bar never cover each other (the bar sits just below the header, wherever it ends).
+  const head = blockers.find(b => b.s === 'room-top');
+  for (const b of blockers) if (head && /hud/.test(b.s) && hit(head.r, b.r)) problems.push(`header over the ${b.s}`);
   const stage = document.querySelector('.stage');
   const tiles = [...stage.querySelectorAll('.tile-live')].map(t => {
     const id = (t.querySelector('.tl-nm')?.textContent || t.dataset.seat).split(' ')[0], r = R(t), v = t.querySelector(':scope > video:not(.tl-blur)');

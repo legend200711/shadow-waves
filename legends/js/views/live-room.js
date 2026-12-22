@@ -54,10 +54,9 @@ export async function render(root, { params }) {
   const tools = h('div.room-tools', { 'aria-label': 'Live tools' });
   const overlay = h('div');
   const battleLayer = h('div', { style: { display: 'contents' } });
-  const wrap = h('div.room', stageEl, battleLayer,
-    h('div.room-top', hostChip, viewersChip, giftsChip, h('div.grow'), topRight,
-      h('button.round-btn', { 'aria-label': 'Leave live', 'data-leave': '1', onclick: leave }, raw(icon('close', 20)))),
-    chatEl, tools, bar, overlay);
+  const topBar = h('div.room-top', hostChip, viewersChip, giftsChip, h('div.grow'), topRight,
+    h('button.round-btn', { 'aria-label': 'Leave live', 'data-leave': '1', onclick: leave }, raw(icon('close', 20))));
+  const wrap = h('div.room', stageEl, battleLayer, topBar, chatEl, tools, bar, overlay);
   // Host only: the camera layout picker (preview on this phone, Apply syncs it to everyone).
   const layoutTray = h('div.layout-tray', { 'data-layout-tray': '1', hidden: true });
   wrap.insertBefore(layoutTray, overlay);
@@ -390,6 +389,8 @@ export async function render(root, { params }) {
     layoutRaf = requestAnimationFrame(() => {
       if (ended) return;
       const R = wrap.getBoundingClientRect();
+      // The score bars sit just below the header, wherever it ends (its badges and the phone's safe area set its height).
+      wrap.style.setProperty('--head-b', `${Math.round(topBar.getBoundingClientRect().bottom - R.top)}px`);
       const fit = !!lastLayout && stageEl.classList.contains('fit') && R.width > 0 && R.height > 0;
       const wide = R.width > R.height * 1.1;
       // A live with one camera keeps its full-screen picture and its button column.
@@ -415,7 +416,7 @@ export async function render(root, { params }) {
       const duelHud = battleCtl?.kind === 'duel' && battleCtl.active ? battleCtl.hud : null;
       const L = layoutStage(stageEl, lastLayout.tiles, {
         bench: lastLayout.bench, team: lastLayout.team, layout: lastLayout.layout, framing: framingNow(),
-        reserve: { top: [wrap.querySelector('.room-top'), sbHud, duelHud], bottom: [bar, !wide && toolsOn ? tools : null, trayOn ? layoutTray : null], right: [tools], chat: true },
+        reserve: { top: [topBar, sbHud, duelHud], bottom: [bar, !wide && toolsOn ? tools : null, trayOn ? layoutTray : null], right: [tools], chat: true },
       });
       if (!L) return;
       // The picker's drawings are made for this screen's real free area.
@@ -432,7 +433,7 @@ export async function render(root, { params }) {
     });
   }
   const ro = new ResizeObserver(relayout);
-  ro.observe(wrap);
+  ro.observe(wrap); ro.observe(topBar); // the header's height sets where the score bars and the stage start
   cleanups.push(() => { ro.disconnect(); cancelAnimationFrame(layoutRaf); });
 
   /* ── Header ── */
