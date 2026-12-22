@@ -66,15 +66,17 @@ export function icon(name, size = 24, cls = '') {
 }
 export const ICONS = Object.keys(P);
 
-/** The LEGENDS wordmark: a faceted "L" crest + logotype. */
-let logoSeq = 0;
-export function logo(size = 28) {
-  // Unique gradient id per instance: a shared id breaks when the first copy is hidden.
-  const gid = `lg-crest-${++logoSeq}`;
-  return `<span class="logo"><svg width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true">
-    <defs><linearGradient id="${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7fd8ff"/><stop offset="1" stop-color="#2463ff"/></linearGradient></defs>
-    <path d="M16 1.5 29 9v14L16 30.5 3 23V9z" fill="none" stroke="url(#${gid})" stroke-width="1.8"/>
-    <path d="M11.5 8.5v15h10" fill="none" stroke="url(#${gid})" stroke-width="2.6" stroke-linecap="square"/>
-    <path d="M16 12.5v6h5" fill="none" stroke="#bfeaff" stroke-width="1.2" opacity=".7"/>
-  </svg><span class="logo-word">LEGENDS</span></span>`;
+/* The LEGENDS logo comes from the LEGENDS picture (legends/brand/legends-logo-source.png);
+   legends/brand/make-icons.py makes these images from it, and the install icons too. */
+const BRAND = new URL('../../brand/', import.meta.url).href;
+
+/** The crowned "L" emblem from the picture + the LEGENDS wordmark; { word: false } for the emblem alone. */
+export function logo(size = 28, { word = true } = {}) {
+  return `<span class="logo"><img class="logo-mark" src="${BRAND}emblem-64.webp" srcset="${BRAND}emblem-64.webp 64w, ${BRAND}emblem-128.webp 128w" sizes="${size}px" width="${size}" height="${size}" alt="" decoding="async" draggable="false">${word ? '<span class="logo-word">LEGENDS</span>' : ''}</span>`;
+}
+
+/** The whole LEGENDS picture, for the sign-in and other brand screens: up to `max` px across,
+ *  smaller on short screens so the form below stays in view. */
+export function logoArt(max = 176) {
+  return `<img class="logo-art" src="${BRAND}logo-256.webp" srcset="${BRAND}logo-256.webp 256w, ${BRAND}logo-512.webp 512w" sizes="${max}px" width="${max}" height="${max}" style="--logo-art:${max}px" alt="LEGENDS" decoding="async" draggable="false">`;
 }

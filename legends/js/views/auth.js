@@ -1,5 +1,8 @@
 import { h, raw } from '../core/dom.js';
-import { icon, logo } from '../ui/icons.js';
+import { icon } from '../ui/icons.js';
+// Namespace import: a tab opened before the new logo still holds the old icons module, without
+// logoArt. Its screens then show the old crest instead of failing to load.
+import * as Icons from '../ui/icons.js';
 import { toast, errMsg } from '../ui/toast.js';
 import {
   login, register, loginWithGoogle, resetPassword, validateEmail, validatePassword,
@@ -99,7 +102,7 @@ export function render(root, { params }) {
   ] : [];
 
   root.append(h('div.auth', h('div.auth-card.glass',
-    h('div.auth-brand', raw(logo(54)), h('div.auth-tag', mode === 'register' ? 'Create your Legend File' : mode === 'reset' ? 'Recover your account' : 'Video. Live. Battles. Your Legends.')),
+    h('div.auth-brand', raw(Icons.logoArt ? Icons.logoArt(176) : Icons.logo(54)), h('div.auth-tag', mode === 'register' ? 'Create your Legend File' : mode === 'reset' ? 'Recover your account' : 'Video. Live. Battles. Your Legends.')),
     mode !== 'reset' ? h('div.seg', { style: { marginBottom: '18px' } },
       h(`button${mode === 'login' ? '.active' : ''}`, { type: 'button', onclick: () => navigate('/auth/login') }, 'Sign in'),
       h(`button${mode === 'register' ? '.active' : ''}`, { type: 'button', onclick: () => navigate('/auth/register') }, 'Join')) : null,
