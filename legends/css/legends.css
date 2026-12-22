@@ -752,20 +752,26 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .stage.fit .tile-live.tl-sm .sb-actions svg { width: 14px; height: 14px; }
 .stage.fit .tile-live.tl-xs .sb-actions .round-btn { width: 24px; height: 24px; }
 .stage.fit .tile-live.tl-xs .sb-actions svg { width: 12px; height: 12px; }
-/* Narrow battlers (3v3 on a phone): smaller buttons, and the name without its photo (the box's
-   team colour already says whose side they are on). */
+/* Narrow battlers (3v3 on a phone): smaller buttons, and the name without its photo, on your own
+   box too (the box's team colour already says whose side they are on). */
 .stage.fit .tile-live.tl-narrow:not(.tl-xs):not(.tl-sm) .sb-actions .round-btn { width: 30px; height: 30px; }
 .stage.fit .tile-live.tl-narrow.tl-sm .sb-actions .round-btn { width: 24px; height: 24px; }
 .stage.fit .tile-live.tl-narrow.tl-sm .sb-actions svg { width: 12px; height: 12px; }
 .stage.fit .tile-live.tl-narrow:has(> .sb-actions) .tl-name { max-width: calc(100% - 76px); }
-.stage.fit .tile-live.tl-narrow:has(> .sb-actions) .tl-name .av { display: none; }
-.stage.fit .tile-live.tl-narrow:has(> .sb-actions) .tl-name { padding-left: 7px; }
-/* Tall battle boxes (1v1 and 3v3 on most phones, tl-tall): the buttons sit just above the name,
-   which gets the box's width. Other boxes keep one row: on a box less tall (2v2 on a phone, any
-   battle on a small phone) the buttons would reach the shoulders, and wide boxes have room. */
+.stage.fit .tile-live.tl-narrow:is(.sb-in, .duel-side) .tl-name .av { display: none; }
+.stage.fit .tile-live.tl-narrow:is(.sb-in, .duel-side) .tl-name { padding-left: 7px; }
+/* Where the buttons go when a box is too narrow for them beside a whole name (js/ui/stage-layout.js):
+   tall boxes (1v1 and 3v3 on most phones, tl-tall): just above the name, still below the shoulders.
+   Shorter ones (2v2 on phones, battles on small phones, tl-side): only the name's row fits below
+   the shoulders, so the buttons stand one above the other at the box's right edge, halfway down,
+   beside the face. Either way the name gets the box's width. Wider boxes keep one row. */
 .stage.fit .tile-live.tl-tall:not(.tl-sm):not(.tl-xs):has(> .sb-actions) .tl-name { max-width: calc(100% - 12px); }
 .stage.fit .tile-live.tl-tall:not(.tl-sm):not(.tl-xs) > .sb-actions { bottom: 38px; }
 .stage.fit .tile-live.tl-narrow.tl-sm:has(> .sb-actions) .tl-name { max-width: calc(100% - 64px); } /* its buttons are 24 px */
+.stage.fit .tile-live.tl-side > .sb-actions { top: 50%; bottom: auto; transform: translateY(-50%); flex-direction: column; }
+.stage.fit .tile-live.tl-side:has(> .sb-actions) .tl-name { max-width: calc(100% - 12px); }
+.stage.fit .tile-live.tl-side.tl-sm:has(> .sb-actions) .tl-name { max-width: calc(100% - 8px); }
+.stage.fit .tile-live.tl-side.tl-xs:has(> .sb-actions) .tl-name { max-width: calc(100% - 6px); }
 .stage.fit .tile-live.tl-sm .sb-pts, .stage.fit .tile-live.tl-xs .sb-pts { top: 4px; left: 4px; }
 /* A duel with another live: the two hosts in the stage's two big boxes, each in its side's
    colour (this live on the left, blue, as in the score bar); this live's co-hosts below them. */

@@ -14,7 +14,7 @@
  *     a blurred copy of itself: both heads and shoulders visible, nothing over them (score bar,
  *     timer, names, Flame / Gift buttons)
  *   · side colours (this live's host on the left, blue; the other live's host on the right, violet)
- *     and Flame + Gift buttons on both hosts' boxes
+ *     and Flame + Gift buttons on both hosts' boxes; both hosts' whole names shown (none cut short)
  *   · on an Android phone, a small phone, a tablet (upright and turned) and a desktop, for the
  *     viewer and for A
  *   · the cameras are sent as they come (track settings = the camera's own size); resizing and
@@ -25,7 +25,7 @@
  *   node legends/tests/e2e-duel-framing.cjs   (emulators + static server + worker-dev running)
  */
 const H = require('./harness.cjs');
-const { feed, launchWith, upright, frames, lookAt, edgesOk, link, OUT } = require('./stage-check.cjs');
+const { feed, launchWith, upright, frames, lookAt, edgesOk, namesOk, link, OUT } = require('./stage-check.cjs');
 let fails = 0, passes = 0;
 const ok = (c, m) => { console.log(`${c ? 'PASS' : 'FAIL'} ${m}`); c ? passes++ : fails++; };
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -99,9 +99,9 @@ const roomDoc = uid => H.adminGet(`liveRooms/${uid}`);
     const f = await frames(x.page);
     const tag = `${label} ${size.width}×${size.height}`.replace(/\W+/g, '-');
     const seen = await lookAt(x.page, f, `${OUT}/90-duel-${who}-${tag}.png`);
-    const why = [...f.problems, ...duelOk(f, left, right, benched), ...edgesOk(f), ...seen, ...(still ? [] : ['boxes still moving'])];
+    const why = [...f.problems, ...duelOk(f, left, right, benched), ...edgesOk(f), ...namesOk(f), ...seen, ...(still ? [] : ['boxes still moving'])];
     const sz = f.tiles.map(t => `${Math.round(t.r.width)}×${Math.round(t.r.height)}${t.fit === 'contain' ? 'w' : ''}`).join(' + ');
-    ok(!why.length, `${label} ${size.width}×${size.height} (${who}): both hosts side by side, heads and shoulders visible, nothing over them (${sz}${why.length ? '; ' + why.join('; ') : ''})`);
+    ok(!why.length, `${label} ${size.width}×${size.height} (${who}): both hosts side by side, whole names, heads and shoulders visible, nothing over them (${sz}${why.length ? '; ' + why.join('; ') : ''})`);
   };
   for (const [label, size] of screens) {
     await check('viewer', V, label, size, A.uid, B.uid, 1);

@@ -24,13 +24,14 @@
  * (Leave stage, the host's Remove) re-arrange the stage; the host's framing moves one picture for
  * everyone and resets; the host muting a guest and a guest's camera going off show on their box;
  * who is talking lights up; stage battles (1v1 with two people benched, 2v2, 3v3) use the same
- * stage with team colours and taps off faces, and the co-host layout comes back after them,
- * still on the same connections.
+ * stage with team colours and taps off faces and everyone's whole name shown (2v2 also on an
+ * iPhone, a compact Android phone and a small phone), and the co-host layout comes back after
+ * them, still on the same connections.
  *
  *   node legends/tests/e2e-cohost-stage.cjs   (emulators + static server + worker-dev running)
  */
 const H = require('./harness.cjs');
-const { feed, launchWith, upright, frames, lookAt, edgesOk, infoOk, link, OUT } = require('./stage-check.cjs');
+const { feed, launchWith, upright, frames, lookAt, edgesOk, infoOk, namesOk, link, OUT } = require('./stage-check.cjs');
 let fails = 0, passes = 0;
 const ok = (c, m) => { console.log(`${c ? 'PASS' : 'FAIL'} ${m}`); c ? passes++ : fails++; };
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -56,6 +57,8 @@ function arrangementOk(key, n, f) {
   const bP = await launchWith(feed('cohost-phone-cam', 360, 640)), bL = await launchWith(feed('cohost-laptop-cam', 640, 360));
   const PHONE = { width: 412, height: 915 };
   const SCREENS = [['small phone', { width: 360, height: 640 }], ['tablet', { width: 800, height: 1280 }], ['tablet landscape', { width: 1280, height: 800 }], ['desktop', { width: 1440, height: 900 }]];
+  // More phones, for the 2v2 battle: its boxes are the squarest, the least room for the names and buttons.
+  const PHONES = [['iPhone', { width: 390, height: 844 }], ['compact Android', { width: 360, height: 800 }]];
   const mk = async (br, n, u, phoneCam) => {
     const x = await H.newUser(br, { name: u, viewport: PHONE });
     if (phoneCam) await x.ctx.addInitScript(upright);
@@ -165,6 +168,7 @@ function arrangementOk(key, n, f) {
     // a 3 vs 3 may put the teams in rows when that shows everyone bigger.
     if (format !== '3v3' && !(a.right <= b.left + 1)) return 'teams not side by side';
     for (const t of fighters) if (!t.info.teamColor || t.info.taps == null || !/\d/.test(t.info.taps)) return `${t.id}: team colour "${t.info.teamColor}", taps ${t.info.taps}`;
+    const cut = namesOk(f); if (cut.length) return cut.join(', ');
     const sizes = fighters.map(t => Math.round(t.r.width * t.r.height));
     if (Math.max(...sizes) > Math.min(...sizes) * 1.04) return `battlers not equal (${sizes.join(', ')})`;
     if (bench.length && !bench.every(t => t.r.top >= Math.max(...fighters.map(x => x.r.bottom)) - 1 && t.r.width * t.r.height < Math.min(...sizes))) return 'bench not below the battlers, smaller';
@@ -181,7 +185,7 @@ function arrangementOk(key, n, f) {
     ok(!!(await until(() => V.page.evaluate(() => !document.querySelector('[data-countdown]') && !!document.querySelector('.sb-hud:not(.hidden)')), 15000)), `${label}: countdown over, the battle is on`);
     await wait(600);
     await check('viewer', V.page, `battle-${format}`, n, `Android phone ${PHONE.width}×${PHONE.height}`, { battle: teamsOk(teamOf, benched, format) });
-    for (const [sl, size] of SCREENS.filter(([sl]) => screens.includes(sl))) {
+    for (const [sl, size] of [...PHONES, ...SCREENS].filter(([sl]) => screens.includes(sl))) {
       await V.page.setViewportSize(size);
       await check('viewer', V.page, `battle-${format}`, n, `${sl} ${size.width}×${size.height}`, { battle: teamsOk(teamOf, benched, format) });
     }
@@ -223,7 +227,7 @@ function arrangementOk(key, n, f) {
   ok(await invite(G[2]), 'a third co-host joins');
   await phase(4, '4 phones', { screens: ['auto', 'grid2', 'spotlight'], hostAll: true });
   await battleRound('1v1 with 4 on stage', '1v1', { [host.uid]: 't0', [G[0].uid]: 't1' }, 2);
-  await battleRound('2v2', '2v2', { [host.uid]: 't0', [G[0].uid]: 't0', [G[1].uid]: 't1', [G[2].uid]: 't1' }, 0, ['tablet', 'desktop']);
+  await battleRound('2v2', '2v2', { [host.uid]: 't0', [G[0].uid]: 't0', [G[1].uid]: 't1', [G[2].uid]: 't1' }, 0, ['iPhone', 'compact Android', 'small phone', 'tablet', 'desktop']);
 
   /* ── 5 and 6 people + 3v3 ── */
   ok(await invite(G[3]), 'a fourth co-host joins');
