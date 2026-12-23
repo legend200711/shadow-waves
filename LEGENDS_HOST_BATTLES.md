@@ -235,7 +235,7 @@ change the score. Making gifts count as battle points would be a deliberate chan
 | `legends/css/legends.css` | the counters (midnight badges, gold trophy, neon green streak with a small flame flicker, a bump on change, numbers only on smaller boxes, still in low-motion mode) and the preparation card's record lines |
 | `sw.js` | cache version `snw-v2026.12.23-records`, so installed apps pick up the new code |
 | `legends/tests/e2e-host-battle.cjs` | checks both stored records and the corner counters after the series; best win streak on the Legend File |
-| `legends/tests/e2e-host-battle-long.cjs` | checks the counters on every layout and screen: in the box's top-left corner, inside it, clear of its name and buttons, whole (the existing head and shoulders check covers them too) |
+| `legends/tests/e2e-host-battle-long.cjs` | checks the counters on every layout and screen: in the box's top-left corner, inside it, clear of its name and buttons, whole (the existing head and shoulders check covers them too); measures a box once a tap's "+N" has faded |
 | `LEGENDS_HOST_BATTLES.md`, `LEGENDS_PLAN.md` | documented |
 
 **Database**
@@ -279,6 +279,36 @@ change the score. Making gifts count as battle points would be a deliberate chan
 
 All runs used the Firebase emulators with the real rules, the local Worker and real browsers with
 camera feeds. Each scenario below was run with two separate host accounts.
+
+### Battle records and win streaks (this update)
+
+| # | Spec check | Where |
+|---|---|---|
+| 1 | A win adds a win and extends the streak | `e2e-battle-records` (battles 1–3, 5) |
+| 2 | A loss adds a loss and puts the streak back to 0, keeping the best | `e2e-battle-records` (battle 4) |
+| 3 | A draw adds a draw and leaves the streak | `e2e-battle-records` (battle 6) |
+| 4 | Best streak kept after a loss | `e2e-battle-records`, Legend File |
+| 5 | Counted exactly once, both phones finishing at the same moment | `e2e-battle-records` (3 times each) |
+| 6 | A host offline when it ends: the other phone finishes it, counted once | `e2e-battle-records` |
+| 7 | Both hosts reloading on the results, both offline mid-battle | `e2e-battle-records` |
+| 8 | Forged writes refused (a record alone, a finish without records, wrong winner, extra wins, skipped or changed record, extra field, someone else, two writes at once, replays, deleting) | `e2e-battle-records` |
+| 9 | Corner counters on both hosts' boxes on all four phones, only the changed numbers bumping | `e2e-battle-records` |
+| 10 | The counters on six screen sizes, off heads and shoulders, clear of names and buttons | `e2e-battle-records`, `e2e-host-battle-long` (every layout) |
+| 11 | The counters drawn in the host's live recording | `e2e-battle-records` (all six battles) |
+| 12 | Legend File figures from the stored record, also after a reload | `e2e-battle-records`, `e2e-host-battle` |
+| 13 | Both lives live and co-hosting after every battle | `e2e-battle-records` |
+| 14 | The new app finishing duels under the rules from before the records (deploy before publishing) | a one-off check, not in the repository (below) |
+| 15 | Everything from before still working | the whole regression |
+
+**Results on the final code:**
+
+* **`e2e-battle-records.cjs`:** 140 passed, 0 failed. In all six battles the host's live recording drew both hosts' counters with the right numbers.
+* **`e2e-host-battle.cjs`:** 70 passed, 0 failed.
+* **`e2e-host-battle-long.cjs`:** 87 passed, 0 failed, on a re-run after one check was fixed. In the whole regression one check had failed: a "+5" from a tap was still floating over a box (it stays a second) when the box was measured. The check now waits for it to fade. Nothing in the app changed.
+* **The rules from before the records** (a separate emulator project, 12 checks, 0 failures): the new app finished a won battle and a draw without errors and without records. Finishing again changed nothing. No counters appeared, and the Battles tab fell back to the figures worked out from the battles.
+* **The whole regression:** all 31 suites, 2,157 checks: 2,156 passed and that one check failed, then passed on the re-run. The auth smoke test reported no errors.
+
+### Host vs Host battle system (previous update)
 
 | # | Scenario | Where |
 |---|---|---|

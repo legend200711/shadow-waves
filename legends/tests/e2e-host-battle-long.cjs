@@ -179,6 +179,9 @@ async function fiveMinutes() {
   const look = async (x, who, key, label, size, lead) => {
     await x.page.setViewportSize(size);
     await wait(500);
+    // A "+N" from a tap floats over the box for a second: measure once it has gone, so the
+    // check only sees what stays on the picture.
+    await until(() => x.page.evaluate(() => !document.querySelector('.stage .score-pop')), 3000, 100);
     const f = await frames(x.page);
     const z = await x.page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.stage .tile-live')].map(t => [t.dataset.seat, +getComputedStyle(t).zIndex || 0])));
     const pip = key.startsWith('pip');
