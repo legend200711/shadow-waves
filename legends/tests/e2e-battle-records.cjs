@@ -190,15 +190,25 @@ const commit = (x, writes) => x.page.evaluate(async writes => {
     if (odd.length) console.log(`   (a counter in a box with no size: ${odd.join(' | ')})`);
     ok(readOk, `${tag} every counter reads right (words where the box has room: ${seen ? [...new Set(seen.flatMap(c => [H1.uid, H2.uid].map(u => `${c[u].box}${c[u].labels ? ' words' : ' numbers'}`)))].join(', ') : '?'}), is read out in full, and lights its flame only on a live streak`);
     // Host 1's live is being recorded (a replay): the recorder draws both counters (their badges and numbers).
-    const drawn = await H1.page.evaluate(async () => {
-      const R = await import('/legends/js/services/replay-recorder.js');
-      const comp = R.activeSession()?.recorder?.comp; if (!comp) return null;
-      comp.layout();
-      const { boxes } = comp.items, chips = boxes.filter(b => b.fill === 'rgba(3,9,24,.8)');
-      const inChip = b => chips.some(c => b !== c && b.rect.x >= c.rect.x - 0.5 && b.rect.y >= c.rect.y - 0.5 && b.rect.x + b.rect.w <= c.rect.x + c.rect.w + 0.5 && b.rect.y + b.rect.h <= c.rect.y + c.rect.h + 0.5);
-      return { chips: chips.length, texts: boxes.filter(b => b.text && inChip(b)).map(b => b.text) };
-    });
     const want = [after[H1.uid].wins, after[H1.uid].streak, after[H2.uid].wins, after[H2.uid].streak].map(String).sort().join();
+    const drawn = await H1.page.evaluate(async want => {
+      const R = await import('/legends/js/services/replay-recorder.js');
+      let last = null;
+      // What the recorder would draw now (the boxes can be mid-redraw for a frame: a few tries, 4 s at most).
+      for (let i = 0; i < 20; i++) {
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const comp = R.activeSession()?.recorder?.comp;
+        if (comp) {
+          comp.layout();
+          const { boxes } = comp.items, chips = boxes.filter(b => b.fill === 'rgba(3,9,24,.8)');
+          const inChip = b => chips.some(c => b !== c && b.rect.x >= c.rect.x - 0.5 && b.rect.y >= c.rect.y - 0.5 && b.rect.x + b.rect.w <= c.rect.x + c.rect.w + 0.5 && b.rect.y + b.rect.h <= c.rect.y + c.rect.h + 0.5);
+          last = { chips: chips.length, texts: boxes.filter(b => b.text && inChip(b)).map(b => b.text) };
+          if (last.chips === 4 && last.texts.filter(t => /^\d+$/.test(t)).sort().join() === want) break;
+        }
+        await new Promise(r => setTimeout(r, 200));
+      }
+      return last;
+    }, want);
     ok(!!drawn && drawn.chips === 4 && drawn.texts.filter(t => /^\d+$/.test(t)).sort().join() === want, `${tag} host 1's live recording draws both counters (${drawn ? `${drawn.chips} badges: ${drawn.texts.join(' ')}` : 'not recording'})`);
     const changed = [];
     for (const u of [H1.uid, H2.uid]) { if (after[u].wins !== before[u].wins) changed.push(`${u}:wins:${after[u].wins}`); if (after[u].streak !== before[u].streak) changed.push(`${u}:streak:${after[u].streak}`); }

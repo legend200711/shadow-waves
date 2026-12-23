@@ -241,7 +241,7 @@ change the score. Making gifts count as battle points would be a deliberate chan
 **Database**
 
 * **New collection `battleStats/{uid}`:** one document per host, made by the first battle they finish (fields above).
-* **Rules (`firestore-wave.rules`):** the `battleStats` match, the helpers `duelRecordsOk`, `battleRecordOk` and `recordStepOk`, and the duel finish now needs both records. **They have to be published** (Firebase console → Firestore → Rules, or `firebase deploy --only firestore:rules`). Until then duels finish as before, no records are kept, and the counters don't appear (the Battles tab shows the figures worked out from the latest battles, as before).
+* **Rules (`firestore-wave.rules`):** the `battleStats` match, the helpers `duelRecordsOk`, `battleRecordOk` and `recordStepOk`, and the duel finish now needs both records. **They have to be published** (Firebase console → Firestore → Rules, or `firebase deploy --only firestore:rules`), once the site with this update is live: the new app finishes duels under the old rules too, but the old app can't under the new ones. Until then duels finish as before, no records are kept, and the counters don't appear (the Battles tab shows the figures worked out from the latest battles, as before).
 * No new indexes or settings, and no Worker or Firebase configuration changes.
 
 ### Host vs Host battle system (previous update)
