@@ -148,7 +148,8 @@ export async function render(root, { params, query }) {
      final score and date (from the stored battles, services/battles.js), and stage battles' record. */
   async function loadBattles(myGen) {
     try {
-      const { list, record, stats: st, hvh } = await Battles.battleHistory(uid);
+      const [{ list, record, stats: st, hvh }, hvg] = await Promise.all([Battles.battleHistory(uid),
+        Battles.getModeRecord(uid, 'guests').catch(e => { console.warn('[battle] guests record', e.code || e); return null; })]);
       if (myGen !== loadGen) return;
       const stats = st || { total: list.length, ...record, winPct: list.length ? Math.round((record.wins / list.length) * 100) : 0, longestStreak: 0, currentStreak: 0, opponents: [] };
       // The figures: the Legend's Host vs Host record as stored (battleStats: every battle counted
@@ -164,6 +165,7 @@ export async function render(root, { params, query }) {
           h(`span.pill${res === 'WIN' ? '.pill-blue' : '.pill-dark'}`, res));
       });
       const card = (k, v, label) => h('div.stat-card', { 'data-stat': k }, h('b', v), h('span', label));
+      const gcard = (k, v, label) => h('div.stat-card', { 'data-gstat': k }, h('b', v), h('span', label));
       const opps = (stats.opponents || []).map(o => h('div.list-item', { onclick: () => navigate(`/legend/${o.uid}`), 'data-opponent': o.uid }, avatar({ displayName: o.name, avatar: o.avatar }, 'sm'),
         h('div.meta', h('div.name.truncate', o.name), h('div.sub', `${o.battles} ${o.battles === 1 ? 'battle' : 'battles'} · ${o.wins}–${o.losses}${o.draws ? `–${o.draws}` : ''}`))));
       mount(content,
@@ -178,6 +180,17 @@ export async function render(root, { params, query }) {
           card('currentStreak', fmtNum(rec.streak), 'Current win streak')),
         // Duels finished before the records began (or by an app without them) are listed below but not counted.
         hvh && stats.duels > hvh.total ? h('p.tiny.muted', { style: { margin: '-4px 0 10px' }, 'data-record-note': '1' }, 'Host vs Host battles from before the record began are listed below but not counted here.') : null,
+        // Host vs Guests: battles on a live's stage, everyone on their own (stored: battleStats/{uid}/modes/guests).
+        // Counted only when this Legend battled: a host who only hosted gets nothing.
+        hvg?.total ? [h('div.section', h('div.label', 'Host vs Guests')),
+          h('div.stat-cards.battle-stats', { style: { marginBottom: '12px' }, 'data-guest-stats': '1' },
+            gcard('total', fmtNum(hvg.total), 'Battles'),
+            gcard('wins', fmtNum(hvg.wins), 'Wins'),
+            gcard('losses', fmtNum(hvg.losses), 'Losses'),
+            gcard('draws', fmtNum(hvg.draws), 'Draws'),
+            gcard('winPct', `${Math.round((hvg.wins / hvg.total) * 100)}%`, 'Win rate'),
+            gcard('bestStreak', fmtNum(hvg.best), 'Best win streak'),
+            gcard('currentStreak', fmtNum(hvg.streak), 'Current win streak'))] : null,
         opps.length ? [h('div.section', h('div.label', 'Most battled')), h('div.list', { 'data-opponents': '1', style: { marginBottom: '12px' } }, opps)] : null,
         rows.length ? [h('div.section', h('div.label', 'Recent battles')), h('div.list', rows)] : empty({ icon: 'battle', title: 'No battles yet', text: mine ? 'Go live and challenge another live Legend.' : '' }),
         // Stage battles (the people on one live's stage) have their own record, from the latest battles.

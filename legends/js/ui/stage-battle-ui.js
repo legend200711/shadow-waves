@@ -12,7 +12,13 @@
  * Only viewers' taps score (1 point a tap, teammates' taps added up); gifts never change a score.
  * People on stage who aren't battling are shown small along the bottom (the "bench").
  *
- * mountStageBattle(layer, opts) → { id, active, arrange(people), decorate(tile, uid), hud, destroy() }
+ * A Host vs Guests battle (services/guest-battle.js, mode 'guests') adds: the score bar ranks
+ * every competitor with their photo, name, taps and gifts received; each competitor's box shows
+ * their place, and their Host vs Guests record where there is room; competitors the host took
+ * out go to the bench; the results show each one's result and record, with Battle again (the
+ * same guests invited again), New battle and Just hang out for the host.
+ *
+ * mountStageBattle(layer, opts) → { id, active, guests, arrange(people, { layout }), decorate(tile, person), competing(uid), giftEvent(msg), hud, destroy() }
  */
 import { h, raw, mount } from '../core/dom.js';
 import { icon } from './icons.js';
@@ -22,14 +28,22 @@ import { confirmSheet } from './sheet.js';
 import { fmtNum, fmtTimer } from '../core/format.js';
 import { burst } from './flame.js';
 import * as S from '../services/battle-session.js';
+import * as GB from '../services/guest-battle.js';
+import { watchModeRecord } from '../services/battles.js';
 
 /* A tap total, marked with the Flame (the tap button's icon). */
 const tapsNum = (n, size = 12) => [raw(icon('flame', size)), fmtNum(n || 0)];
 const tapsText = n => `${fmtNum(n || 0)} ${n === 1 ? 'tap' : 'taps'}`;
+const giftsText = n => `${fmtNum(n || 0)} ${n === 1 ? 'gift' : 'gifts'}`;
+/* The replay recorder (media/stage-recorder.js) draws a photo as a coloured circle. */
+const recPhoto = el => { Object.assign((el.querySelector?.('.av') || el).dataset, { rec: '', recFill: '#1a3a6e' }); return el; };
 
-export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift, onRematch }) {
+export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift, onRematch, onNewBattle, onLead }) {
   let st = { battle: null, phase: 'none', standings: { teams: [], ranked: [] } };
-  let lastPoints = {}, overlayKind = null, destroyed = false, hudKey = '';
+  let lastPoints = {}, overlayKind = null, destroyed = false, hudKey = '', boardKey = '';
+  // Host vs Guests: gifts each competitor received (from the live's gift lines), their records, who leads.
+  const gifts = new Map(), seenGifts = new Set(), records = new Map(), recUnsubs = new Map();
+  let giftsLoaded = false, lead = null, removedKey = '';
   const hud = h('div.sb-hud', { 'data-stage-battle': battleId, 'data-rec': 'bg', 'data-rec-fill': 'rgba(2,6,18,.72)' });
   // One button for the whole battle: the bar is redrawn as the scores and the timer change, and a
   // tap must not land on a button that was replaced between finger down and finger up.
@@ -37,11 +51,15 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
   const overlay = h('div.sb-overlay');
   mount(layer, hud, overlay);
 
-  const session = new S.BattleSession({ battleId, isHost, onChange: s => {
+  const guestMode = () => GB.isGuestBattle(st.battle);
+  const session = new S.BattleSession({ battleId, isHost, me, onChange: s => {
     const was = ctl.active;
     st = s;
+    if (guestMode()) followGuests();
     paintHud(); paintOverlay(); popPoints();
-    if (ctl.active !== was || s.phase !== ctl._phase) { ctl._phase = s.phase; onChange?.(); }
+    // Someone taken out moves to the bench: the stage is arranged again.
+    const rk = (s.battle?.removed || []).join();
+    if (ctl.active !== was || s.phase !== ctl._phase || rk !== removedKey) { ctl._phase = s.phase; removedKey = rk; onChange?.(); }
   } });
 
   const ctl = {
@@ -49,13 +67,28 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
     get active() { return session.active; },
     get battle() { return st.battle; },
     get phase() { return st.phase; },
-    /** Battling people first (grouped by team), then the bench. */
-    arrange(people) {
+    /** A Host vs Guests battle. */
+    get guests() { return guestMode(); },
+    /** Whoever leads a Host vs Guests battle now (Leader big puts them first). */
+    get lead() { return lead; },
+    /** Still battling in it: in, not taken out, and it hasn't ended. */
+    competing(uid) {
+      const b = st.battle;
+      return !!b?.teamOf?.[uid] && !(b.removed || []).includes(uid) && ['countdown', 'live'].includes(st.phase);
+    },
+    /** Battling people first (grouped by team), then the bench. layout: a Host vs Guests layout key. */
+    arrange(people, { layout = 'auto' } = {}) {
       const b = st.battle;
       if (!b) return { main: people, bench: [] };
-      const inB = people.filter(p => b.teamOf?.[p.uid]);
-      const bench = people.filter(p => !b.teamOf?.[p.uid]);
-      if (b.format === 'ffa' || !inB.length) return { main: inB.length ? inB : people, bench: inB.length ? bench : [] };
+      const out = new Set(b.removed || []);
+      const inB = people.filter(p => b.teamOf?.[p.uid] && !out.has(p.uid));
+      const bench = people.filter(p => !b.teamOf?.[p.uid] || out.has(p.uid));
+      if (b.format === 'ffa' || !inB.length) {
+        let main = inB.length ? inB : people;
+        // Leader big: whoever leads first (the big box), the others in their stage order.
+        if (guestMode() && layout === 'leader' && lead) main = [...main.filter(p => p.uid === lead), ...main.filter(p => p.uid !== lead)];
+        return { main, bench: inB.length ? bench : [] };
+      }
       // Grouped by team; the stage puts one team per column or per row (ui/stage-layout.js).
       const main = [], sizes = [];
       st.standings.teams.forEach(t => { const m = inB.filter(p => b.teamOf[p.uid] === t.key); if (m.length) { main.push(...m); sizes.push(m.length); } });
@@ -64,11 +97,12 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
     /** Team colour, points and Flame / Gift buttons on a battling person's tile. */
     decorate(tile, person) {
       const b = st.battle; const team = b?.teamOf?.[person.uid];
-      if (!team) { tile.classList.add('sb-bench'); return; }
+      if (!team || (b.removed || []).includes(person.uid)) { tile.classList.add('sb-bench'); if (team) tile.dataset.out = '1'; return; }
       const i = S.TEAM_KEYS.indexOf(team);
       tile.classList.add('sb-in'); tile.style.setProperty('--team', S.TEAM_COLORS[i]);
       tile.dataset.team = team;
-      tile.append(h('span.sb-pts', { 'data-points': person.uid, 'data-rec': '', 'data-rec-fill': S.TEAM_COLORS[i], title: 'Taps' }, tapsNum(b.points?.[person.uid], 11)));
+      tile.append(h('span.sb-pts', { 'data-points': person.uid, 'data-rec': '', 'data-rec-fill': S.TEAM_COLORS[i], title: guestMode() ? 'Place and taps' : 'Taps' }, ptsContent(person.uid)));
+      if (guestMode()) { const r = recordChip(person.uid); if (r) tile.append(r); }
       if (person.uid === me || !['countdown', 'live'].includes(st.phase)) return;
       tile.append(h('div.sb-actions',
         h('button.round-btn.lit.sb-flame', { 'aria-label': `Send flames to ${person.name}`, 'data-stage-flame': person.uid, onclick: e => {
@@ -79,8 +113,69 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
         } }, raw(icon('flame', 18))),
         h('button.round-btn.gold.sb-gift', { 'aria-label': `Send a gift to ${person.name}`, title: 'Gift', 'data-stage-gift': person.uid, onclick: () => onGift?.(person) }, raw(icon('gift', 16)))));
     },
+    /** A gift line just arrived in this live (live-room's chat): a Host vs Guests battle counts it and pops it on the box. Gifts never score. */
+    giftEvent(m) {
+      if (!guestMode() || !GB.giftCounts(st.battle, m)) return;
+      addGift(m);
+      const tile = document.querySelector(`.stage [data-seat="${m.toUid}"]`);
+      if (!tile || st.phase === 'ended') return;
+      const pop = h('div.gift-pop', { 'data-gift-pop': m.toUid }, raw(icon('gift', 13)), h('span.truncate', `${m.giftName || 'a gift'} · ${m.name || 'A Legend'}`));
+      tile.appendChild(pop); setTimeout(() => pop.remove(), 2600);
+    },
     destroy,
   };
+
+  /* ── Host vs Guests: places, gifts, records, the leader ── */
+  /** Each competitor's place (1 = the top; a shared score shares the place). */
+  function places() {
+    const out = new Map(), ranked = st.standings.ranked;
+    ranked.forEach(t => out.set(t.members[0], 1 + ranked.filter(x => x.score > t.score).length));
+    return out;
+  }
+  function ptsContent(uid) {
+    if (!guestMode()) return tapsNum(st.battle?.points?.[uid], 11);
+    const place = places().get(uid);
+    return [place ? h('b.sb-place', { 'data-place': String(place), 'data-rec': '' }, `#${place}`) : null, ...tapsNum(st.battle?.points?.[uid], 11)];
+  }
+  function followGuests() {
+    const b = st.battle;
+    // Records: watched for everyone in it (each one changes in the write that ends the battle).
+    for (const uid of b.participants || []) if (!recUnsubs.has(uid)) {
+      recUnsubs.set(uid, watchModeRecord(uid, 'guests', r => {
+        if (destroyed) return;
+        records.set(uid, r);
+        document.querySelectorAll(`.stage [data-seat="${uid}"] .gb-rec`).forEach(el => { const n = recordChip(uid); if (n) el.replaceWith(n); });
+        paintBoard();
+      }));
+    }
+    // Gifts so far, once (a phone that opens the battle after it started); new ones come from the chat.
+    if (!giftsLoaded && b.startsAt && b.status !== 'invited') {
+      giftsLoaded = true;
+      GB.battleGiftLines(b).then(lines => { lines.forEach(addGift); }).catch(e => console.warn('[guest battle] gifts', e.code || e));
+    }
+    // Who leads (a tie keeps the one who led).
+    const ranked = st.standings.ranked;
+    const top = ranked[0]?.score;
+    const tied = ranked.filter(t => t.score === top).map(t => t.members[0]);
+    const next = !tied.length ? null : tied.includes(lead) ? lead : tied[0];
+    if (next !== lead) { lead = next; onLead?.(); }
+  }
+  function addGift(m) {
+    if (seenGifts.has(m.id)) return;
+    seenGifts.add(m.id);
+    const g = gifts.get(m.toUid) || { n: 0, coins: 0 };
+    g.n += 1; g.coins += typeof m.coins === 'number' ? m.coins : 0;
+    gifts.set(m.toUid, g);
+    paintHud(); paintBoard();
+  }
+  /** A competitor's Host vs Guests record on their box (shown where the box has room for it). */
+  function recordChip(uid) {
+    const r = records.get(uid);
+    if (!r) return null;
+    return h('span.gb-rec', { 'data-guest-record': uid, 'data-wins': String(r.wins), 'data-streak': String(r.streak), 'data-rec': 'box', 'data-rec-fill': 'rgba(3,9,24,.8)',
+      title: `Host vs Guests: ${fmtNum(r.wins)} ${r.wins === 1 ? 'win' : 'wins'}, win streak ${fmtNum(r.streak)}` },
+      raw(icon('trophy', 11)), h('b', { 'data-rec': '' }, fmtNum(r.wins)), h('i.gb-dot'), raw(icon('bolt', 11)), h('b', { 'data-rec': '' }, fmtNum(r.streak)));
+  }
 
   /* ── Score bar ── */
   function paintHud() {
@@ -91,13 +186,28 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
     const timerText = st.phase === 'countdown' ? fmtTimer(b.durationSec) : st.phase === 'live' ? fmtTimer(st.left) : st.phase === 'ended' ? 'FINAL' : '00:00';
     const hot = st.phase === 'live' && st.left <= 10;
     const end = ['countdown', 'live'].includes(st.phase) ? endBtn : null;
-    const fmt = S.FORMATS[b.format]?.label || '';
+    const guestsOn = guestMode();
+    const fmt = guestsOn ? 'Host vs Guests' : S.FORMATS[b.format]?.label || '';
     // The session reports 4 times a second: redraw only when something shown has changed.
-    const key = JSON.stringify([timerText, hot, !!end, fmt, ffa, teams.map(t => [t.key, t.score, t.label, t.color]), ranked.map(t => [t.key, t.score, t.label, t.color])]);
+    const key = JSON.stringify([timerText, hot, !!end, fmt, ffa, teams.map(t => [t.key, t.score, t.label, t.color]), ranked.map(t => [t.key, t.score, t.label, t.color]),
+      guestsOn ? ranked.map(t => gifts.get(t.members[0])?.n || 0) : 0]);
     if (key === hudKey) return;
     hudKey = key;
     const timer = h(`span.sb-timer${hot ? '.hot' : ''}`, { 'data-battle-timer': '1', 'data-rec': '' }, timerText);
-    if (!ffa && teams.length === 2) {
+    if (guestsOn) {
+      const place = places();
+      mount(hud,
+        h('div.sb-meta', h('span.sb-fmt', { 'data-rec': '' }, `${fmt} · ${ranked.length}`), h('div.row.gap-sm', timer, end)),
+        h('div.gb-board', { 'data-guest-board': '1' }, ranked.map(t => {
+          const u = t.members[0], g = gifts.get(u)?.n || 0, name = b.names?.[u] || 'Legend';
+          return h('div.gb-chip', { style: { borderColor: t.color }, 'data-team-score': t.key, 'data-competitor': u, 'data-place': String(place.get(u)), 'data-rec': 'box', 'data-rec-fill': 'rgba(0,0,0,.55)' },
+            h('b.gb-place', { 'data-rec': '' }, String(place.get(u))),
+            recPhoto(avatar({ displayName: name, avatar: b.avatars?.[u] || '' }, 'xs')),
+            h('span.truncate.gb-name', { 'data-rec': '' }, u === b.room ? `${name} (host)` : name),
+            h('span.sb-n', { style: { color: t.color }, 'data-taps': String(t.score), 'data-rec': '', title: tapsText(t.score) }, tapsNum(t.score, 11)),
+            h('span.gb-gifts', { 'data-gifts': String(g), 'data-rec': '', title: giftsText(g) }, raw(icon('gift', 11)), fmtNum(g)));
+        })));
+    } else if (!ffa && teams.length === 2) {
       const [A, B] = teams, total = A.score + B.score, pct = total ? Math.max(10, Math.min(90, (A.score / total) * 100)) : 50;
       mount(hud,
         h('div.sb-bar', { title: 'Team taps' }, h('div.sb-a', { style: { flexGrow: String(pct), background: A.color }, 'data-team-score': A.key, 'data-rec': '', 'data-rec-fill': A.color }, tapsNum(A.score)),
@@ -118,11 +228,13 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
       if (before != null && v > before) bump(uid, v - before, true);
     }
     lastPoints = { ...p };
+    // Places move when anyone's taps do: every competitor's corner follows.
+    if (guestMode()) document.querySelectorAll('.stage .tile-live.sb-in .sb-pts[data-points]').forEach(el => mount(el, ptsContent(el.dataset.points)));
   }
   function bump(uid, n, fromServer) {
     const tile = document.querySelector(`.stage [data-seat="${uid}"]`);
     if (!tile) return;
-    if (fromServer) { const pts = tile.querySelector('.sb-pts'); if (pts) mount(pts, tapsNum(st.battle.points[uid], 11)); }
+    if (fromServer) { const pts = tile.querySelector('.sb-pts'); if (pts) mount(pts, ptsContent(uid)); }
     if (!fromServer) return; // the tap itself shows a burst; the number moves when the server counts it
     const pop = h('div.score-pop', { style: { left: `${30 + Math.random() * 40}%`, top: '40%', color: tile.style.getPropertyValue('--team') || '#fff' } }, `+${fmtNum(n)}`);
     tile.appendChild(pop); setTimeout(() => pop.remove(), 1000);
@@ -136,7 +248,7 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
       const span = overlay.querySelector('.countdown span'), text = String(st.countdown);
       if (span.textContent !== text) { span.textContent = text; span.style.animation = 'none'; void span.offsetWidth; span.style.animation = ''; }
     } else if (kind === 'results') {
-      if (overlayKind !== 'results') mount(overlay, results());
+      if (overlayKind !== 'results') { boardKey = ''; mount(overlay, guestMode() ? guestResults() : results()); paintBoard(); }
     } else if (overlayKind) mount(overlay);
     overlayKind = kind;
   }
@@ -161,7 +273,68 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
         h('button.btn', { 'data-hang-out': '1', 'data-close-battle': '1', onclick: e => choose(e, () => S.closeStageBattle(b.room)) }, 'Just hang out'))
         : h('div.tiny.muted', 'Battle over. Everyone stays on stage while the host decides what\'s next.'));
   }
-  /* Both buttons lock while one choice is being saved; a failed choice unlocks them. */
+  /* Host vs Guests results: the winner (or the competitors sharing the top), every competitor's
+     place, taps, gifts, result and record, and anyone taken out. The table follows the records
+     and late gift lines; the buttons stay put. */
+  const board = h('div.sb-final.gb-final', { 'data-guest-final': '1' });
+  function guestResults() {
+    const b = st.battle, { ranked } = st.standings;
+    const w = b.winner || S.winnerOf(b.scores), draw = w === 'draw';
+    const top = ranked[0]?.score ?? 0;
+    const winners = (draw ? ranked.filter(t => t.score === top) : ranked.filter(t => t.key === w)).map(t => t.members[0]);
+    const person = u => ({ uid: u, displayName: b.names?.[u] || 'Legend', avatar: b.avatars?.[u] || '' });
+    return h('div.sb-results.gb-results', { 'data-winner': draw ? 'draw' : w, 'data-stage-results': '1', 'data-guest-results': '1' },
+      h('div.w-crown', raw(icon('crown', 38))),
+      h('h2', draw ? 'DRAW' : 'WINNER'),
+      h('div.col.gap-sm', { style: { alignItems: 'center' } },
+        h('div.row.gap-sm', winners.map(u => avatar(person(u), winners.length > 1 ? 'md' : 'lg', { ring: true }))),
+        h('b', { 'data-winner-names': '1' }, draw ? `${winners.map(u => person(u).displayName).join(' & ')} share the top` : person(winners[0]).displayName)),
+      board,
+      isHost ? h('div.sb-next.gb-next', { 'data-post-battle': '1' },
+        h('button.btn.btn-primary', { 'data-rematch': '1', onclick: e => choose(e, () => onRematch?.(b)) }, raw(icon('battle', 18)), 'Battle again'),
+        h('button.btn', { 'data-new-battle': '1', onclick: e => choose(e, () => onNewBattle?.(b)) }, raw(icon('userPlus', 16)), 'New battle'),
+        h('button.btn', { 'data-hang-out': '1', 'data-close-battle': '1', onclick: e => choose(e, () => S.closeStageBattle(b.room)) }, 'Just hang out'),
+        h('div.tiny.muted.gb-next-note', 'Battle again invites the same guests; each one answers again.'))
+        : h('div.tiny.muted', 'Battle over. Everyone stays on stage while the host decides what\'s next.'));
+  }
+  function paintBoard() {
+    const b = st.battle;
+    if (!b || overlayKind !== 'results' || !guestMode() || !board.isConnected) return;
+    const { ranked } = st.standings;
+    const w = b.winner || S.winnerOf(b.scores), draw = w === 'draw', top = ranked[0]?.score ?? 0;
+    const place = places(), out = (b.removed || []).filter(u => b.teamOf?.[u]);
+    const rows = ranked.map(t => {
+      const u = t.members[0];
+      const result = t.key === w ? 'win' : draw && t.score === top ? 'draw' : 'loss';
+      return { u, t, result };
+    });
+    const key = JSON.stringify([rows.map(r => [r.u, r.t.score, r.result]), out, [...records].map(([u, r]) => [u, r?.wins, r?.streak, r?.best, r?.lastBattle]), [...gifts].map(([u, g]) => [u, g.n])]);
+    if (key === boardKey) return;
+    boardKey = key;
+    const recLine = (u, result) => {
+      const r = records.get(u);
+      // The record shows once this battle is in it (its write is the one that ended the battle).
+      if (!r || r.lastBattle !== b.id) return h('span.tiny.muted', { 'data-record-line': u }, '…');
+      // Their Host vs Guests record: wins–losses(–draws), the win streak now and their best ever.
+      const streak = r.streak > 0 ? ` · ${fmtNum(r.streak)} win streak` : '';
+      return h('span.tiny.gb-recline', { 'data-record-line': u, 'data-wins': String(r.wins), 'data-losses': String(r.losses), 'data-draws': String(r.draws), 'data-streak': String(r.streak), 'data-best': String(r.best),
+        title: `${fmtNum(r.wins)} ${r.wins === 1 ? 'win' : 'wins'}, ${fmtNum(r.losses)} ${r.losses === 1 ? 'loss' : 'losses'}, ${fmtNum(r.draws)} ${r.draws === 1 ? 'draw' : 'draws'} · best win streak ${fmtNum(r.best)}` },
+        `Record ${fmtNum(r.wins)}–${fmtNum(r.losses)}${r.draws ? `–${fmtNum(r.draws)}` : ''}${streak}${r.best > r.streak ? ` · best ${fmtNum(r.best)}` : result === 'win' && r.best === r.streak && r.streak > 1 ? ' · best ever' : ''}`);
+    };
+    mount(board,
+      ...rows.map(({ u, t, result }) => h(`div.sb-final-row.gb-row.gb-${result}`, { 'data-final': t.key, 'data-competitor': u, 'data-result': result },
+        h('span.sb-rank', String(place.get(u))), recPhoto(avatar({ displayName: b.names?.[u] || 'Legend', avatar: b.avatars?.[u] || '' }, 'sm')),
+        h('div.grow.gb-who', h('div.truncate', { style: { fontWeight: 800 } }, b.names?.[u] || 'Legend', u === b.room ? h('span.tiny.muted', ' · host') : null), recLine(u, result)),
+        h('div.gb-nums', h('b', { 'data-final-taps': String(t.score) }, tapsText(t.score)), h('span.tiny.muted', { 'data-final-gifts': String(gifts.get(u)?.n || 0) }, giftsText(gifts.get(u)?.n || 0))),
+        h(`span.gb-badge.gb-${result}`, result === 'win' ? 'WIN' : result === 'draw' ? 'DRAW' : 'LOSS'))),
+      ...out.map(u => h('div.sb-final-row.gb-row.gb-out', { 'data-competitor': u, 'data-result': 'out' },
+        h('span.sb-rank', '–'), recPhoto(avatar({ displayName: b.names?.[u] || 'Legend', avatar: b.avatars?.[u] || '' }, 'sm')),
+        h('div.grow.gb-who', h('div.truncate', { style: { fontWeight: 800 } }, b.names?.[u] || 'Legend'), h('span.tiny.muted', 'Taken out: no result')),
+        h('div.gb-nums', h('b', tapsText(b.points?.[u] || 0)), h('span.tiny.muted', giftsText(gifts.get(u)?.n || 0))),
+        h('span.gb-badge.gb-out', 'OUT'))),
+      b.hostPlays ? null : h('div.tiny.muted.gb-host-note', { 'data-host-spectated': '1' }, `${b.names?.[b.room] || 'The host'} hosted this battle: no result for the host.`));
+  }
+  /* The buttons lock while one choice is being saved; a failed choice unlocks them. */
   async function choose(e, run) {
     const btns = [...e.currentTarget.parentNode.querySelectorAll('button')];
     btns.forEach(x => { x.disabled = true; });
@@ -176,6 +349,7 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
   function destroy() {
     if (destroyed) return;
     destroyed = true; session.destroy(); hud.remove(); overlay.remove();
+    recUnsubs.forEach(f => f()); recUnsubs.clear();
   }
   return ctl;
 }
