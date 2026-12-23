@@ -31,6 +31,17 @@
  * (sent in batches, at most 25 a write, checked by the rules). Gifts never change a score:
  * they are still sent, paid, shown and recorded, but the gift endpoint doesn't touch battles.
  * The winner is the side with more taps.
+ *
+ *   battleStats/{uid}   each Legend's Host vs Host record (the corner counters on a battle, the
+ *                       Legend File's figures): wins, losses, draws, total, streak (the current
+ *                       run of wins), best (the longest run ever), lastBattle, lastAt, updatedAt
+ * Both hosts' records change in the same transaction that finishes the battle (finalizeBattle),
+ * and the rules accept nothing else: the battle can only go from active to ended once, so it
+ * counts exactly once, however many phones try to finish it, and with the winner the rules
+ * checked against the scores. A win adds a win and one to the streak; a loss adds a loss and
+ * puts the streak back to 0 (best never goes down); a draw adds a draw and leaves the streak as
+ * it was. A battle finished late, after a later one was counted, still counts, but the streak
+ * (which follows the battles in order) stays as it is.
  */
 import { db } from '../core/firebase.js';
 import {
@@ -46,6 +57,36 @@ import { serverNow, startClock } from '../core/clock.js';
 
 export { serverNow, startClock };
 export const battleRef = id => doc(db, COL.battles, id);
+export const recordRef = uid => doc(db, COL.battleStats, uid);
+/** A Legend's Host vs Host record, as stored (battleStats/{uid}); one that doesn't exist yet is all zeros. */
+export const EMPTY_RECORD = Object.freeze({ wins: 0, losses: 0, draws: 0, total: 0, streak: 0, best: 0, lastAt: 0 });
+const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+export function normRecord(d) {
+  const r = { ...EMPTY_RECORD };
+  for (const k of Object.keys(EMPTY_RECORD)) r[k] = num(d?.[k]);
+  return r;
+}
+/**
+ * The record after one more battle (b: { id, winner, endsAt }), exactly as the rules check it:
+ * win → wins + 1, streak + 1, best = the larger of best and streak; loss → losses + 1, streak 0;
+ * draw → draws + 1, streak unchanged. A battle ending before the latest one counted leaves both
+ * streaks as they are.
+ */
+export function nextRecord(old, uid, b) {
+  const o = normRecord(old);
+  const won = b.winner === uid, draw = b.winner === 'draw', lost = !won && !draw;
+  const inOrder = num(b.endsAt) > o.lastAt;
+  const streak = !inOrder ? o.streak : won ? o.streak + 1 : lost ? 0 : o.streak;
+  return {
+    wins: o.wins + (won ? 1 : 0), losses: o.losses + (lost ? 1 : 0), draws: o.draws + (draw ? 1 : 0), total: o.total + 1,
+    streak, best: Math.max(o.best, streak), lastBattle: b.id, lastAt: inOrder ? num(b.endsAt) : o.lastAt, updatedAt: serverTimestamp(),
+  };
+}
+/** A Legend's record, live (the corner counters on a battle). */
+export function watchRecord(uid, cb) {
+  return onSnapshot(recordRef(uid), s => cb(normRecord(s.exists() ? s.data() : null)), e => { console.warn('[battle] record', e.code); cb(null); });
+}
+export const getRecord = uid => getDoc(recordRef(uid)).then(s => normRecord(s.exists() ? s.data() : null));
 const roomRef = uid => doc(db, COL.liveRooms, uid);
 
 /** Host vs host battle lengths (seconds): 1, 3 or 5 minutes. */
@@ -203,11 +244,11 @@ export async function seriesRounds(b) {
   if (b.status === 'ended' && !list.some(x => x.id === b.id)) list.push(b);
   return list.filter(x => x.status === 'ended').sort((x, y) => (x.round || 1) - (y.round || 1) || (x.endsAt || 0) - (y.endsAt || 0));
 }
-/** A series in numbers: wins per host, draws, and the current run of consecutive wins. */
+/** A series in numbers: wins per host, draws, and the current run of consecutive wins (a draw neither adds to it nor ends it). */
 export function seriesSummary(rounds) {
   const wins = {}; let draws = 0, streak = { uid: null, n: 0 };
   for (const r of rounds) {
-    if (!r.winner || r.winner === 'draw') { draws++; streak = { uid: null, n: 0 }; continue; }
+    if (!r.winner || r.winner === 'draw') { draws++; continue; }
     wins[r.winner] = (wins[r.winner] || 0) + 1;
     streak = streak.uid === r.winner ? { uid: r.winner, n: streak.n + 1 } : { uid: r.winner, n: 1 };
   }
@@ -257,47 +298,69 @@ function flushDuelTaps() {
   if ((pend.A || pend.B) && !t) t = setTimeout(flushDuelTaps, 900);
 }
 
-/** Either host finalises once time is up (and the last taps are in). The winner: more taps. Idempotent. */
+/**
+ * Either host finalises once time is up (and the last taps are in). The winner: more taps.
+ * The battle ends and both hosts' records count it in one transaction (see battleStats above),
+ * so a second try, from either phone, at any time, finds it ended and changes nothing.
+ */
 export async function finalizeBattle(id) {
-  await runTransaction(db, async tx => {
+  const run = withRecords => runTransaction(db, async tx => {
     const s = await tx.get(battleRef(id));
     if (!s.exists()) return;
     const b = s.data();
-    if (b.status === 'ended' || b.status === 'cancelled') return;
+    // Ended (by the other phone), cancelled or not started; stage battles finish in battle-session.js.
+    if (b.status !== 'active' || b.kind === 'stage') return;
     const winner = b.scoreA === b.scoreB ? 'draw' : (b.scoreA > b.scoreB ? b.a : b.b);
+    const recs = withRecords ? await Promise.all([b.a, b.b].map(u => tx.get(recordRef(u)))) : null;
     tx.update(battleRef(id), { status: 'ended', winner, endedAt: serverTimestamp() });
+    if (recs) [b.a, b.b].forEach((u, i) => tx.set(recordRef(u), nextRecord(recs[i].exists() ? recs[i].data() : null, u, { id, winner, endsAt: b.endsAt })));
   });
+  try { await run(true); }
+  catch (e) {
+    if (e?.code !== 'permission-denied') throw e;
+    // Security rules from before battle records refuse them: the battle still finishes. (The
+    // rules that have them refuse a duel finished without them, so this can't skip a record.)
+    console.warn('[battle] battle records refused: finishing without them (security rules from before battleStats?)');
+    await run(false);
+  }
 }
 
-/** How many finished battles the statistics are worked out from (the most recent). */
-export const STATS_MAX = 500;
+/** How many of a Legend's latest finished battles the list and the most battled opponents come from. */
+export const HISTORY_MAX = 100;
 /**
- * A Legend's battles: the latest `max` for the list, plus their record and statistics worked
- * out from up to STATS_MAX finished battles (stored battle documents: nothing extra to keep in
- * step, and nobody can edit their own record).
+ * A Legend's battles: the latest `max` for the list, their record (wins, losses and draws of all
+ * kinds in the latest HISTORY_MAX) and statistics from them (opponents, stage battles), and
+ * `hvh`: their Host vs Host record as stored (battleStats/{uid}: kept exactly, for all time).
  */
 export async function battleHistory(uid, max = 30) {
   const mine = [collection(db, COL.battles), where('participants', 'array-contains', uid)];
   // Needs the battles (participants, status, endsAt) index; without it, read this Legend's battles and filter here.
-  const { docs } = await getDocsIndexed('Battle history',
-    query(...mine, where('status', '==', 'ended'), orderBy('endsAt', 'desc'), limit(STATS_MAX)), query(...mine, limit(STATS_MAX)), desc('endsAt', { missingFirst: false }));
+  const [{ docs }, hvh] = await Promise.all([
+    getDocsIndexed('Battle history', query(...mine, where('status', '==', 'ended'), orderBy('endsAt', 'desc'), limit(HISTORY_MAX)), query(...mine, limit(HISTORY_MAX)), desc('endsAt', { missingFirst: false })),
+    getRecord(uid).catch(e => { console.warn('[battle] record', e.code || e); return null; }),
+  ]);
   const all = docs.filter(d => d.get('status') === 'ended').map(d => withResult({ id: d.id, ...d.data() }, uid));
   const stats = battleStats(all);
-  return { list: all.slice(0, max), record: { wins: stats.wins, losses: stats.losses, draws: stats.draws }, stats };
+  return { list: all.slice(0, max), record: { wins: stats.wins, losses: stats.losses, draws: stats.draws }, stats, hvh };
 }
 /**
  * Statistics from battles (newest first, as battleHistory gives them): total, wins, losses,
- * draws, win rate (wins out of all battles, %), the longest and the current run of wins, and
- * the most battled opponents (host vs host) with the record against each.
+ * draws, win rate (wins out of all battles, %), the longest and the current run of wins (a draw
+ * neither adds to a run nor ends it), the most battled opponents (host vs host) with the record
+ * against each, and the same figures for stage battles alone.
  */
 export function battleStats(list) {
-  const s = { total: list.length, wins: 0, losses: 0, draws: 0, winPct: 0, longestStreak: 0, currentStreak: 0, opponents: [], capped: list.length >= STATS_MAX };
+  const s = { total: list.length, wins: 0, losses: 0, draws: 0, winPct: 0, longestStreak: 0, currentStreak: 0, opponents: [], capped: list.length >= HISTORY_MAX, duels: 0 };
   let run = 0;
   for (const b of [...list].reverse()) {
     if (b.result === 'WIN') { s.wins++; run++; s.longestStreak = Math.max(s.longestStreak, run); }
-    else { run = 0; if (b.result === 'DRAW') s.draws++; else s.losses++; }
+    else if (b.result === 'DRAW') s.draws++;
+    else { run = 0; s.losses++; }
   }
-  for (const b of list) { if (b.result !== 'WIN') break; s.currentStreak++; }
+  for (const b of list) { if (b.result === 'DRAW') continue; if (b.result !== 'WIN') break; s.currentStreak++; }
+  const stage = list.filter(b => b.kind === 'stage');
+  s.duels = list.length - stage.length;
+  s.stage = stage.reduce((r, b) => { r[b.result === 'WIN' ? 'wins' : b.result === 'DRAW' ? 'draws' : 'losses']++; return r; }, { total: stage.length, wins: 0, losses: 0, draws: 0 });
   s.winPct = s.total ? Math.round((s.wins / s.total) * 100) : 0;
   const opp = new Map();
   for (const b of list) {

@@ -244,18 +244,25 @@ const SKEW_CLOCK = skew => {
   ok(end3 && end3.winner === H1.uid, '9. round 3 finishes: host 1 wins again');
 
   /* ── 10. Series, consecutive wins, saved statistics ── */
+  // Each host's stored Host vs Host record (battleStats), and the corner counters on both hosts' phones.
+  const rec1 = await H.adminGet(`battleStats/${H1.uid}`), rec2 = await H.adminGet(`battleStats/${H2.uid}`);
+  ok(rec1 && rec1.total === 3 && rec1.wins === 2 && rec1.losses === 1 && rec1.streak === 2 && rec1.best === 2 && rec1.lastBattle === r3, `10. host 1's stored record: 3 battles, 2 wins, 1 loss, streak 2, best 2 (${JSON.stringify(rec1 && { ...rec1, updatedAt: undefined })})`);
+  ok(rec2 && rec2.total === 3 && rec2.wins === 1 && rec2.losses === 2 && rec2.streak === 0 && rec2.best === 1, `10. host 2's stored record: 3 battles, 1 win, 2 losses, streak 0, best 1`);
+  const corner = x => x.page.evaluate(uids => uids.map(u => { const r = document.querySelector(`.stage [data-duel-record="${u}"]`); return r ? `${r.querySelector('[data-record-wins]')?.dataset.recordWins}/${r.querySelector('[data-record-streak]')?.dataset.recordStreak}` : null; }), [H1.uid, H2.uid]);
+  const corners = await Promise.all([H1, H2].map(x => until(async () => { const c = await corner(x); return c.join() === '2/2,1/0' && c; }, 8000)));
+  ok(corners.every(Boolean), `10. both hosts' boxes show the records in the corner: host 1 2 wins / 2 streak, host 2 1 win / 0 (${JSON.stringify(await corner(H1))})`);
   const ser = await until(() => H1.page.evaluate(() => { const s = document.querySelector('[data-series]'); return s ? { score: s.dataset.series, streak: document.querySelector('[data-streak]')?.dataset.streak, rounds: document.querySelector('[data-rounds]')?.dataset.rounds } : null; }), 10000);
   ok(ser && ser.score === '2-1' && ser.streak === `${H1.uid}:2` && ser.rounds === '3', `10. host 1's results: series 2–1, 2 wins in a row, 3 rounds listed (${JSON.stringify(ser)})`);
   const ser2 = await until(() => H2.page.evaluate(() => document.querySelector('[data-series]')?.dataset.series), 10000);
   ok(ser2 === '1-2', `10. host 2 sees the same series from their side (${ser2})`);
   const statsOf = async x => {
-    return until(() => x.page.evaluate(() => { const g = document.querySelector('[data-battle-stats]'); if (!g) return null; const v = k => g.querySelector(`[data-stat="${k}"] b`)?.textContent; return { total: v('total'), wins: v('wins'), losses: v('losses'), draws: v('draws'), pct: v('winPct'), longest: v('longestStreak'), current: v('currentStreak'), opp: document.querySelector('[data-opponents] .sub')?.textContent }; }), 15000);
+    return until(() => x.page.evaluate(() => { const g = document.querySelector('[data-battle-stats]'); if (!g) return null; const v = k => g.querySelector(`[data-stat="${k}"] b`)?.textContent; return { total: v('total'), wins: v('wins'), losses: v('losses'), draws: v('draws'), pct: v('winPct'), longest: v('bestStreak'), current: v('currentStreak'), opp: document.querySelector('[data-opponents] .sub')?.textContent }; }), 15000);
   };
   // A viewer opens host 1's Legend File (hosts stay in their lives), Battles tab, then reloads it.
   const openStats = async (page, uid) => { await H.go(page, `/legend/${uid}`); await page.click('[data-tab="battles"]', { timeout: 15000 }); };
   await openStats(V1.page, H1.uid);
   const st1 = await statsOf(V1);
-  ok(st1 && st1.total === '3' && st1.wins === '2' && st1.losses === '1' && st1.pct === '67%' && st1.longest === '2' && st1.current === '2', `10. host 1's statistics: 3 battles, 2 wins, 1 loss, 67%, longest and current streak 2 (${JSON.stringify(st1)})`);
+  ok(st1 && st1.total === '3' && st1.wins === '2' && st1.losses === '1' && st1.pct === '67%' && st1.longest === '2' && st1.current === '2', `10. host 1's statistics: 3 battles, 2 wins, 1 loss, 67%, best and current streak 2 (${JSON.stringify(st1)})`);
   ok(st1 && /3 battles · 2–1/.test(st1.opp || ''), `10. most battled: host 2, 3 battles 2–1 ("${st1?.opp}")`);
   await V1.page.reload(); await V1.page.click('[data-tab="battles"]', { timeout: 20000 });
   const st1b = await statsOf(V1);

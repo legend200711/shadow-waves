@@ -432,6 +432,9 @@ function sizeClass(t, r) {
   t.classList.toggle('tl-wide', r.width >= r.height);
   t.classList.toggle('tl-narrow', r.width < 170);
   t.classList.toggle('tl-slim', r.width < 72);
+  // Room for words beside a badge's number in a top corner and still clear of the face (a battle's
+  // win counters, battle-ui.js): elsewhere the numbers stand by their icons.
+  t.classList.toggle('tl-roomy', r.width >= 300 && r.height >= 190);
   // A battle's Flame and Gift buttons, on a box too narrow for them and a whole name side by side
   // (under 260 px: phones, and 3v3 on a turned tablet or a computer). Tall boxes (1v1, 3v3 on most
   // phones) have room below the shoulders for both: the buttons go just above the name. Shorter

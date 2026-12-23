@@ -117,16 +117,66 @@ with a phone 25 seconds fast). A phone coming back from the background catches u
    * It runs on the same connections: no phone opens a new one (tested).
    * If both hosts press Battle again at once, there is still one next round.
 
-### Statistics
+### Records, win streaks and statistics
 
-The Legend File's Battles tab shows:
+Each host has one Host vs Host record, `battleStats/{uid}`:
 
-* **Figures:** total battles, wins, losses, draws, win rate, longest win streak and current win streak.
-* **Most battled:** the hosts battled most, with the record against each.
-* **Recent battles:** each with the opponent, final score in taps, length, round and date.
+| Field | Meaning |
+|---|---|
+| `wins`, `losses`, `draws`, `total` | lifetime counts |
+| `streak` | the current run of wins |
+| `best` | the longest run of wins ever |
+| `lastBattle`, `lastAt` | the last battle counted, and when it ended |
+| `updatedAt` | when the record last changed |
 
-They are worked out from the stored battle documents (the latest 500), so they persist across
-sessions and devices. Nothing new is written for them, and nobody can inflate their own record.
+**How a battle counts.** Finishing a battle is one transaction (`finalizeBattle` in
+`services/battles.js`). It reads the battle and both hosts' records, sets the battle to ended
+with its winner, and writes both records:
+
+* **Win:** one more win, and one more in the streak.
+* **Loss:** one more loss, and the streak goes back to 0. `best` is always the larger of `best`
+  and the new streak, so it never goes down.
+* **Draw:** one more draw; both streaks stay as they were.
+
+A battle can go from active to ended only once. So it counts once, whichever phone finishes it,
+however many times it is tried, and whoever reloads or loses their connection. Both records
+change in the same write, so both hosts always see the same result. A battle that somehow
+finishes after a later one was already counted (one left unfinished, finished later) still
+counts, but leaves both streaks as they are, because streaks follow the battles in order.
+
+**What the rules allow.** A record changes only in the write that finishes a duel its host was in,
+and only by exactly that battle's result:
+
+* A duel can't be finished without both records, so a loser can't skip their loss.
+* The winner must match the scores.
+* A record can't be written on its own, changed afterwards, written twice in one go, or deleted.
+* Anyone signed in can read a record.
+
+**Where it shows.**
+
+* **On each host's box**, top-left, from the preparation to the results (`decorate` in `ui/battle-ui.js`):
+  * Two compact badges: 🏆 lifetime wins and 🔥 current win streak.
+  * **Words or numbers:** boxes with room for the words beside the face (300 × 190 px and up:
+    tablets, computers and big boxes) show "12 WINS" and "3 WIN STREAK". Smaller boxes show the
+    numbers by their icons. Either way the badges are read out in full.
+  * **Clear of the picture:** they stay off faces, names and buttons in all seven layouts and all
+    six screen sizes, and cover 2–6% of a box.
+  * **Animation:** a number that changes bumps once on every phone, as soon as the battle is
+    counted. A live streak's flame glows and flickers a little. Both stop in low-motion mode.
+  * **Video performance:** nothing blurs the video, and a new record swaps only the badge in
+    place, never the boxes or their videos.
+* **On the preparation card**, under each host's name: "12 wins · 3 win streak".
+* **In replays**, the badges are drawn into the host's recording with the rest of the battle.
+* **On the Legend File's Battles tab:**
+  * **Host vs Host:** the stored record: battles, wins, losses, draws, win rate, best win streak
+    and current win streak.
+  * **Most battled:** the hosts battled most, with the record against each.
+  * **Recent battles:** each with the opponent, final score in taps, length, round and date.
+  * **Stage battles:** a line with their own wins, losses and draws (stage battles are not Host vs
+    Host battles, so they stay out of the record).
+
+  The last three come from the stored battle documents (a host's latest 100). Battles finished
+  before the records began are listed but not counted, and the tab says so.
 
 ### When things go wrong
 
@@ -164,6 +214,37 @@ change the score. Making gifts count as battle points would be a deliberate chan
 (the Worker's gift endpoint and the rules), so it was not made here.
 
 ## 3. Changes
+
+### Battle records and win streaks (this update)
+
+**Created**
+
+* `legends/tests/e2e-battle-records.cjs`: records, streaks, integrity and the counters, with two host accounts.
+
+**Modified**
+
+| File | Changes |
+|---|---|
+| `legends/js/services/battles.js` | the record (`battleStats/{uid}`): `nextRecord`, `watchRecord`, `getRecord`; finishing a duel counts it in both records in the same transaction, and falls back to finishing without them under rules from before the records; the Battles tab gets the stored record; a draw no longer ends a run of wins (statistics, series); the history reads a host's latest 100 battles (was 500) |
+| `firestore-wave.rules` | `battleStats/{uid}`: written only with the duel it counts, by exactly its result, never deleted; finishing a duel needs both records |
+| `legends/js/ui/battle-ui.js` | both hosts' records, live; the counters on each host's box (a changed number bumps; a new record swaps only the badge); the records on the preparation card; the counters drawn in replays |
+| `legends/js/ui/stage-layout.js` | `tl-roomy`: a box with room for the counters' words beside the face |
+| `legends/js/ui/icons.js` | a trophy icon |
+| `legends/js/core/config.js` | the `battleStats` collection name |
+| `legends/js/views/legend.js` | the Battles tab: Host vs Host figures from the stored record (best win streak instead of longest), a note for battles from before the record, the stage battle record |
+| `legends/css/legends.css` | the counters (midnight badges, gold trophy, neon green streak with a small flame flicker, a bump on change, numbers only on smaller boxes, still in low-motion mode) and the preparation card's record lines |
+| `sw.js` | cache version `snw-v2026.12.23-records`, so installed apps pick up the new code |
+| `legends/tests/e2e-host-battle.cjs` | checks both stored records and the corner counters after the series; best win streak on the Legend File |
+| `legends/tests/e2e-host-battle-long.cjs` | checks the counters on every layout and screen: in the box's top-left corner, inside it, clear of its name and buttons, whole (the existing head and shoulders check covers them too) |
+| `LEGENDS_HOST_BATTLES.md`, `LEGENDS_PLAN.md` | documented |
+
+**Database**
+
+* **New collection `battleStats/{uid}`:** one document per host, made by the first battle they finish (fields above).
+* **Rules (`firestore-wave.rules`):** the `battleStats` match, the helpers `duelRecordsOk`, `battleRecordOk` and `recordStepOk`, and the duel finish now needs both records. **They have to be published** (Firebase console → Firestore → Rules, or `firebase deploy --only firestore:rules`). Until then duels finish as before, no records are kept, and the counters don't appear (the Battles tab shows the figures worked out from the latest battles, as before).
+* No new indexes or settings, and no Worker or Firebase configuration changes.
+
+### Host vs Host battle system (previous update)
 
 **Created**
 
@@ -234,7 +315,10 @@ camera feeds. Each scenario below was run with two separate host accounts.
 ## 5. Remaining issues
 
 * **Phones on strict networks:** a host on a network that blocks direct connections needs the Cloudflare TURN relay set up (see `LEGENDS_PLAN.md`, Live). This isn't new, and it couldn't be tested here.
-* **Statistics past 500 battles:** they are worked out from a host's latest 500 battles. Beyond that the tab says so. An all-time count would need stored counters, which means a rules change.
-* **Read cost of the Battles tab:** opening it reads up to 500 battle documents for a host with that many battles (before, 30 with the index). It is only read when the tab is opened.
+* **The rules have to be published** for records to be kept (section 3, Database). Until then battles work as before, with no records and no counters.
+* **Battles from before the records** aren't counted: those finished before this update, or before the rules are published. They stay in Recent battles, and the tab says they aren't counted. A one-time backfill through the existing Worker admin API could count them; it writes to the live database, so it would need your go-ahead.
+* **App versions from before this update** can't finish a duel on their own once the rules are published (they don't write the records). The other host's phone, if it has the new version, finishes it, and a host's new version finishes leftover battles when they go live. The new cache version makes installed apps update.
+* **Taps decide the winner,** and anyone signed in can tap, so a host could pile up wins against a second account they control. That was already true of the battle results; the records are exactly as trustworthy as the results they count.
+* **Read cost of the Battles tab:** opening it reads up to 100 battle documents and one record (before this update, up to 500 documents). It is only read when the tab is opened.
 * **Real phones:** the tests run in Chromium with simulated cameras. Phones were not tested by hand.
 * **Gift points:** gifts still don't score, as decided earlier. This can be changed if wanted.

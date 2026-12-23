@@ -831,6 +831,10 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .dp-hosts { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; margin: 10px 0 6px; }
 .dp-host { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
 .dp-host b { max-width: 100%; font-size: 14px; }
+.dp-rec { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px 8px; font-size: 11px; font-weight: 700; color: var(--text-2, #c8d3ea); }
+.dp-rec span { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.dp-rec span:first-child svg { color: var(--gold); }
+.dp-rec span:last-child svg { color: var(--ok); }
 .dp-a b { color: var(--side-a); } .dp-b b { color: var(--side-b); }
 .dp-vs { font-family: var(--font-display); font-weight: 900; font-size: 18px; padding: 4px 10px; border-radius: 10px; background: linear-gradient(135deg, var(--side-a), var(--side-b)); box-shadow: 0 0 18px rgba(122,107,255,.6); }
 .dp-len { font-size: 13px; font-weight: 700; color: var(--text-2, #c8d3ea); }
@@ -867,6 +871,32 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 /* A gift to a battling host pops on their box (gifts never change the score). */
 .gift-pop { position: absolute; z-index: 6; left: 50%; top: 20%; translate: -50% 0; max-width: 88%; display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 99px; font-size: 12px; font-weight: 800; color: #ffe1a0; background: rgba(0,0,0,.62); border: 1px solid rgba(255,200,97,.65); pointer-events: none; animation: giftPop 2.6s ease-out forwards; }
 .gift-pop svg { flex-shrink: 0; color: var(--gold); }
+/* Host vs Host record in the top-left corner of each battling host's box (battle-ui.js): their
+   lifetime wins and current win streak, from preparation to the results. Small and opaque enough
+   to read on any picture; no backdrop blur and nothing animating but the icons, so the video
+   isn't slowed. A number that changes bumps once; a live streak's flame flickers a little.
+   The words show on boxes with room for them beside the face (tl-roomy: 300 × 190 px and up);
+   on smaller ones the numbers stand by their icons (the whole words are read out). */
+.tile-live .duel-record { position: absolute; z-index: 4; top: 6px; left: 6px; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; pointer-events: none; }
+.duel-record .dr-chip { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px 0 5px; border-radius: 6px; background: rgba(3, 9, 24, .8); border: 1px solid rgba(79, 180, 255, .5); box-shadow: 0 2px 8px rgba(0, 0, 0, .35); color: #eaf4ff; font-size: 8.5px; font-weight: 800; letter-spacing: .09em; line-height: 1; white-space: nowrap; }
+.duel-record .dr-chip b { font-size: 12px; font-weight: 900; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.duel-record .dr-lbl { display: none; }
+.stage.fit .tile-live.tl-roomy .duel-record .dr-lbl { display: inline; }
+.duel-record .dr-chip svg { flex-shrink: 0; }
+.duel-record .dr-wins svg { color: var(--gold); }
+.duel-record .dr-streak { border-color: rgba(62, 230, 168, .45); }
+.duel-record .dr-streak svg { color: var(--ok); }
+.duel-record .dr-streak.hot { border-color: rgba(62, 230, 168, .85); box-shadow: 0 0 10px rgba(62, 230, 168, .32), 0 2px 8px rgba(0, 0, 0, .35); }
+.duel-record .dr-streak.hot svg { transform-origin: 50% 85%; animation: drFlicker 2.6s ease-in-out infinite; }
+@keyframes drFlicker { 0%, 100% { transform: scale(1); opacity: .88; } 40% { transform: scale(1.14) translateY(-.5px); opacity: 1; } 70% { transform: scale(.97); opacity: .9; } }
+.duel-record .dr-chip.bump { animation: drBump .9s cubic-bezier(.2, .9, .3, 1.25) both; }
+@keyframes drBump { 0% { transform: scale(1); } 22% { transform: scale(1.24); box-shadow: 0 0 18px rgba(79, 180, 255, .75); } 100% { transform: scale(1); } }
+.stage.fit .tile-live.tl-sm .duel-record, .stage.fit .tile-live.tl-xs .duel-record, .stage.fit .tile-live.tl-corner .duel-record { top: 4px; left: 4px; gap: 2px; }
+.stage.fit .tile-live.tl-sm .duel-record .dr-chip, .stage.fit .tile-live.tl-xs .duel-record .dr-chip,
+.stage.fit .tile-live.tl-corner .duel-record .dr-chip { height: 17px; padding: 0 5px 0 4px; gap: 3px; }
+.stage.fit .tile-live.tl-xs .duel-record .dr-chip { height: 15px; }
+.stage.fit .tile-live.tl-xs .duel-record .dr-chip b { font-size: 10.5px; }
+.stage.fit .tile-live.tl-thumb .duel-record { display: none; }
 @keyframes giftPop { 0% { opacity: 0; transform: translateY(10px) scale(.9); } 12% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-14px); } }
 /* The corner box of the Me big / Opponent big layouts: framed so it reads as on top (a tight
    shadow: it sits beside the big picture's face). Small, so its buttons go in one row along its
@@ -1297,4 +1327,5 @@ html[data-motion="low"] .av-ring.live, html[data-motion="low"] .skeleton, html[d
 html[data-motion="low"] .winner .w-crown, html[data-motion="low"] .sb-results .w-crown, html[data-motion="low"] .dp-count span, html[data-motion="low"] .gift-pop, html[data-motion="low"] .gfx-ring,
 html[data-motion="low"] .df-flicker, html[data-motion="low"] .df-holo-text, html[data-motion="low"] .df-crest,
 html[data-motion="low"] .df-chip, html[data-motion="low"] .df-frame::before, html[data-motion="low"] .df-flame,
-html[data-motion="low"] .df-hero::after, html[data-motion="low"] .df-hero-tier, html[data-motion="low"] .df-lu-rays { animation: none; }
+html[data-motion="low"] .df-hero::after, html[data-motion="low"] .df-hero-tier, html[data-motion="low"] .df-lu-rays,
+html[data-motion="low"] .duel-record .dr-chip, html[data-motion="low"] .duel-record svg { animation: none; }
