@@ -533,11 +533,13 @@ function sizeClass(t, r, pic = null) {
   const tall = r.height >= r.width * 1.6 && r.height >= 220;
   t.classList.toggle('tl-tall', tall);
   let side = !tall && !thumb && r.width >= 100 && r.width < 260 && r.height >= 104, up = null;
-  if (pic && !tall && !thumb && pic.aspect > 0) {
-    // Where the picture puts the head and shoulders decides between the two places: the corner
-    // (one row) and the right edge (one above the other, halfway down). The one above is kept
-    // unless it would cover them and the other wouldn't: on a small box filled by an upright
-    // picture the right edge is on a shoulder; on one showing it whole, the corner is.
+  if (pic && !tall && !thumb && pic.aspect > 0 && t.classList.contains('sb-in')) {
+    // A stage battle's box (Host vs Guests, all vs all, teams; a duel's boxes keep the rule
+    // above, and a duel's corner box has its buttons at the top): where the picture puts the
+    // head and shoulders decides between the two places, the corner (one row) and the right
+    // edge (one above the other, halfway down). The one above is kept unless it would cover
+    // them and the other wouldn't: on a small box filled by an upright picture the right edge
+    // is on a shoulder; on one showing it whole, the corner is.
     // (button sizes and insets as legends.css sets them; a Host vs Guests battle's smallest boxes
     // have slightly smaller buttons, tighter in the corner: five or six battle on a phone)
     const guests = xs && !!t.closest('.stage[data-guest-layout]');

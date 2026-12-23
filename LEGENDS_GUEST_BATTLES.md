@@ -124,9 +124,9 @@ place, taps, name and Flame and Gift buttons. So that none of them covers a face
   the picture fills the box and the person's framing) and picks the corner below them or the
   right edge beside them, whichever covers neither. If neither is clear (a short box), they go
   up the right edge, between the head and the shoulder. In the smallest boxes the buttons are a
-  little smaller and tighter in the corner. This applies to every battle on the stage, Host vs
-  Host and the other stage battles included, but only changes a box where the old placement
-  covered the figure.
+  little smaller and tighter in the corner. This applies to the stage battles (Host vs Guests
+  and the other stage battles) and only changes a box where the old placement covered the
+  figure. Host vs Host battles keep their placement exactly as before.
 * The host's own screen is the tightest: the layout tray, which opens by itself when the first
   guest comes on stage, takes about 150 px, and the chat moves up above it. With six battling on
   a phone, the boxes are then about 99 × 106. In such a short box, an upright picture filling it
@@ -161,7 +161,7 @@ place, taps, name and Flame and Gift buttons. So that none of them covers a face
 | `legends/js/services/battles.js` | Reading the mode records (`modeRecordRef`, `watchModeRecord`, `getModeRecord`). The battle history labels guest battles and shows OUT for a competitor taken out. A shared top score is a draw only for those at the top; below it, a loss. |
 | `legends/js/services/live.js` | The room's `battleLobby` and `guestLayout` fields; `setGuestLayout`; ending the live clears `battleLobby`. |
 | `legends/js/ui/stage-battle-ui.js` | During a guest battle: the score bar (photo, name, place, taps, gifts), each box's place and taps, the record chip, a box moving to the bench when its competitor is out. The results: winner, ranking, taps, gifts, each record (W–L–D, win streak, best). The host's buttons: Battle again, New battle, Just hang out. |
-| `legends/js/ui/stage-layout.js` | The 7 guest layouts (`GUEST_LAYOUTS`, `guestLayoutKey`, `guestPlan`). Leader big and Large host on phones and on short wide stages (`battleSpot`). Flame and Gift buttons placed from where the picture puts the head and shoulders (`figurePoints`; `sizeClass` gets the picture's fit, shape and framing), and raised between head and shoulder where neither usual place is clear (`tl-act-up`). In a short guest-battle box, the picture moves up for the name (`battleFocusY`). |
+| `legends/js/ui/stage-layout.js` | The 7 guest layouts (`GUEST_LAYOUTS`, `guestLayoutKey`, `guestPlan`). Leader big and Large host on phones and on short wide stages (`battleSpot`). In stage battles, Flame and Gift buttons placed from where the picture puts the head and shoulders (`figurePoints`; `sizeClass` gets the picture's fit, shape and framing), and raised between head and shoulder where neither usual place is clear (`tl-act-up`). In a short guest-battle box, the picture moves up for the name (`battleFocusY`). |
 | `legends/js/views/live-room.js` | The setup panel in the Battle sheet; invitation cards and the host's summary docked above the buttons (the stage makes room for them); the layout picker during guest battles; "Take out of the battle" in a guest's menu; competitors who leave the stage are taken out, and the battle ends when fewer than two remain; another battle starting withdraws the invitations; ending the live cancels them. |
 | `legends/js/views/legend.js` | A "Host vs Guests" section on the Legend File (battles, wins, losses, draws, win %, best streak, current streak), shown once the Legend has a guest battle. |
 | `legends/css/legends.css` | Styles for the above: score bar, results, setup panel, docked cards, compact chips and buttons in small boxes, the raised button column. |
@@ -183,7 +183,75 @@ place, taps, name and Flame and Gift buttons. So that none of them covers a face
 
 ## 4. Tests
 
-(filled in below, with the results of the runs)
+Run against the Firebase emulators, the local Worker and this working copy, in Chromium with
+fake cameras: each camera is a test picture of a head and shoulders with coloured edge bands
+(`legends/tests/stage-check.cjs`). The checks read the colours in screenshots, so "nothing over a
+face" was checked on the rendered screen, not only from box sizes.
+
+### The spec's 10 tests (`legends/tests/e2e-guest-battles.cjs`, 7 phones: a host, 5 guests, a viewer)
+
+| # | Spec test | How it was tested | Result |
+|---|---|---|---|
+| 1 | Host starts a battle with two guests without participating | B1: invitations from the Battle sheet, 1 minute, Gia vs Gwen; the host watches from the bench; Gia wins | Passed |
+| 2 | Host starts a battle with five guests without participating | B3: an invitation removed and sent again before the start; five competitors; all six layouts with heads and shoulders checked; the ranking with a shared 2nd place | Passed |
+| 3 | Host participates with two guests | B5: three competitors, the Large host layout, the host wins and their own record counts | Passed |
+| 4 | Host participates with five guests | B7: six competitors (the most there can be), checked on the viewer's and the host's screens | Passed |
+| 5 | One guest declines | B1: Gus declines, stays on stage, connected and on camera, sees a short note with Join, and is replaced by another guest in one tap | Passed |
+| 6 | One guest disconnects | B7: Gemma's network drops; the battle carries on with her in it and on stage; her network comes back and she's on camera again, still battling. Gwen leaves the stage: she's taken out, with no result. Gil's phone closes: nothing takes him off stage or out of the battle until the host does | Passed |
+| 7 | Host starts another battle | B2 and B6: Battle again (new invitations to the same guests). B4: New battle, then the invitations cancelled. B5 and B7: new setups after results | Passed |
+| 8 | Winning streaks update correctly | B2: streak 2, "best ever". B3: back to 0, best 2 kept. B7: a draw keeps the streak; below a shared top it's a loss. The Legend Files match the stored records | Passed |
+| 9 | Host spectates without receiving battle statistics | B1 and B3: no record for the host after three battles hosted, and the results say they hosted. The host's Legend File counts only the 2 battles they battled in | Passed |
+| 10 | Existing Host vs Host battles still work | Host vs Host records untouched after seven guest battles, and the Host vs Host suites below | Passed |
+
+The live was never ended or restarted during the seven battles, everyone on stage stayed
+connected, and no page had an error.
+
+### Suites
+
+| Suite | Checks | Result |
+|---|---|---|
+| `e2e-guest-battles.cjs` (new) | 137 | 137 passed, 0 failed |
+| `guest-battle-rules.cjs` (new) | 101 | 101 passed, 0 failed |
+| `e2e-cohost-battles.cjs` (the other stage battles) | 109 | passed |
+| `e2e-cohost-stage.cjs` | 227 | passed |
+| `e2e-cohost-layouts.cjs` | 83 | passed |
+| `e2e-battle-end.cjs` | 43 | passed |
+| `e2e-host-battle.cjs` | 70 | passed |
+| `e2e-host-battle-long.cjs` | 87 | passed (see below) |
+| `e2e-duel-framing.cjs` | 27 | passed |
+| `e2e-battle-records.cjs` | 140 | passed |
+| `e2e-live-link.cjs` | 48 | passed |
+| `e2e-live.cjs` | 65 | passed |
+| `e2e-replays.cjs`, `e2e-perf.cjs`, `e2e-admin.cjs`, `e2e-daily-flame.cjs` | 92, 62, 92, 53 | passed |
+| `e2e-social.cjs`, `e2e-routes.cjs`, `e2e-brand.cjs`, `e2e-update-recovery.cjs` | 30, 24, 44, 9 | passed |
+| `e2e-index-fallback.cjs`, `e2e-legacy-claim.cjs`, `e2e-test-coins.cjs`, `e2e-r2-upload.cjs` | 19, 26, 39, 22 | passed |
+| `api-admin.cjs`, `api-gifts.cjs`, `api-replays.cjs`, `api-test-coins.cjs` | 343, 36, 89, 82 | passed |
+| `daily-flame-rules.cjs` | 84 | passed (see below) |
+| `verify-id-token.cjs`, `worker-prod-auth.cjs`, `webm-engine.cjs`, `smoke-auth.cjs` | 13, 42, 57, no errors | passed |
+
+All 33 suites, 2,395 checks, pass on the final code. Two needed a second run:
+
+* `e2e-host-battle-long.cjs` first had 83 passed and 4 failed. In Host vs Host's Opponent big
+  layout, the host's small corner box cut their name short, on four screens. The new button
+  placement had reached duel boxes, whose corner box has its buttons at the top. Fixed by
+  keeping Host vs Host boxes on their old placement. Then 87 passed, 0 failed, and the other
+  Host vs Host suites passed again on the fix.
+* `daily-flame-rules.cjs` stopped after 38 checks (none failed) when the test's client lost its
+  connection to the emulator ("the client is offline"). Run again on its own: 84 passed, 0 failed.
+
+### Faces in small boxes
+
+Measured on the rendered screen (real video, every layout, chip and buttons against the head and
+shoulders), as "combinations with something over a face":
+
+| Screen | Before | After |
+|---|---|---|
+| Viewer, five competitors (6 screen sizes × 6 layouts) | 8 of 36 | 0 of 36 |
+| Viewer, six competitors (6 sizes × 7 layouts) | 7 of 42 (after the first fix) | 0 of 42 |
+| Host's own screen, six competitors, layout tray closed and open (5 sizes × 7 layouts × 2) | 5 of 70 (after the first fixes) | 0 of 70 |
+
+Screen sizes: 400 × 760, 360 × 640, 390 × 844 (phones), 768 × 1024 (tablet upright), 1024 × 768
+(tablet turned), 1280 × 800 (computer); the host's screen without 1280 × 800.
 
 ## 5. Remaining issues
 
