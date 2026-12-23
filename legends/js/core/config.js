@@ -38,6 +38,7 @@ export const COL = {
   notifications: 'notifications',
   liveRooms: 'liveRooms',
   battles: 'battles',
+  battleStats: 'battleStats',  // each Legend's Host vs Host record: wins, losses, streaks (services/battles.js)
   reports: 'reports',
   giftCatalog: 'giftCatalog',
   giftTx: 'giftTransactions',

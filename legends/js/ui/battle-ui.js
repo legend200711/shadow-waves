@@ -8,7 +8,9 @@
  * nobody disconnected. This module adds
  *   • preparation: both hosts, the battle's length and round, and a countdown;
  *   • the score bar (each side's live tap total), the timer, and who leads and by how much;
- *   • on each side's box: its colour, the Flame (tap) / Gift buttons, score pops and gift events;
+ *   • on each side's box: its colour, the Flame (tap) / Gift buttons, score pops and gift events,
+ *     and in its top-left corner the host's Host vs Host record (lifetime wins and current win
+ *     streak, battleStats/{uid}), live: it updates on every phone the moment a battle is counted;
  *   • the results: winner, final taps, the series (rounds, score, wins in a row) and, for each
  *     host on their own live, Battle again (choose 1, 3 or 5 minutes) / Keep hanging out /
  *     End co-hosting. They stay until the host picks; nobody's live or link ends with them.
@@ -47,6 +49,10 @@ export function mountBattle(container, { battleId, hostUid, isHost, getLink, lin
   let finalizing = false, cancelling = false, lead = null;
   let invites = [], rounds = null, roundsFor = null, rematchLen = null, resultsKey = '';
   const audioEls = new Map();
+  // Both hosts' Host vs Host records (services/battles.js watchRecord), what each counter last
+  // showed (a number that changes bumps once), and the counter on each host's box now.
+  const records = new Map(), shownRec = new Map(), recEls = new Map();
+  let recUnsubs = [];
   B.startClock?.();
 
   /* ── Score bar, timer and leader (data-rec: drawn into the host's live replay recording) ── */
@@ -88,6 +94,9 @@ export function mountBattle(container, { battleId, hostUid, isHost, getLink, lin
       tile.dataset.side = person.uid === hostUid ? 'left' : 'right';
       tile.dataset.duelSide = side;
       if (lead !== null && (lead === 0) === (person.uid === hostUid) && phase !== 'countdown') tile.dataset.leading = '1';
+      // Their record, in the corner, from preparation to the results.
+      const rec = recordBadge(person.uid);
+      if (rec) tile.append(rec);
       if (phase === 'ended') return; // the results take over: no more taps
       tile.append(h('div.sb-actions',
         h('button.round-btn.lit', {
@@ -265,8 +274,41 @@ export function mountBattle(container, { battleId, hostUid, isHost, getLink, lin
     } else if (overlayKind) mount(overlay);
     overlayKind = kind;
   }
+  /* ── Host vs Host records: lifetime wins and the current win streak of each host ── */
+  // The boxes are redrawn now and then: a bump that has started carries on where it was (a
+  // negative animation delay) instead of starting again or stopping.
+  const BUMP_MS = 900;
+  function bumpAt(key, value) {
+    const was = shownRec.get(key), t = Date.now();
+    if (!was) { shownRec.set(key, { value, at: 0 }); return 0; }
+    if (was.value !== value) { shownRec.set(key, { value, at: t }); return t; }
+    return was.at && t - was.at < BUMP_MS ? was.at : 0;
+  }
+  function recordBadge(uid) {
+    const r = records.get(uid);
+    if (!r) return null;
+    const chip = (kind, value, ico, label) => {
+      const at = bumpAt(`${uid}:${kind}`, value);
+      return h(`span.dr-chip.dr-${kind}${kind === 'streak' && value > 0 ? '.hot' : ''}${at ? '.bump' : ''}`, {
+        [`data-record-${kind}`]: String(value), 'data-rec': 'box', 'data-rec-fill': 'rgba(3,9,24,.8)', 'aria-hidden': 'true',
+        style: at ? { animationDelay: `${-(Date.now() - at)}ms` } : null,
+      }, raw(icon(ico, 12)), h('b', { 'data-rec': '' }, fmtNum(value)), h('span.dr-lbl', { 'data-rec': '' }, label)); // (a replay draws the chip and its words)
+    };
+    const el = h('div.duel-record', { 'data-duel-record': uid, role: 'group', 'aria-label': `${nameOf(uid)}: ${fmtNum(r.wins)} Host vs Host ${r.wins === 1 ? 'win' : 'wins'}, ${fmtNum(r.streak)} win streak` },
+      chip('wins', r.wins, 'trophy', r.wins === 1 ? 'WIN' : 'WINS'),
+      chip('streak', r.streak, 'flame', 'WIN STREAK'));
+    recEls.set(uid, el);
+    return el;
+  }
+  /** A host's record on the preparation card (a blank line until it has loaded). */
+  function prepRecord(uid) {
+    const r = records.get(uid);
+    return h('div.dp-rec', { 'data-prep-record': uid }, r
+      ? [h('span', raw(icon('trophy', 12)), `${fmtNum(r.wins)} ${r.wins === 1 ? 'win' : 'wins'}`), h('span', raw(icon('flame', 12)), `${fmtNum(r.streak)} win streak`)]
+      : '\u00a0');
+  }
   function prepCard() {
-    const side = (uid, cls) => h(`div.dp-host.${cls}`, avatar({ displayName: nameOf(uid), avatar: avatarOf(uid) }, 'lg', { ring: true }), h('b.truncate', nameOf(uid)));
+    const side = (uid, cls) => h(`div.dp-host.${cls}`, avatar({ displayName: nameOf(uid), avatar: avatarOf(uid) }, 'lg', { ring: true }), h('b.truncate', nameOf(uid)), prepRecord(uid));
     return h('div.duel-prep', { 'data-countdown': '1', 'data-duel-prep': '1' },
       h('div.dp-title', (battle.round || 1) > 1 ? `Round ${battle.round}` : 'Host vs host battle'),
       h('div.dp-hosts', side(hostUid, 'dp-a'), h('span.dp-vs', 'VS'), side(oppUid, 'dp-b')),
@@ -378,6 +420,16 @@ export function mountBattle(container, { battleId, hostUid, isHost, getLink, lin
       oppUid = hostUid === b.a ? b.b : b.a;
       // The other live: if it ends while the battle runs, the battle is cancelled (see tick).
       oppRoomUnsub = L.watchRoom(oppUid, r => { oppRoom = r; if (phase === 'ended') paintOverlay(); });
+      // Both hosts' records, live (the corner counters and the preparation card).
+      if (B.watchRecord) recUnsubs = [hostUid, oppUid].map(u => B.watchRecord(u, r => {
+        if (destroyed || !r) return;
+        records.set(u, r);
+        overlay.querySelector(`[data-prep-record="${u}"]`)?.replaceWith(prepRecord(u));
+        // The counter on their box changes in place (the boxes and their videos stay as they are);
+        // the first time, the boxes are drawn again to get one.
+        const el = recEls.get(u);
+        if (el?.isConnected) el.replaceWith(recordBadge(u)); else if (active) onChange?.();
+      }));
       connectOpponent();
     }
     setActive(true);
@@ -391,7 +443,7 @@ export function mountBattle(container, { battleId, hostUid, isHost, getLink, lin
   function destroy() {
     if (destroyed) return;
     destroyed = true;
-    unsub(); oppRoomUnsub?.(); clearInterval(iv); clearTimeout(linkWaitT);
+    unsub(); oppRoomUnsub?.(); recUnsubs.forEach(f => f()); recUnsubs = []; clearInterval(iv); clearTimeout(linkWaitT);
     document.removeEventListener('visibilitychange', onVis);
     oppStage?.disconnect(); oppStage = null;
     unBorrow.forEach(f => f()); unBorrow = []; borrowed = null;

@@ -88,6 +88,22 @@ async function threeMinutes(browser) {
 const SCREENS = [['phone', { width: 412, height: 915 }], ['small phone', { width: 360, height: 640 }], ['tablet', { width: 800, height: 1280 }],
   ['tablet landscape', { width: 1280, height: 800 }], ['laptop', { width: 1366, height: 768 }], ['desktop', { width: 1920, height: 1080 }]];
 /** The layout's own shape, for this live's host (left) and the opponent (right). lead: 0 this host, 1 the opponent. */
+const hit = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+/** Each host's Host vs Host record (wins, win streak): in the top-left corner of their box, whole, clear of everything else on it. */
+async function recordsOk(page, f) {
+  const out = [];
+  const cut = await page.evaluate(() => [...document.querySelectorAll('.stage .duel-record .dr-chip')].filter(c => c.scrollWidth > c.clientWidth + 1).map(c => c.closest('[data-duel-record]').dataset.duelRecord));
+  for (const t of f.tiles.filter(x => !x.bench)) {
+    const rec = t.over.find(o => o.s === 'duel-record');
+    if (!rec) { out.push(`${t.id} has no record`); continue; }
+    const r = rec.r;
+    if (r.left < t.r.left - 0.5 || r.top < t.r.top - 0.5 || r.right > t.r.right + 0.5 || r.bottom > t.r.bottom + 0.5) out.push(`${t.id}'s record sticks out of the box`);
+    if (r.left - t.r.left > 10 || r.top - t.r.top > 10) out.push(`${t.id}'s record isn't in the corner`);
+    for (const o of t.over) if (o !== rec && !/pop$/.test(o.s) && hit(r, o.r)) out.push(`${t.id}'s record touches the ${o.s}`);
+  }
+  if (cut.length) out.push(`a record is cut short (${cut.join(', ')})`);
+  return out;
+}
 function shapeOk(f, z, key, left, right, lead) {
   const main = f.tiles.filter(t => !t.bench);
   if (main.length !== 2) return [`${main.length} battlers on the stage`];
@@ -174,8 +190,8 @@ async function fiveMinutes() {
       if (big && small) big.over.push({ s: 'corner box', r: small.r });
     }
     const tag = `${who}-${key}-${label}`.replace(/\W+/g, '-');
-    const seen = await lookAt(x.page, f, `${OUT}/95-hb-${tag}.png`);
-    const why = [...problems, ...shapeOk(f, z, key, A.uid, B.uid, lead), ...seen, ...namesOk(f)];
+    const seen = await lookAt(x.page, f, `${OUT}/95-hb-${tag}.png`); // (the records are on the boxes: kept off heads and shoulders too)
+    const why = [...problems, ...shapeOk(f, z, key, A.uid, B.uid, lead), ...seen, ...namesOk(f), ...await recordsOk(x.page, f)];
     const sz = f.tiles.filter(t => !t.bench).map(t => `${Math.round(t.r.width)}×${Math.round(t.r.height)}${t.fit === 'contain' ? 'w' : ''}`).join(' + ');
     ok(!why.length, `${L5} ${key} on a ${label} ${size.width}×${size.height} (${who}): ${sz}${why.length ? ' — ' + why.join('; ') : ''}`);
   };

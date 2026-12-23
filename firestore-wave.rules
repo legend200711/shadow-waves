@@ -837,6 +837,41 @@ service cloud.firestore {
       let d = request.resource.data;
       return d.winner == (d.scoreA == d.scoreB ? 'draw' : (d.scoreA > d.scoreB ? d.a : d.b));
     }
+    // Host vs Host records (battleStats/{uid}, legends/js/services/battles.js): finishing a duel
+    // must count it in both hosts' records in the same write, so nobody can finish one and skip
+    // their loss; and a record only changes in the write that finishes a duel its Legend was in,
+    // by exactly that battle's result. A battle goes from active to ended once, so it counts once.
+    function duelRecordsOk(id) {
+      return getAfter(/databases/$(database)/documents/battleStats/$(resource.data.a)).data.get('lastBattle', '') == id
+        && getAfter(/databases/$(database)/documents/battleStats/$(resource.data.b)).data.get('lastBattle', '') == id;
+    }
+    function battleRecordOk(uid) {
+      let d = request.resource.data;
+      let p = /databases/$(database)/documents/battles/$(d.get('lastBattle', '-'));
+      let before = get(p).data;
+      let after = getAfter(p).data;
+      return d.keys().hasOnly(['wins', 'losses', 'draws', 'total', 'streak', 'best', 'lastBattle', 'lastAt', 'updatedAt'])
+        && !isStage(before) && before.status == 'active' && after.status == 'ended'
+        && uid in before.participants && request.auth.uid in before.participants
+        && recordStepOk(d, resource == null ? {} : resource.data, after.winner == uid, after.winner == 'draw', before.endsAt);
+    }
+    // One battle more: a win adds a win and one to the streak, a loss adds a loss and puts the
+    // streak back to 0, a draw adds a draw and leaves the streak; best is the longest streak ever
+    // (it never goes down). A battle ending before one already counted (finished late) still
+    // counts, but leaves both streaks as they are.
+    function recordStepOk(d, o, won, draw, endsAt) {
+      let inOrder = endsAt > o.get('lastAt', 0);
+      let s0 = o.get('streak', 0);
+      let streak = !inOrder ? s0 : (won ? s0 + 1 : (draw ? s0 : 0));
+      return d.wins == o.get('wins', 0) + (won ? 1 : 0)
+        && d.losses == o.get('losses', 0) + (won || draw ? 0 : 1)
+        && d.draws == o.get('draws', 0) + (draw ? 1 : 0)
+        && d.total == o.get('total', 0) + 1
+        && d.streak == streak
+        && d.best == (streak > o.get('best', 0) ? streak : o.get('best', 0))
+        && d.lastAt == (inOrder ? endsAt : o.get('lastAt', 0))
+        && d.updatedAt == request.time;
+    }
     // Stage battles (kind 'stage', legends/js/services/battle-session.js): the people on ONE
     // live's stage (host + co-hosts, 2–6) battle 1v1, 2v2, 3v3 or free-for-all. The host
     // starts, cancels and finalises; viewers add tap points to one person (and their team)
@@ -929,17 +964,26 @@ service cloud.firestore {
         || (request.auth.uid in resource.data.participants
           && resource.data.status in ['invited', 'active']
           && request.resource.data.status == 'cancelled' && changed().hasOnly(['status']))
-        // either host finalises: winner must match the scores
+        // either host finalises: winner must match the scores, and both hosts' records count it
         || (request.auth.uid in resource.data.participants
           && resource.data.status == 'active'
           && request.time.toMillis() >= resource.data.endsAt - 2000
           && request.resource.data.status == 'ended'
           && changed().hasOnly(['status', 'winner', 'endedAt'])
-          && battleWinnerOk())
+          && battleWinnerOk()
+          && duelRecordsOk(battleId))
         // viewers add flame points while the battle is running
         || battleScoreOk()
       );
       allow delete: if isFounder() && !(legendsOwnerUid() in resource.data.get('participants', []));
+    }
+
+    // battleStats/{uid} — a Legend's Host vs Host record: wins, losses, draws, total, current
+    // and best win streak. Changed only together with finishing a duel (battleRecordOk above).
+    match /battleStats/{uid} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && battleRecordOk(uid);
+      allow delete: if false;
     }
 
     // dailyFlameCommunities/{creatorId} — THE DAILY FLAME (see the helpers above).

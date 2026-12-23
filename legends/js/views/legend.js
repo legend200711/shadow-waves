@@ -143,13 +143,18 @@ export async function render(root, { params, query }) {
     if (shown) { mount(content, head, grid, sentinel); if (!done) stopScroll = infiniteScroll(sentinel, more); }
   }
 
-  /* Battles: the record and statistics (worked out from the stored battles, services/battles.js),
-     the most battled opponents, then the latest battles with their length and final score. */
+  /* Battles: the Host vs Host record (stored per Legend, battleStats: wins, losses, draws, best and
+     current win streak), the most battled opponents and the latest battles with their length,
+     final score and date (from the stored battles, services/battles.js), and stage battles' record. */
   async function loadBattles(myGen) {
     try {
-      const { list, record, stats: st } = await Battles.battleHistory(uid);
+      const { list, record, stats: st, hvh } = await Battles.battleHistory(uid);
       if (myGen !== loadGen) return;
       const stats = st || { total: list.length, ...record, winPct: list.length ? Math.round((record.wins / list.length) * 100) : 0, longestStreak: 0, currentStreak: 0, opponents: [] };
+      // The figures: the Legend's Host vs Host record as stored (battleStats: every battle counted
+      // once, kept for good); older app versions without it fall back to the latest battles.
+      const rec = hvh || { total: stats.total, wins: stats.wins, losses: stats.losses, draws: stats.draws, best: stats.longestStreak, streak: stats.currentStreak };
+      const winPct = rec.total ? Math.round((rec.wins / rec.total) * 100) : 0;
       const rows = list.map(b => {
         const { opp, mine: mineScore, theirs, result: res } = b;
         const len = b.durationSec ? `${Math.max(1, Math.round(b.durationSec / 60))} min` : '';
@@ -162,17 +167,22 @@ export async function render(root, { params, query }) {
       const opps = (stats.opponents || []).map(o => h('div.list-item', { onclick: () => navigate(`/legend/${o.uid}`), 'data-opponent': o.uid }, avatar({ displayName: o.name, avatar: o.avatar }, 'sm'),
         h('div.meta', h('div.name.truncate', o.name), h('div.sub', `${o.battles} ${o.battles === 1 ? 'battle' : 'battles'} · ${o.wins}–${o.losses}${o.draws ? `–${o.draws}` : ''}`))));
       mount(content,
+        h('div.section', h('div.label', 'Host vs Host')),
         h('div.stat-cards.battle-stats', { style: { marginBottom: '12px' }, 'data-battle-stats': '1' },
-          card('total', fmtNum(stats.total), 'Battles'),
-          card('wins', fmtNum(stats.wins), 'Wins'),
-          card('losses', fmtNum(stats.losses), 'Losses'),
-          card('draws', fmtNum(stats.draws), 'Draws'),
-          card('winPct', `${stats.winPct}%`, 'Win rate'),
-          card('longestStreak', fmtNum(stats.longestStreak), 'Longest win streak'),
-          card('currentStreak', fmtNum(stats.currentStreak), 'Current win streak')),
-        stats.capped ? h('p.tiny.muted', { style: { margin: '-4px 0 10px' } }, `Worked out from the latest ${fmtNum(stats.total)} battles.`) : null,
+          card('total', fmtNum(rec.total), 'Battles'),
+          card('wins', fmtNum(rec.wins), 'Wins'),
+          card('losses', fmtNum(rec.losses), 'Losses'),
+          card('draws', fmtNum(rec.draws), 'Draws'),
+          card('winPct', `${winPct}%`, 'Win rate'),
+          card('bestStreak', fmtNum(rec.best), 'Best win streak'),
+          card('currentStreak', fmtNum(rec.streak), 'Current win streak')),
+        // Duels finished before the records began (or by an app without them) are listed below but not counted.
+        hvh && stats.duels > hvh.total ? h('p.tiny.muted', { style: { margin: '-4px 0 10px' }, 'data-record-note': '1' }, 'Host vs Host battles from before the record began are listed below but not counted here.') : null,
         opps.length ? [h('div.section', h('div.label', 'Most battled')), h('div.list', { 'data-opponents': '1', style: { marginBottom: '12px' } }, opps)] : null,
-        rows.length ? [h('div.section', h('div.label', 'Recent battles')), h('div.list', rows)] : empty({ icon: 'battle', title: 'No battles yet', text: mine ? 'Go live and challenge another live Legend.' : '' }));
+        rows.length ? [h('div.section', h('div.label', 'Recent battles')), h('div.list', rows)] : empty({ icon: 'battle', title: 'No battles yet', text: mine ? 'Go live and challenge another live Legend.' : '' }),
+        // Stage battles (the people on one live's stage) have their own record, from the latest battles.
+        stats.stage?.total ? h('p.tiny.muted', { style: { marginTop: '10px' }, 'data-stage-record': `${stats.stage.wins}-${stats.stage.losses}-${stats.stage.draws}` },
+          `Stage battles${stats.capped ? ' (latest)' : ''}: ${fmtNum(stats.stage.wins)} ${stats.stage.wins === 1 ? 'win' : 'wins'} · ${fmtNum(stats.stage.losses)} ${stats.stage.losses === 1 ? 'loss' : 'losses'} · ${fmtNum(stats.stage.draws)} ${stats.stage.draws === 1 ? 'draw' : 'draws'}`) : null);
     } catch (e) { mount(content, empty({ icon: 'shield', title: 'Couldn\'t load battles', text: errMsg(e) })); }
   }
 
