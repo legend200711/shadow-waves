@@ -148,8 +148,10 @@ function figureCheck(f, t) {
   for (const [part, list] of Object.entries(parts)) for (const p of list) {
     const q = onScreen(t, p);
     if (!inside(q, t.r, -1)) { bad.push(`${part} cut off`); continue; }
-    const on = [...t.over.filter(o => inside(q, o.r, 1)), ...f.blockers.filter(o => inside(q, o.r, 0))];
+    // (an entry of over with parts covers only those: a box placed over others on purpose)
+    const on = [...t.over.filter(o => inside(q, o.r, 1) && (!o.parts || o.parts.includes(part))), ...f.blockers.filter(o => inside(q, o.r, 0))];
     if (on.length) { bad.push(`${on.map(o => o.s).join('+')} over the ${part}`); continue; }
+    if (t.over.some(o => o.parts && inside(q, o.r, 1))) continue; // under a box placed over it on purpose: not read
     pts.push({ part, q, want: part === 'head' ? 'skin' : 'body' });
   }
   if (t.fit === 'contain') for (const [k, p] of Object.entries(BANDS)) {

@@ -12,7 +12,8 @@
  *
  * Nothing here touches the live or anyone's seat: a guest who declines stays on stage, connected.
  * ctx: { hostUid, getPeople() (on stage now, host first), getLobby() (the open invitations or null),
- *        onInviteViewers() (the stage invite sheet), onStarted(), onPaint(open) (after each redraw:
+ *        onInviteViewers() (the stage invite sheet), onSent() (the invitations are out: the Battle
+ *        sheet closes, their summary is docked on the stage), onStarted(), onPaint(open) (after each redraw:
  *        whether invitations are out), battleState() ('none' | 'ended': last battle's results on
  *        screen, closed as the invitations go out | 'busy': a battle still running or being decided) }
  */
@@ -41,7 +42,7 @@ function seg(label, attr, options, current, onPick) {
       { type: 'button', [attr]: String(value), 'aria-pressed': String(value === current), onclick: () => { if (value !== current) onPick(value); } }, text))));
 }
 
-export function guestSetupPanel({ hostUid, getPeople, getLobby, onInviteViewers, onStarted, onPaint, battleState = () => 'none' }) {
+export function guestSetupPanel({ hostUid, getPeople, getLobby, onInviteViewers, onSent, onStarted, onPaint, battleState = () => 'none' }) {
   const el = h('div.gb-setup', { 'data-guest-setup': '1' });
   // Before the invitations go out: what the host has picked so far.
   let picked = null, hostPlays = null, durationSec = APP.battleSeconds, sig = '', mode = '';
@@ -93,6 +94,7 @@ export function guestSetupPanel({ hostUid, getPeople, getLobby, onInviteViewers,
             await GB.createLobby({ hostUid, host, guests: now.filter(p => picked.has(p.uid)), hostPlays, durationSec, closeBattle: state === 'ended' });
             toast(`Invitation${picked.size === 1 ? '' : 's'} sent.`);
             picked = null; hostPlays = null;
+            onSent?.();
           } catch (x) { toast(x.code === 'permission-denied' ? 'Host vs Guests battles aren\'t available yet.' : errMsg(x), { type: 'error' }); e.currentTarget.disabled = false; }
         } }, raw(icon('send', 16)), `Send ${n || ''} invitation${n === 1 ? '' : 's'}`)]);
   }

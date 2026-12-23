@@ -24,7 +24,7 @@
 'use strict';
 
 /* ─── Version — bump this string to force a full cache refresh ─── */
-const CACHE_VERSION = 'snw-v2026.12.23-guests';
+const CACHE_VERSION = 'snw-v2026.12.23-guest-layouts';
 const CACHE_NAME    = `snw-shell-${CACHE_VERSION}`;
 const MEDIA_CACHE   = `snw-media-${CACHE_VERSION}`;
 

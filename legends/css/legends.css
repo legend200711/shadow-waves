@@ -790,6 +790,11 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 /* ... raised to just above the shoulder below it where halfway down would cover it (short boxes:
    js/ui/stage-layout.js sizeClass sets --act-top) */
 .stage.fit .tile-live.tl-side.tl-act-up > .sb-actions { top: var(--act-top); transform: none; }
+/* ... or down the left edge, when what sits over the box takes its right edge (Host vs Guests: the
+   VS badge, the host's box between two competitors; js/ui/stage-layout.js sizeClass, same insets). */
+.stage.fit .tile-live.tl-side.tl-act-left > .sb-actions { left: 6px; right: auto; }
+.stage.fit .tile-live.tl-side.tl-act-left:is(.tl-sm, .tl-xs) > .sb-actions { left: 4px; right: auto; }
+.stage.fit[data-guest-layout] .tile-live.tl-side.tl-act-left.tl-xs > .sb-actions { left: 3px; right: auto; }
 .stage.fit .tile-live.tl-side:has(> .sb-actions) .tl-name { max-width: calc(100% - 12px); }
 .stage.fit .tile-live.tl-side.tl-sm:has(> .sb-actions) .tl-name { max-width: calc(100% - 8px); }
 .stage.fit .tile-live.tl-side.tl-xs:has(> .sb-actions) .tl-name { max-width: calc(100% - 6px); }
@@ -932,6 +937,27 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .tile-live .gb-rec svg:first-child { color: var(--gold); }
 .tile-live .gb-rec svg:last-of-type { color: var(--ok); }
 .tile-live .gb-rec .gb-dot { width: 3px; height: 3px; border-radius: 50%; background: rgba(255,255,255,.45); margin: 0 2px; }
+/* Host vs Guests layouts (js/ui/stage-layout.js GUEST_LAYOUTS). The host's own box while they
+   only host (Host in the middle, Host above, Three equal boxes): grey, with its HOST tag. */
+.tile-live.gb-host-box { box-shadow: inset 0 0 0 2px rgba(196, 206, 226, .55); }
+.stage.battling .tile-live.gb-host-box .tl-tag { display: inline-flex; }
+/* Host in the middle: the host's small box over the competitors' inner edges, above their names. */
+.stage.fit .tile-live.tl-float { border-radius: 12px; box-shadow: 0 0 0 2px rgba(0, 0, 0, .6), 0 4px 14px rgba(0, 0, 0, .55), inset 0 0 0 2px rgba(196, 206, 226, .75); }
+/* VS between the two boxes (Full-screen split, Champion vs Challenger), placed and sized by layoutStage. */
+.stage .gb-vs { position: absolute; z-index: 3; display: grid; place-items: center; text-align: center; border-radius: 50%; pointer-events: none; font-family: var(--font-display); font-weight: 900; font-style: italic; line-height: 1; color: #fff; background: radial-gradient(circle at 35% 30%, #3f86ff, #123382 72%); border: 2px solid rgba(255, 255, 255, .85); box-shadow: 0 2px 10px rgba(0, 0, 0, .6), 0 0 16px rgba(47, 140, 255, .5); text-shadow: 0 1px 2px rgba(0, 0, 0, .6); transition: left .25s var(--ease), top .25s var(--ease); }
+.stage .gb-vs[hidden] { display: none; }
+/* Champion vs Challenger: the champion's gold border, and the crown with their win streak at the top. */
+.tile-live.sb-in.gb-champ { box-shadow: inset 0 0 0 3px #f2b544, inset 0 0 0 5px rgba(255, 223, 140, .3), 0 0 18px rgba(242, 181, 68, .55); }
+.tile-live .gb-crown { position: absolute; z-index: 4; top: 6px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 11px; background: linear-gradient(135deg, #ffe08a, #f2b544 60%, #d98e1c); color: #2a1a00; font-size: 11px; font-weight: 900; white-space: nowrap; box-shadow: 0 2px 8px rgba(0, 0, 0, .45); pointer-events: none; }
+.tile-live .gb-crown svg { width: 14px; height: 14px; flex-shrink: 0; }
+.tile-live .gb-crown b { font-variant-numeric: tabular-nums; }
+.tile-live .gb-crown-txt { font-weight: 800; }
+.stage.fit .tile-live:not(.tl-roomy) .gb-crown-txt { display: none; }
+.stage.fit .tile-live:is(.tl-sm, .tl-xs) .gb-crown { top: 4px; height: 18px; padding: 0 6px; gap: 3px; font-size: 10px; }
+.stage.fit .tile-live:is(.tl-sm, .tl-xs) .gb-crown svg { width: 11px; height: 11px; }
+/* Their drawings in the layout tray: the host's box grey, VS. */
+.lt-opt .lt-host { fill: rgba(196, 206, 226, .5); }
+.lt-opt .lt-vs { fill: #fff; stroke: rgba(47, 140, 255, .9); stroke-width: 1.5; }
 /* Results: each competitor's place, photo, name, record, taps, gifts and result. */
 .gb-results { max-width: 460px; }
 .gb-final .gb-row { gap: 8px; padding: 7px 10px; }

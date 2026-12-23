@@ -100,10 +100,17 @@ const results = page => page.$$eval('[data-guest-final] [data-competitor]', els 
         if (on !== guests.includes(g)) await host.page.click(`[data-guest-pick="${g.uid}"]`);
       }
     },
-    async send() {
+    /* Sends the invitations: the sheet closes and their summary is docked on the stage; then
+       Manage opens them in full again, where the steps below carry on. */
+    async send(label) {
       const before = (await roomDoc(host.uid)).battleLobby || null;
       await host.page.click('[data-send-invites]');
-      return until(async () => { const r = await roomDoc(host.uid); return r.battleLobby && r.battleLobby !== before && r.battleLobby; }, 8000);
+      const id = await until(async () => { const r = await roomDoc(host.uid); return r.battleLobby && r.battleLobby !== before && r.battleLobby; }, 8000);
+      const closed = await until(async () => !(await host.page.$('.scrim')), 6000, 100);
+      const docked = id && await until(() => host.page.$(`[data-guest-dock]:not([hidden]) [data-guest-lobby="${id}"] [data-lobby-manage]`), 8000);
+      ok(!!id && !!closed && !!docked, `${label}: sent, the window closes by itself and the invitations are docked on the stage`);
+      if (docked) { await docked.click(); await host.page.waitForSelector('[data-guest-setup][data-mode="lobby"]', { timeout: 8000 }); await wait(300); }
+      return id;
     },
   };
   const answer = async (x, yes) => {
@@ -148,7 +155,7 @@ const results = page => page.$$eval('[data-guest-final] [data-competitor]', els 
   ok((await host.page.$$('[data-guest-pick]')).length === 5 && (await host.page.$$('[data-guest-length]')).length === 3, 'B1: the setup lists the 5 guests on stage and 3 lengths (1, 3, 5 minutes)');
   await sheet.setup({ guests: [G1, G2], plays: false, sec: 60 });
   await host.page.screenshot({ path: `${OUT}/gb-b1-setup.png` });
-  const lobby1 = await sheet.send();
+  const lobby1 = await sheet.send('B1');
   let L1 = await battleDoc(lobby1);
   ok(L1?.status === 'invited' && sameSet(L1.invited, [G1.uid, G2.uid]) && L1.hostPlays === false && L1.durationSec === 60 && L1.mode === 'guests', 'B1: invitations sent to Gia and Gus (1 minute, the host only hosts)');
   ok(await until(() => G1.page.$('[data-guest-invite] [data-accept-guest-battle]'), 10000) && await until(() => G2.page.$('[data-guest-invite] [data-decline-guest-battle]'), 10000), 'B1: each invited guest gets the invitation with Accept and Decline');
@@ -233,7 +240,7 @@ const results = page => page.$$eval('[data-guest-final] [data-competitor]', els 
   await host.page.click('[data-guest-results] [data-new-battle]');
   ok(await until(async () => !(await roomDoc(host.uid)).battleId, 8000) && await until(() => host.page.$('[data-guest-setup][data-mode="setup"]'), 8000), 'B3: New battle closes the results and opens the setup');
   await sheet.setup({ guests: G, plays: false, sec: 60 });
-  const lobby3 = await sheet.send();
+  const lobby3 = await sheet.send('B3');
   ok(sameSet((await battleDoc(lobby3)).invited, G.map(g => g.uid)), 'B3: all five guests invited (the most there can be)');
   await host.page.click(`[data-uninvite="${G5.uid}"]`);
   ok(await until(async () => !(await battleDoc(lobby3)).invited.includes(G5.uid), 8000) && await until(async () => !(await G5.page.$('[data-guest-invite]')), 8000), 'B3: before the start the host removes a guest: their invitation is gone');
@@ -255,11 +262,13 @@ const results = page => page.$$eval('[data-guest-final] [data-competitor]', els 
   ok(!!places, 'B3: the ranking: Gus 1st, Gwen and Gil share 2nd, Gia 4th, Gemma 5th');
   await openTray();
   const keys = await host.page.$$eval('[data-guest-layout-pick]', els => els.map(e => e.dataset.guestLayoutPick));
-  ok(keys.length === 6 && !keys.includes('host'), `B3: 6 layouts to pick from while the host only hosts (${keys})`);
+  // (the earlier six, plus the arena and Featured: the other new ones are for 2, 3 or 4 competitors, e2e-guest-layouts.cjs)
+  ok(keys.length === 8 && !keys.includes('host') && keys.includes('arena') && keys.includes('featured'), `B3: 8 layouts to pick from while the host only hosts, with five competitors (${keys})`);
   for (const k of keys) {
     if (!(await host.page.$(`[data-guest-layout-pick="${k}"][aria-pressed="true"]`))) await host.page.click(`[data-guest-layout-pick="${k}"]`);
     ok(await until(() => V.page.evaluate(k => document.querySelector('.stage')?.dataset.guestLayout === k, k), 8000), `B3: layout "${k}" applied for everyone`);
-    const f = await look(V, `B3 viewer, 5 battling, layout ${k}`, 6);
+    // (the arena and Featured show the competitors only: the host runs the battle without a box)
+    const f = await look(V, `B3 viewer, 5 battling, layout ${k}`, ['arena', 'featured'].includes(k) ? 5 : 6);
     if (k === 'leader') {
       const big = f.tiles.filter(t => !t.bench).sort((a, b) => b.r.width * b.r.height - a.r.width * a.r.height)[0];
       ok(big?.uid === G2.uid, `B3: Leader big: the leader (Gus) has the biggest box (${big?.id})`);
@@ -284,7 +293,7 @@ const results = page => page.$$eval('[data-guest-final] [data-competitor]', els 
   await host.page.click('[data-guest-results] [data-new-battle]');
   await host.page.waitForSelector('[data-guest-setup][data-mode="setup"]', { timeout: 8000 });
   await sheet.setup({ guests: [G1, G2], plays: false, sec: 60 });
-  const lobby4 = await sheet.send();
+  const lobby4 = await sheet.send('B4');
   ok(await until(() => G1.page.$('[data-accept-guest-battle]'), 8000), 'B4: invitations out');
   await host.page.click('[data-cancel-invites]');
   await host.page.click('[data-confirm]');
@@ -295,7 +304,7 @@ const results = page => page.$$eval('[data-guest-final] [data-competitor]', els 
 
   /* ── B5. The host battles too, 2 guests ── */
   await sheet.setup({ guests: [G4, G5], plays: true, sec: 60 });
-  const lobby5 = await sheet.send();
+  const lobby5 = await sheet.send('B5');
   ok((await battleDoc(lobby5)).hostPlays === true, 'B5: invitations with the host battling too ("Battle too")');
   ok((await G4.page.$eval('[data-invite-details]', e => e.textContent)).includes('Host Nova (host)'), 'B5: the invitation says the host battles too');
   await answer(G4, true); await answer(G5, true);
@@ -308,7 +317,7 @@ const results = page => page.$$eval('[data-guest-final] [data-competitor]', els 
   ok(!(await host.page.$(`[data-stage-flame="${host.uid}"]`)) && await host.page.$(`.stage .tile-live.sb-in[data-seat="${host.uid}"]`), 'B5: the host battles in a big box (no flame button for their own box)');
   await openTray();
   const keys5 = await host.page.$$eval('[data-guest-layout-pick]', els => els.map(e => e.dataset.guestLayoutPick));
-  ok(keys5.length === 7 && keys5.includes('host'), `B5: 7 layouts while the host battles, Large host among them (${keys5})`);
+  ok(keys5.length === 8 && keys5.includes('host') && keys5.includes('featured') && !['middle', 'above', 'trio'].some(k => keys5.includes(k)), `B5: 8 layouts while the host battles, Large host among them, none with the host's own box apart (${keys5})`);
   await host.page.click('[data-guest-layout-pick="host"]');
   ok(await until(() => V.page.evaluate(() => document.querySelector('.stage')?.dataset.guestLayout === 'host'), 8000), 'B5: Large host applied for everyone');
   const f5 = await look(V, 'B5 viewer, host and 2 guests, Large host', 6);
@@ -345,7 +354,7 @@ const results = page => page.$$eval('[data-guest-final] [data-competitor]', els 
   /* ── B7. The host battles too, 5 guests: six competitors ── */
   await sheet.open();
   await sheet.setup({ guests: G, plays: true, sec: 60 });
-  await sheet.send();
+  await sheet.send('B7');
   for (const g of G) await answer(g, true);
   ok(await until(async () => (await host.page.$eval('[data-competitors]', e => e.dataset.competitors)).split(',').length === 6, 8000), 'B7: six will battle: the host and five guests (the most there can be)');
   await host.page.click('[data-start-guest-battle]:not([disabled])');

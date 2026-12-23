@@ -18,7 +18,7 @@
  * out go to the bench; the results show each one's result and record, with Battle again (the
  * same guests invited again), New battle and Just hang out for the host.
  *
- * mountStageBattle(layer, opts) → { id, active, guests, arrange(people, { layout }), decorate(tile, person), competing(uid), giftEvent(msg), hud, destroy() }
+ * mountStageBattle(layer, opts) → { id, active, guests, spot, arrange(people, { layout, spot }), decorate(tile, person), competing(uid), giftEvent(msg), hud, destroy() }
  */
 import { h, raw, mount } from '../core/dom.js';
 import { icon } from './icons.js';
@@ -44,6 +44,9 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
   // Host vs Guests: gifts each competitor received (from the live's gift lines), their records, who leads.
   const gifts = new Map(), seenGifts = new Set(), records = new Map(), recUnsubs = new Map();
   let giftsLoaded = false, lead = null, removedKey = '';
+  // The Host vs Guests layout the stage was last arranged for, and the competitor it puts first
+  // for Featured / Champion (spot), the champion's crown (champ).
+  const view = { layout: 'auto', spot: null, champ: null };
   const hud = h('div.sb-hud', { 'data-stage-battle': battleId, 'data-rec': 'bg', 'data-rec-fill': 'rgba(2,6,18,.72)' });
   // One button for the whole battle: the bar is redrawn as the scores and the timer change, and a
   // tap must not land on a button that was replaced between finger down and finger up.
@@ -76,17 +79,25 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
       const b = st.battle;
       return !!b?.teamOf?.[uid] && !(b.removed || []).includes(uid) && ['countdown', 'live'].includes(st.phase);
     },
-    /** Battling people first (grouped by team), then the bench. layout: a Host vs Guests layout key. */
-    arrange(people, { layout = 'auto' } = {}) {
+    /** Host vs Guests, Featured / Champion: the competitor in the big or crowned box now. */
+    get spot() { return view.spot; },
+    /** Battling people first (grouped by team), then the bench. layout: a Host vs Guests layout
+        key; spot: the competitor the host picked for Featured / Champion (room.guestSpot). */
+    arrange(people, { layout = 'auto', spot = null } = {}) {
       const b = st.battle;
       if (!b) return { main: people, bench: [] };
       const out = new Set(b.removed || []);
       const inB = people.filter(p => b.teamOf?.[p.uid] && !out.has(p.uid));
       const bench = people.filter(p => !b.teamOf?.[p.uid] || out.has(p.uid));
+      view.layout = layout; view.spot = null; view.champ = null;
       if (b.format === 'ffa' || !inB.length) {
         let main = inB.length ? inB : people;
-        // Leader big: whoever leads first (the big box), the others in their stage order.
-        if (guestMode() && layout === 'leader' && lead) main = [...main.filter(p => p.uid === lead), ...main.filter(p => p.uid !== lead)];
+        // Leader big: whoever leads first (the big box); Featured and Champion: the host's pick
+        // (Champion by default the one on the longest winning streak); the others in stage order.
+        const spotty = guestMode() && inB.length && (layout === 'featured' || layout === 'champion');
+        if (spotty) { view.spot = spotOf(layout, spot, inB); if (layout === 'champion') view.champ = view.spot; }
+        const first = !guestMode() ? null : layout === 'leader' ? lead : view.spot;
+        if (first) main = [...main.filter(p => p.uid === first), ...main.filter(p => p.uid !== first)];
         return { main, bench: inB.length ? bench : [] };
       }
       // Grouped by team; the stage puts one team per column or per row (ui/stage-layout.js).
@@ -103,6 +114,8 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
       tile.dataset.team = team;
       tile.append(h('span.sb-pts', { 'data-points': person.uid, 'data-rec': '', 'data-rec-fill': S.TEAM_COLORS[i], title: guestMode() ? 'Place and taps' : 'Taps' }, ptsContent(person.uid)));
       if (guestMode()) { const r = recordChip(person.uid); if (r) tile.append(r); }
+      // Champion vs Challenger: the champion's gold border, crown and win streak.
+      if (guestMode() && view.champ === person.uid) { tile.classList.add('gb-champ'); tile.append(crownBadge(person.uid)); }
       if (person.uid === me || !['countdown', 'live'].includes(st.phase)) return;
       tile.append(h('div.sb-actions',
         h('button.round-btn.lit.sb-flame', { 'aria-label': `Send flames to ${person.name}`, 'data-stage-flame': person.uid, onclick: e => {
@@ -146,6 +159,8 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
         records.set(uid, r);
         document.querySelectorAll(`.stage [data-seat="${uid}"] .gb-rec`).forEach(el => { const n = recordChip(uid); if (n) el.replaceWith(n); });
         paintBoard();
+        // Champion vs Challenger crowns the longest winning streak: arranged again as records come in.
+        if (view.layout === 'champion') onLead?.();
       }));
     }
     // Gifts so far, once (a phone that opens the battle after it started); new ones come from the chat.
@@ -167,6 +182,21 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
     g.n += 1; g.coins += typeof m.coins === 'number' ? m.coins : 0;
     gifts.set(m.toUid, g);
     paintHud(); paintBoard();
+  }
+  /** Featured / Champion: the host's pick while they battle; else, for Champion, the one on the
+      longest Host vs Guests winning streak (then the most wins); else the first in stage order. */
+  function spotOf(layout, pick, inB) {
+    const ids = inB.map(p => p.uid);
+    if (pick && ids.includes(pick)) return pick;
+    if (layout !== 'champion') return ids[0] || null;
+    const k = u => [records.get(u)?.streak || 0, records.get(u)?.wins || 0];
+    return [...ids].sort((x, y) => k(y)[0] - k(x)[0] || k(y)[1] - k(x)[1])[0] || null;
+  }
+  /** The champion's crown, with their win streak (words beside it where the box has room). */
+  function crownBadge(uid) {
+    const n = records.get(uid)?.streak || 0;
+    return h('span.gb-crown', { 'data-champion': uid, 'data-streak': String(n), 'data-rec': 'box', 'data-rec-fill': '#f2b544', title: n ? `Champion · ${n}-win streak` : 'Champion' },
+      raw(icon('crown', 14)), n ? h('b', { 'data-rec': '' }, fmtNum(n)) : null, n ? h('span.gb-crown-txt', { 'data-rec': '' }, `${n === 1 ? 'win' : 'wins'} in a row`) : null);
   }
   /** A competitor's Host vs Guests record on their box (shown where the box has room for it). */
   function recordChip(uid) {

@@ -68,13 +68,32 @@ export const battleLayoutKey = k => (BATTLE_LAYOUTS.some(l => l.key === k) ? k :
 
 /**
  * Host vs Guests battle layouts (services/guest-battle.js): the 2–6 competitors in the host's
- * pick, synced to everyone on the live through the room's `guestLayout`. Each one is a stage
- * layout above (plan), with the competitors in an order that suits it: Leader big puts whoever
- * leads first, Large host the host (only offered when the host battles). Anyone on stage who
- * isn't battling sits on the bench below, as in every battle.
+ * pick, synced to everyone on the live through the room's `guestLayout`. Each one is drawn by a
+ * stage plan (plan), with the competitors in an order that suits it: Leader big puts whoever
+ * leads first, Large host the host (only offered when the host battles), Featured and Champion
+ * the competitor the host picks (room.guestSpot; by default the first, and for Champion the one
+ * on the longest Host vs Guests winning streak). Anyone else on stage who isn't battling sits on
+ * the bench below, as in every battle.
+ *   host: where the host is while they only host: 'bench' (with the others, small, below),
+ *     'none' (not shown: they run the battle unseen, and are still heard), 'float' (a small box
+ *     over the middle of the competitors' lower edge, just above their names), 'top' (a box
+ *     above them, centred), 'row' (a box like theirs, first in the row).
+ *   fits(n, plays): offered for n competitors and whether the host battles; once one no longer
+ *     fits (a competitor taken out), Auto is used.
+ *   vs: a VS badge between the two boxes. spot: the host's pick ('featured': big; 'champion':
+ *     gold border, crown and win streak). short: its name in the layout tray.
+ * After Auto come the eight designs the host asked for, then the earlier ones.
  */
 export const GUEST_LAYOUTS = [
   { key: 'auto', plan: 'auto', label: 'Auto', hint: 'The biggest boxes for every competitor' },
+  { key: 'split', plan: 'side', label: 'Full-screen split', short: 'Split', host: 'none', vs: true, fits: n => n === 2, hint: 'Two big equal boxes, VS between them; you run the battle without a box' },
+  { key: 'middle', plan: 'guest-middle', label: 'Host in the middle', short: 'Host middle', host: 'float', fits: (n, plays) => n === 2 && !plays, hint: 'Both competitors big, you in a small box between them' },
+  { key: 'above', plan: 'guest-above', label: 'Host above', short: 'Host above', host: 'top', fits: (n, plays) => n <= 3 && !plays, hint: 'You above the battle, the competitors big below you' },
+  { key: 'trio', plan: 'side', label: 'Three equal boxes', short: '3 equal', host: 'row', fits: (n, plays) => n === 2 && !plays, hint: 'You and both competitors in three equal boxes' },
+  { key: 'champion', plan: 'side', label: 'Champion vs Challenger', short: 'Champion', host: 'none', vs: true, spot: 'champion', fits: n => n === 2, hint: 'The champion (longest winning streak, or your pick): gold border, crown and streak' },
+  { key: 'grid4', plan: 'grid2', label: 'Four-guest grid', short: '2×2 grid', host: 'none', fits: n => n === 4, hint: 'Four equal boxes, two by two' },
+  { key: 'arena', plan: 'arena', label: 'Five-guest arena', short: 'Arena', host: 'none', fits: n => n >= 5, hint: 'Three on top, the others centred below them' },
+  { key: 'featured', plan: 'host-battle', label: 'Featured competitor', short: 'Featured', host: 'none', spot: 'featured', fits: n => n >= 2, hint: 'The competitor you pick big, the others smaller beside them' },
   { key: 'grid', plan: 'grid', label: 'Equal grid', hint: 'Every competitor in a box of one size' },
   { key: 'side', plan: 'side', label: 'Side by side', hint: 'All the competitors in one row' },
   { key: 'grid2', plan: 'grid2', label: 'Two columns', hint: 'Two competitors a row' },
@@ -82,9 +101,14 @@ export const GUEST_LAYOUTS = [
   { key: 'leader', plan: 'leader-battle', label: 'Leader big', hint: 'Whoever leads big, the others below' },
   { key: 'host', plan: 'host-battle', label: 'Large host', hint: 'You big, the guests beside or below you (when you battle)', hostOnly: true },
 ];
-/** The layout to use: the host's pick, if it fits (Large host only while the host battles), else Auto. */
-export const guestLayoutKey = (k, hostPlays = true) => { const l = GUEST_LAYOUTS.find(x => x.key === k); return l && (!l.hostOnly || hostPlays) ? l.key : 'auto'; };
-export const guestPlan = k => GUEST_LAYOUTS.find(x => x.key === k)?.plan || 'auto';
+const guestLayout = k => GUEST_LAYOUTS.find(x => x.key === k);
+/** Whether a layout is offered for n competitors (n unknown: any number) and whether the host battles. */
+export const guestFits = (l, hostPlays, n = null) => !!l && (!l.hostOnly || hostPlays) && (!l.fits || n == null || l.fits(n, hostPlays));
+/** The layout to use: the host's pick if it fits these competitors (Large host only while the host battles), else Auto. */
+export const guestLayoutKey = (k, hostPlays = true, n = null) => (guestFits(guestLayout(k), hostPlays, n) ? k : 'auto');
+export const guestPlan = k => guestLayout(k)?.plan || 'auto';
+/** What a layout shows besides the competitors: where the host is while they only host, a VS badge, the host's pick. */
+export const guestSpec = k => { const l = guestLayout(k) || GUEST_LAYOUTS[0]; return { host: l.host || 'bench', vs: !!l.vs, spot: l.spot || null }; };
 const WIDESCREEN = 16 / 9;
 
 /* ── Geometry: every plan returns { w, h, cells: [{ x, y, w, h }] } from its own top-left ── */
@@ -216,6 +240,48 @@ function battleSpot(n, W, Hmax, a, wide, host) {
   return { w: W, h: hb + rowsN * (sh + DIVIDER), cells };
 }
 
+/* Five-guest arena: rows of three boxes of one size, a short last row centred (5: three on top,
+   two below them; 6: three and three). */
+function arena(n, W, Hmax, a, wide) {
+  const per = Math.min(3, n), r = Math.ceil(n / per);
+  let cw = (W - DIVIDER * (per - 1)) / per;
+  const ch = Math.max(1, Math.min(cw / a, (Hmax - DIVIDER * (r - 1)) / r));
+  if (wide && cw / ch > a * WIDE_MAX) cw = ch * a * WIDE_MAX;
+  const w = per * cw + DIVIDER * (per - 1), cells = [];
+  chunk(n, per).forEach((cnt, row) => {
+    const x0 = (w - (cnt * cw + DIVIDER * (cnt - 1))) / 2;
+    for (let i = 0; i < cnt; i++) cells.push({ x: x0 + i * (cw + DIVIDER), y: row * (ch + DIVIDER), w: cw, h: ch });
+  });
+  return { w, h: r * ch + DIVIDER * (r - 1), cells };
+}
+/* The host's own box in a Host vs Guests layout while they only host (the last of the n boxes):
+   upright (3:4) for a phone held upright, the cameras' shape (up to 4:3) for wider ones. */
+const hostShape = a => (a < 1 ? 0.75 : Math.min(a, 4 / 3));
+const HOST_MIN = 96; // the shortest host box whose name label stays below the shoulders (legends.css .tl-xs)
+/* Host in the middle: the competitors side by side, each as big as in one row, and the host in a
+   small box over the middle of their lower edge, just above their names (name heights as in
+   legends.css): it covers only the inner edge of each competitor's box, never a face or a name. */
+function hostMiddle(n, W, Hmax, a, wide) {
+  const p = fillRows([n - 1], W, Hmax, a, wide), c = p.cells[0];
+  const nameRow = c.h < 125 || c.w < 80 ? 23 : c.h < 190 || c.w < 120 ? 29 : 38, ha = hostShape(a);
+  let hw = Math.max(72, Math.min(150, p.w * 0.22)), hh = hw / ha;
+  // Up to 40% of their height; at least HOST_MIN tall (its own name stays below its shoulders).
+  if (hh > c.h * 0.4) { hh = Math.min(Math.max(c.h * 0.4, HOST_MIN), c.h - nameRow - 32); hw = hh * ha; }
+  p.cells.push({ x: (p.w - hw) / 2, y: c.h - nameRow - hh, w: hw, h: hh, z: 2, float: true });
+  return p;
+}
+/* Host above: the host in a box above the competitors, centred; the competitors below in one row
+   of equal boxes, as big as the rest of the room lets them be. */
+function hostAbove(n, W, Hmax, a, wide) {
+  // 28% of the height, from HOST_MIN to 200 px, leaving the competitors at least 64 px.
+  const hh = Math.max(48, Math.min(Math.max(HOST_MIN, Math.min(200, Hmax * 0.28)), Hmax - DIVIDER - 64));
+  const row = fillRows([n - 1], W, Math.max(40, Hmax - hh - DIVIDER), a, wide);
+  const hw = Math.min(hh * hostShape(a), row.w * 0.6), w = Math.max(row.w, hw);
+  const cells = row.cells.map(c => ({ ...c, x: c.x + (w - row.w) / 2, y: c.y + hh + DIVIDER }));
+  cells.push({ x: (w - hw) / 2, y: 0, w: hw, h: hh });
+  return { w, h: hh + DIVIDER + row.h, cells };
+}
+
 /* A battle between teams: one team per column, or per row; whichever shows people bigger
    (teams in columns when it's a tie, like the score bar). A 1 vs 1 is always side by side, and
    so is any battle whose grid is the same either way (2 vs 2: 2 × 2). sizes: people per team. */
@@ -322,6 +388,9 @@ export function plan(n, W, Hmax, a = PHONE, { layout = 'auto', team = null, wide
   if (team && team.length >= 2) return teamPlan(team, W, Hmax, a, wide);
   // Host vs Guests (GUEST_LAYOUTS): Leader big and Large host with room for each competitor's buttons.
   if (layout === 'leader-battle' || layout === 'host-battle') return battleSpot(n, W, Hmax, a, wide, layout === 'host-battle');
+  if (layout === 'arena') return arena(n, W, Hmax, a, wide);
+  if (layout === 'guest-middle') return hostMiddle(n, W, Hmax, a, wide);
+  if (layout === 'guest-above') return hostAbove(n, W, Hmax, a, wide);
   switch (layoutKey(layout)) {
     case 'side': return fillRows([n], W, Hmax, a, wide);
     case 'grid2': return fillRows(chunk(n, 2), W, Hmax, a, wide);
@@ -365,7 +434,7 @@ export function cameraAspect(videos) {
  * framing: uid → { x, y } picture positions set by the host.
  * Returns where the stage ended up, for the chat and the panels around it.
  */
-export function layoutStage(stage, tiles, { bench = [], reserve = {}, team = null, layout = 'auto', duel = null, framing = {} } = {}) {
+export function layoutStage(stage, tiles, { bench = [], reserve = {}, team = null, layout = 'auto', duel = null, framing = {}, vs = null } = {}) {
   const S = stage.getBoundingClientRect();
   if (!S.width || !S.height) return null;
   const edge = (els, f) => Math.max(0, ...els.filter(Boolean).map(e => { const r = e.getBoundingClientRect(); return r.height && r.width ? f(r) : 0; }));
@@ -384,7 +453,19 @@ export function layoutStage(stage, tiles, { bench = [], reserve = {}, team = nul
   const aspect = cameraAspect(videos);
   const p = plan(tiles.length, box.w, Math.max(40, box.h), aspect, { layout, team, wide, duel });
   const x0 = box.x + (box.w - p.w) / 2, y0 = box.y + (wide ? Math.max(0, (box.h - p.h) / 2) : 0);
-  tiles.forEach((t, i) => { const c = p.cells[i]; place(t, snap({ left: x0 + c.x, top: y0 + c.y, width: c.w, height: c.h }), aspect, framing, c); });
+  // What sits over the boxes (a floating host box, the VS badge): each box's buttons keep clear of it.
+  const vsBox = vs ? vsSpot(p.cells) : null;
+  const over = [...p.cells.filter(c => c.float), ...(vsBox ? [vsBox] : [])];
+  tiles.forEach((t, i) => {
+    const c = p.cells[i];
+    const avoid = over.filter(o => o !== c && o.x < c.x + c.w && o.x + o.w > c.x && o.y < c.y + c.h && o.y + o.h > c.y)
+      .map(o => ({ x0: o.x - c.x, y0: o.y - c.y, x1: o.x + o.w - c.x, y1: o.y + o.h - c.y }));
+    place(t, snap({ left: x0 + c.x, top: y0 + c.y, width: c.w, height: c.h }), aspect, framing, c, avoid);
+  });
+  if (vs) {
+    vs.hidden = !vsBox;
+    if (vsBox) Object.assign(vs.style, { left: `${Math.round(x0 + vsBox.x)}px`, top: `${Math.round(y0 + vsBox.y)}px`, width: `${Math.round(vsBox.w)}px`, height: `${Math.round(vsBox.h)}px`, fontSize: `${Math.round(vsBox.w * 0.36)}px` });
+  }
   let end = y0 + p.h;
   if (bench.length) {
     let bw = benchH * aspect;
@@ -404,6 +485,17 @@ export function layoutStage(stage, tiles, { bench = [], reserve = {}, team = nul
   };
 }
 
+/* The VS badge: on the divider between the first two boxes when they are side by side, halfway
+   down; smaller on small boxes, none on the smallest. */
+function vsSpot(cells) {
+  const [a, b] = cells;
+  if (!a || !b || a.z || b.z || Math.abs(a.y - b.y) > 1 || Math.abs(a.h - b.h) > 1 || b.x < a.x + a.w - 1 || b.x > a.x + a.w + 8) return null;
+  const w = Math.min(a.w, b.w);
+  if (a.h < 125 || w < 80) return null;
+  const d = a.h < 190 || w < 120 ? 32 : 42;
+  return { x: (a.x + a.w + b.x) / 2 - d / 2, y: a.y + a.h / 2 - d / 2, w: d, h: d };
+}
+
 /** A box's main picture (not the blurred copy behind it). */
 const mainVideo = t => t.querySelector(':scope > video:not(.tl-blur)');
 /** A camera's own shape (w/h), once its size is known. */
@@ -412,9 +504,10 @@ const ownAspect = v => (v?.videoWidth && v.videoHeight ? v.videoWidth / v.videoH
 /* One box: its place r (whole pixels), how its picture fills it, and its badges' size. Those two
    are decided on the layout's own cell c, before rounding: boxes of one size in a layout come out
    alike, even where rounding leaves one a pixel wider than the box beside it. */
-function place(t, r, aspect, framing, c = { w: r.width, h: r.height }) {
+function place(t, r, aspect, framing, c = { w: r.width, h: r.height }, avoid = []) {
   Object.assign(t.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`, zIndex: c.z ? String(c.z) : '' });
-  t.classList.toggle('tl-corner', !!c.z); // a box over a corner of another (battle layouts Me big / Opponent big)
+  t.classList.toggle('tl-corner', !!c.z && !c.float); // a box over a corner of another (battle layouts Me big / Opponent big)
+  t.classList.toggle('tl-float', !!c.float); // the host's small box over two competitors (Host in the middle)
   const v = mainVideo(t), fa = ownAspect(v) || aspect;
   const fill = fills(c.w / c.h, fa);
   t.dataset.fit = fill ? 'cover' : 'contain';
@@ -423,7 +516,7 @@ function place(t, r, aspect, framing, c = { w: r.width, h: r.height }) {
   t.style.setProperty('--fx', `${fx}%`);
   t.style.setProperty('--fy', `${fy}%`);
   backdrop(t, v, !fill);
-  sizeClass(t, { width: c.w, height: c.h }, { fill, aspect: fa, fx, fy });
+  sizeClass(t, { width: c.w, height: c.h }, { fill, aspect: fa, fx, fy, avoid });
 }
 
 /* A Host vs Guests competitor's box has their place and taps at the top and their name at the
@@ -531,37 +624,67 @@ function sizeClass(t, r, pic = null) {
   // ones (2v2 on phones, battles on small phones) have room there for one row only, the name's:
   // the buttons go up the box's right side, beside the face (tl-side).
   const tall = r.height >= r.width * 1.6 && r.height >= 220;
-  t.classList.toggle('tl-tall', tall);
-  let side = !tall && !thumb && r.width >= 100 && r.width < 260 && r.height >= 104, up = null;
-  if (pic && !tall && !thumb && pic.aspect > 0 && t.classList.contains('sb-in')) {
+  let side = !tall && !thumb && r.width >= 100 && r.width < 260 && r.height >= 104, up = null, row = tall, left = false;
+  if (pic && !thumb && pic.aspect > 0 && t.classList.contains('sb-in')) {
     // A stage battle's box (Host vs Guests, all vs all, teams; a duel's boxes keep the rule
     // above, and a duel's corner box has its buttons at the top): where the picture puts the
     // head and shoulders decides between the two places, the corner (one row) and the right
     // edge (one above the other, halfway down). The one above is kept unless it would cover
     // them and the other wouldn't: on a small box filled by an upright picture the right edge
-    // is on a shoulder; on one showing it whole, the corner is.
+    // is on a shoulder; on one showing it whole, the corner is. Whatever sits over the box
+    // (pic.avoid: a Host vs Guests layout's VS badge or the host's floating box) is kept clear
+    // the same way, tall boxes included (their row above the name moves up the right edge): the
+    // buttons go up the right edge, raised above it, else down the left edge (the left box of
+    // two, whose right edge has the VS badge or the host's box on it), else in the corner.
     // (button sizes and insets as legends.css sets them; a Host vs Guests battle's smallest boxes
     // have slightly smaller buttons, tighter in the corner: five or six battle on a phone)
     const guests = xs && !!t.closest('.stage[data-guest-layout]');
     const narrow = r.width < 170, b = xs ? (guests ? 22 : 24) : sm ? (narrow ? 24 : 26) : narrow ? 30 : 36, inset = guests ? 3 : xs || sm ? 4 : 6, gap = inset;
-    const pts = figurePoints(r.width, r.height, pic), colH = 2 * b + gap;
+    const pts = figurePoints(r.width, r.height, pic), colH = 2 * b + gap, avoid = pic.avoid || [];
     const covers = (x0, y0, x1, y1) => pts.some(([x, y]) => x >= x0 - 2 && x <= x1 + 2 && y >= y0 - 2 && y <= y1 + 2);
+    const blocked = (x0, y0, x1, y1) => avoid.some(o => x0 < o.x1 + 3 && x1 > o.x0 - 3 && y0 < o.y1 + 3 && y1 > o.y0 - 3);
     const x0 = r.width - inset - b, x1 = r.width - inset;
-    const sideOk = r.height >= colH + 2 * inset && !covers(x0, (r.height - colH) / 2, x1, (r.height + colH) / 2);
-    const cornerOk = !covers(r.width - inset - 2 * b - gap, r.height - inset - b, r.width - inset, r.height - inset);
-    if (side && !sideOk && cornerOk) side = false;
-    else if (!side && !cornerOk && sideOk) side = true;
-    else if (!sideOk && !cornerOk) {
-      // Neither (a short box, the picture moved up for the name: battleFocusY): the right edge,
-      // raised to just above the shoulder below it, if that's still below the corner's Manage
-      // button (on the host's phone) and clear of the head.
+    const colOk = (y, xa = x0, xb = x1) => y >= 0 && y + colH <= r.height && !covers(xa, y, xb, y + colH) && !blocked(xa, y, xb, y + colH);
+    const mid = (r.height - colH) / 2, roomy = r.height >= colH + 2 * inset, sideOk = roomy && colOk(mid);
+    // The left edge, halfway down: clear of the taps badge above and the name below (legends.css sizes).
+    const leftOk = () => !!avoid.length && roomy && colOk(mid, inset, inset + b)
+      && mid >= (xs || sm ? 20 : 30) + gap && mid + colH <= r.height - (xs ? 23 : sm ? 29 : 38) - gap;
+    // The right edge, raised to just above what is below it (a shoulder, or something over the
+    // box), if that's still below the corner's Manage button (on the host's phone) and clear of the head.
+    const raised = () => {
       const minTop = (xs ? 22 : sm ? 27 : 32) + gap;
-      const under = pts.filter(([x, y]) => x >= x0 - 2 && x <= x1 + 2 && y > minTop + colH / 2).map(([, y]) => y);
-      const y0 = Math.min((r.height - colH) / 2, (under.length ? Math.min(...under) : r.height) - 3 - colH);
-      if (y0 >= minTop && !covers(x0, y0, x1, y0 + colH)) { side = true; up = Math.round(y0); }
+      const under = [...pts.filter(([x, y]) => x >= x0 - 2 && x <= x1 + 2 && y > minTop + colH / 2).map(([, y]) => y),
+        ...avoid.filter(o => o.x0 < x1 + 3 && o.x1 > x0 - 3 && o.y1 > minTop + colH / 2).map(o => o.y0)];
+      const y0 = Math.min(mid, (under.length ? Math.min(...under) : r.height) - 3 - colH);
+      return y0 >= minTop && colOk(y0) ? Math.round(y0) : null;
+    };
+    const cx0 = r.width - inset - 2 * b - gap, cy0 = r.height - inset - b;
+    const cornerOk = !covers(cx0, cy0, x1, r.height - inset) && !blocked(cx0, cy0, x1, r.height - inset);
+    if (tall) {
+      // One row just above the name (legends.css .tl-tall), unless something sits over it there.
+      const y1 = r.height - 38;
+      if (blocked(r.width - inset - 2 * b - gap, y1 - b, x1, y1)) {
+        const y = sideOk ? null : raised();
+        if (sideOk || y != null) { row = false; side = true; up = y; }
+        else if (leftOk()) { row = false; side = true; left = true; }
+      }
+    } else if (side && !sideOk && roomy && !covers(x0, mid, x1, mid + colH)) {
+      // Halfway down the right edge is clear of the picture but not of what sits over the box
+      // (the VS badge, the host's box): raised above it, else the left edge, else the corner
+      // (where the name has less room).
+      const y = raised();
+      if (y != null) up = y; else if (leftOk()) left = true; else if (cornerOk) side = false;
+    } else {
+      if (side && !sideOk && cornerOk) side = false;
+      else if (!side && !cornerOk && sideOk) side = true;
+      // Neither (a short box, the picture moved up for the name: battleFocusY; or something over
+      // the box): the right edge, raised; else the left edge.
+      else if (!sideOk && !cornerOk) { const y = raised(); if (y != null) { side = true; up = y; } else if (leftOk()) { side = true; left = true; } }
     }
   }
+  t.classList.toggle('tl-tall', row);
   t.classList.toggle('tl-side', side);
   t.classList.toggle('tl-act-up', up != null);
+  t.classList.toggle('tl-act-left', left);
   if (up != null) t.style.setProperty('--act-top', `${up}px`); else t.style.removeProperty('--act-top');
 }

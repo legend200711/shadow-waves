@@ -24,7 +24,7 @@ import { mountStageBattle } from '../ui/stage-battle-ui.js';
 import * as SB from '../services/battle-session.js';
 import * as GB from '../services/guest-battle.js';
 import { guestSetupPanel, lobbyBanner, inviteCard } from '../ui/guest-lobby.js';
-import { layoutStage, arrange, LAYOUTS, layoutKey, keepBackdrop, FOCUS, BATTLE_LAYOUTS, battleLayoutKey, GUEST_LAYOUTS, guestLayoutKey, guestPlan } from '../ui/stage-layout.js';
+import { layoutStage, arrange, LAYOUTS, layoutKey, keepBackdrop, FOCUS, BATTLE_LAYOUTS, battleLayoutKey, GUEST_LAYOUTS, guestLayoutKey, guestPlan, guestSpec, guestFits } from '../ui/stage-layout.js';
 import { speakingMeter } from '../ui/speaking.js';
 import { mountLink } from '../ui/live-link.js';
 import * as DFS from '../services/daily-flame.js';
@@ -346,16 +346,29 @@ export async function render(root, { params }) {
     // The host's layout (or their preview of one) when no battle is running; a battle keeps its
     // own arrangement and the layout comes back when it ends. Changing it only moves boxes.
     const lay = currentLayout();
-    // A Host vs Guests battle: the layout the host picked for it (room.guestLayout, GUEST_LAYOUTS).
-    const gl = sb?.guests ? guestLayoutKey(room.guestLayout, !!sb.battle?.hostPlays) : null;
-    let people = everyone, bench = [], team = null, duelLayout = null;
+    // A Host vs Guests battle: the layout the host picked for it (room.guestLayout, GUEST_LAYOUTS),
+    // if it fits the competitors still in it.
+    const gl = sb?.guests ? guestLayoutKey(room.guestLayout, !!sb.battle?.hostPlays, GB.stillIn(sb.battle).length || null) : null;
+    const gs = gl ? guestSpec(gl) : null;
+    let people = everyone, bench = [], team = null, duelLayout = null, hostBox = false;
     if (duel) {
       // This live's host and the other live's host, in the battle layout the host picked
       // (room.battleLayout, ui/stage-layout.js BATTLE_LAYOUTS); this live's co-hosts on the bench.
       people = [everyone[0], { ...duel.opponent, host: true, opponent: true }];
       bench = everyone.slice(1).filter(p => p.uid !== duel.opponent.uid);
       duelLayout = { layout: battleLayoutKey(room.battleLayout), lead: duel.lead ?? null };
-    } else if (sb) ({ main: people, bench, team } = sb.arrange(everyone, { layout: gl }));
+    } else if (sb) {
+      ({ main: people, bench, team } = sb.arrange(everyone, { layout: gl, spot: gs?.spot && room.guestSpot?.battle === sb.id ? room.guestSpot.uid : null }));
+      // Host vs Guests, the host only hosting: their box goes where the layout puts it (in the
+      // row, over the competitors, above them) or isn't shown (they're still heard); else the bench.
+      const hp = gs && gs.host !== 'bench' && !sb.battle?.hostPlays ? bench.find(p => p.uid === hostUid) : null;
+      if (hp) {
+        bench = bench.filter(p => p !== hp);
+        if (gs.host === 'row') people = [hp, ...people];
+        else if (gs.host !== 'none') people = [...people, hp];
+        hostBox = gs.host !== 'none';
+      }
+    }
     else if (lay.key === 'spotlight') { const spot = everyone.find(p => p.uid === lay.spot) || everyone[0]; people = [spot, ...everyone.filter(p => p !== spot)]; }
     const ordered = [...people, ...bench];
     stageEl.className = `stage n${ordered.length}${ordered.length > 1 ? ' fit' : ''}${sb || duel ? ' battling' : ''}${duel ? ' dueling' : ''}`;
@@ -366,11 +379,21 @@ export async function render(root, { params }) {
     if (op) pmap.set(op.identity, op);
     syncMeter(pmap);
     const tiles = ordered.map(person => cameraBox(person, pmap.get(person.uid), { sb, duel, big: ordered.length <= 2 }));
+    // The host's own box in a Host vs Guests layout: on the stage, not the bench.
+    if (hostBox) tiles.find(t => t.dataset.seat === hostUid)?.classList.replace('sb-bench', 'gb-host-box');
     mount(stageEl, ...tiles);
+    // Full-screen split, Champion vs Challenger: VS between the two (placed by layoutStage).
+    const vs = gs?.vs && people.length === 2 ? h('div.gb-vs', { 'data-vs': '1', 'data-rec': '', 'data-rec-fill': '#1d3f8f', hidden: true }, 'VS') : null;
+    if (vs) stageEl.appendChild(vs);
+    // Featured / Champion: the tray's names follow who is in the big or crowned box now.
+    if (gs?.spot && !layoutTray.hidden) paintTray();
     stageEl.dataset.layout = sb ? 'battle' : duel ? 'duel' : lay.key;
     if (duelLayout) stageEl.dataset.battleLayout = duelLayout.layout; else delete stageEl.dataset.battleLayout;
     if (gl) stageEl.dataset.guestLayout = gl; else delete stageEl.dataset.guestLayout;
-    lastLayout = { tiles: tiles.slice(0, people.length), bench: tiles.slice(people.length), team, duel: duelLayout, layout: gl ? guestPlan(gl) : sb || duel ? 'auto' : lay.key };
+    // (Host in the middle / Host above draw the host's box last: without it, the competitors' row.)
+    const gp = gl ? guestPlan(gl) : null;
+    lastLayout = { tiles: tiles.slice(0, people.length), bench: tiles.slice(people.length), team, duel: duelLayout, vs,
+      layout: gp ? (!hostBox && /^guest-/.test(gp) ? 'side' : gp) : sb || duel ? 'auto' : lay.key };
     relayout();
     if (videoNote && !participants.length && !people.length) {
       stageEl.appendChild(h('div', { style: { position: 'absolute', left: '12px', right: '12px', top: '45%', display: 'flex', justifyContent: 'center', pointerEvents: 'none' } },
@@ -461,7 +484,7 @@ export async function render(root, { params }) {
       const sbHud = battleCtl?.kind === 'stage' && battleCtl.active ? battleCtl.hud : null;
       const duelHud = battleCtl?.kind === 'duel' && battleCtl.active ? battleCtl.hud : null;
       const L = layoutStage(stageEl, lastLayout.tiles, {
-        bench: lastLayout.bench, team: lastLayout.team, duel: lastLayout.duel, layout: lastLayout.layout, framing: framingNow(),
+        bench: lastLayout.bench, team: lastLayout.team, duel: lastLayout.duel, layout: lastLayout.layout, framing: framingNow(), vs: lastLayout.vs,
         reserve: { top: [topBar, sbHud, duelHud], bottom: [bar, !wide && toolsOn ? tools : null, trayOn ? layoutTray : null, dockOn ? lobbyDock : null], right: [tools], chat: true },
       });
       if (!L) return;
@@ -702,6 +725,8 @@ export async function render(root, { params }) {
     const classic = h('div', { 'data-classic-setup': '1' }, stagePeople().length >= 2 ? stageBattleSetup() : null);
     guestPanel = guestSetupPanel({ hostUid, getPeople: stagePeople, getLobby: openLobby, battleState,
       onInviteViewers: () => { sheet.close(); inviteSheet(); },
+      // Sent: back to the live; the answers come in on the docked summary (Manage opens them all).
+      onSent: () => sheet.close(),
       onStarted: () => sheet.close(),
       onPaint: open => { classic.hidden = open; } });
     paintLobby();
@@ -1018,16 +1043,27 @@ export async function render(root, { params }) {
   const currentLayout = () => ({ key: layoutKey(previewLayout ? previewLayout.key : room?.layout), spot: previewLayout ? previewLayout.spot : room?.spotlight || null });
   const layoutLabel = k => LAYOUTS.find(l => l.key === k)?.label || 'Auto';
   /** A small drawing of a layout for the people on stage now, on this screen's shape (duel: a battle layout, this live's host lit). */
-  function layoutThumb(key, n, { duel = false } = {}) {
+  /* A layout's drawing for the picker. marks (Host vs Guests): { big: the box drawn gold (the
+     leader, the featured or crowned one), host: the host's own box (drawn grey), vs }. */
+  function layoutThumb(key, n, { duel = false, marks = null } = {}) {
     const b = lastBox?.box || { x: 0, y: 0, w: 390, h: 520 }, aspect = lastBox?.aspect || 9 / 16;
     const { tiles } = arrange(n, { x: 0, y: 0, w: b.w, h: b.h }, aspect, duel ? { duel: { layout: key, lead: 0 } } : { layout: key });
     // Drawn around the boxes themselves, so the arrangement is what shows.
     const x0 = Math.min(...tiles.map(t => t.left)), y0 = Math.min(...tiles.map(t => t.top));
     const w = Math.max(...tiles.map(t => t.left + t.width)) - x0, hh = Math.max(...tiles.map(t => t.top + t.height)) - y0;
     const pad = Math.max(w, hh) * 0.06, sw = Math.max(1.5, Math.max(w, hh) / 46 * 1.6);
+    const cls = i => (marks ? (i === marks.host ? 'lt-host' : i === marks.big ? 'lt-big' : 'lt-cam') : i === 0 && (duel || key === 'spotlight' || key === 'host') ? 'lt-big' : 'lt-cam');
+    const [a, c] = tiles, vs = marks?.vs && a && c ? `<circle cx="${(a.left + a.width + c.left) / 2}" cy="${a.top + a.height / 2}" r="${Math.max(w, hh) * 0.09}" class="lt-vs"/>` : '';
     return `<svg viewBox="${Math.round(x0 - pad)} ${Math.round(y0 - pad)} ${Math.round(w + 2 * pad)} ${Math.round(hh + 2 * pad)}" width="46" height="46" preserveAspectRatio="xMidYMid meet" aria-hidden="true">`
       + `<rect x="${Math.round(x0 - pad)}" y="${Math.round(y0 - pad)}" width="${Math.round(w + 2 * pad)}" height="${Math.round(hh + 2 * pad)}" rx="${Math.round(pad * 1.5)}" class="lt-bg"/>`
-      + tiles.map((t, i) => [t, i]).sort((x, y) => (x[0].z || 0) - (y[0].z || 0)).map(([t, i]) => `<rect x="${t.left + sw / 2}" y="${t.top + sw / 2}" width="${Math.max(1, t.width - sw)}" height="${Math.max(1, t.height - sw)}" rx="${Math.round(sw)}" class="${i === 0 && (duel || key === 'spotlight' || key === 'host') ? 'lt-big' : 'lt-cam'}"/>`).join('') + '</svg>';
+      + tiles.map((t, i) => [t, i]).sort((x, y) => (x[0].z || 0) - (y[0].z || 0)).map(([t, i]) => `<rect x="${t.left + sw / 2}" y="${t.top + sw / 2}" width="${Math.max(1, t.width - sw)}" height="${Math.max(1, t.height - sw)}" rx="${Math.round(sw)}" class="${cls(i)}"/>`).join('') + vs + '</svg>';
+  }
+  /* A Host vs Guests layout's drawing for n competitors: the host's own box where the layout puts
+     it while they only host, the big or crowned box gold, the VS badge. */
+  function guestThumb(l, n, plays) {
+    const sp = guestSpec(l.key), hostIn = !plays && ['row', 'float', 'top'].includes(sp.host), count = n + (hostIn ? 1 : 0);
+    const marks = { big: sp.spot || l.key === 'leader' || l.key === 'host' ? (hostIn && sp.host === 'row' ? 1 : 0) : null, host: !hostIn ? null : sp.host === 'row' ? 0 : count - 1, vs: sp.vs && n === 2 };
+    return layoutThumb(l.plan, count, { marks });
   }
   /* Framing: the host moves one person's picture in its box (when the box crops it), for
      everyone. Shown at once on this phone; saved a moment after the last tap. */
@@ -1110,12 +1146,16 @@ export async function render(root, { params }) {
         } }, `Apply ${layoutLabel(previewLayout.key)}`)) : null);
     relayout();
   }
-  /* Host vs Guests battle layouts (ui/stage-layout.js GUEST_LAYOUTS): a tap applies one for
-     everyone on this live (room.guestLayout). Large host only while the host battles. */
+  /* Host vs Guests battle layouts (ui/stage-layout.js GUEST_LAYOUTS): those that fit the
+     competitors still in it (Large host only while the host battles); a tap applies one for
+     everyone on this live (room.guestLayout). Featured and Champion add who goes in the big or
+     crowned box (room.guestSpot). */
   function paintGuestTray() {
-    const b = battleCtl.battle, plays = !!b?.hostPlays;
-    const applied = guestLayoutKey(room.guestLayout, plays), n = Math.max(2, GB.stillIn(b).length);
-    const key = JSON.stringify(['guests', applied, plays, n, lastBox?.k]);
+    const sb = battleCtl, b = sb.battle, plays = !!b?.hostPlays, n = Math.max(2, GB.stillIn(b).length);
+    const list = GUEST_LAYOUTS.filter(l => guestFits(l, plays, n));
+    const applied = guestLayoutKey(room.guestLayout, plays, n), spot = guestSpec(applied).spot;
+    const comp = spot ? stagePeople().filter(p => sb.competing(p.uid)) : [];
+    const key = JSON.stringify(['guests', applied, plays, n, lastBox?.k, spot && sb.spot, comp.map(p => p.uid + p.name)]);
     if (key === trayKey) return;
     trayKey = key;
     mount(layoutTray,
@@ -1123,12 +1163,20 @@ export async function render(root, { params }) {
         h('span.tiny.muted.truncate', { 'data-layout-note': '1' }, `${n} battling · everyone on your live sees the layout you pick`),
         h('div.grow'),
         h('button.lt-x', { 'aria-label': 'Close layouts', 'data-layout-close': '1', onclick: () => { trayOpen = false; trayKey = ''; paintTray(); paintStage(); paintBar(); } }, raw(icon('close', 16)))),
-      h('div.lt-row', GUEST_LAYOUTS.filter(l => !l.hostOnly || plays).map(l => h(`button.lt-opt${l.key === applied ? '.on' : ''}`, { type: 'button', 'data-guest-layout-pick': l.key, title: l.hint, 'aria-pressed': String(l.key === applied), onclick: async e => {
-        if (l.key === guestLayoutKey(room.guestLayout, plays)) return;
+      h('div.lt-row', list.map(l => h(`button.lt-opt${l.key === applied ? '.on' : ''}`, { type: 'button', 'data-guest-layout-pick': l.key, title: `${l.label}: ${l.hint}`, 'aria-label': l.label, 'aria-pressed': String(l.key === applied), onclick: async e => {
+        if (l.key === guestLayoutKey(room.guestLayout, plays, n)) return;
         e.currentTarget.disabled = true;
         try { await L.setGuestLayout(hostUid, l.key); toast(`Battle layout: ${l.label}`); } catch (x) { toast(errMsg(x), { type: 'error' }); }
         trayKey = ''; paintTray();
-      } }, raw(layoutThumb(l.plan, n)), h('span', l.label)))));
+      } }, raw(guestThumb(l, n, plays)), h('span', l.short || l.label)))),
+      // Featured / Champion: who is in the big or crowned box (everyone sees the host's pick).
+      comp.length ? h('div.lt-spot', { 'data-guest-spot-row': spot }, h('span.tiny.muted', spot === 'champion' ? 'Champion:' : 'Big box:'),
+        comp.map(p => h(`button.chip${sb.spot === p.uid ? '.on' : ''}`, { type: 'button', 'data-guest-spot': p.uid, 'aria-pressed': String(sb.spot === p.uid), onclick: async e => {
+          if (sb.spot === p.uid) return;
+          // (the button kept: after the wait the event no longer has it)
+          const btn = e.currentTarget; btn.disabled = true;
+          try { await L.setGuestSpot(hostUid, sb.id, p.uid); } catch (x) { toast(errMsg(x), { type: 'error' }); btn.disabled = false; }
+        } }, p.name))) : null);
     relayout();
   }
   /* Host vs host battle layouts (ui/stage-layout.js BATTLE_LAYOUTS): a tap applies one for
