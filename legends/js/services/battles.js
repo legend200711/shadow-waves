@@ -87,6 +87,18 @@ export function watchRecord(uid, cb) {
   return onSnapshot(recordRef(uid), s => cb(normRecord(s.exists() ? s.data() : null)), e => { console.warn('[battle] record', e.code); cb(null); });
 }
 export const getRecord = uid => getDoc(recordRef(uid)).then(s => normRecord(s.exists() ? s.data() : null));
+/**
+ * A Legend's record in another battle mode: battleStats/{uid}/modes/{mode} ('guests': Host vs
+ * Guests, services/guest-battle.js). The same fields and the same steps (nextRecord), kept
+ * apart so the Host vs Host figures keep their meaning.
+ */
+export const modeRecordRef = (uid, mode) => doc(db, COL.battleStats, uid, 'modes', mode);
+export function watchModeRecord(uid, mode, cb) {
+  // lastBattle too: the results show a record once their battle is in it.
+  return onSnapshot(modeRecordRef(uid, mode), s => cb({ ...normRecord(s.exists() ? s.data() : null), lastBattle: (s.exists() && s.data().lastBattle) || null }),
+    e => { console.warn('[battle] record', e.code); cb(null); });
+}
+export const getModeRecord = (uid, mode) => getDoc(modeRecordRef(uid, mode)).then(s => normRecord(s.exists() ? s.data() : null));
 const roomRef = uid => doc(db, COL.liveRooms, uid);
 
 /** Host vs host battle lengths (seconds): 1, 3 or 5 minutes. */
@@ -352,14 +364,18 @@ export async function battleHistory(uid, max = 30) {
 export function battleStats(list) {
   const s = { total: list.length, wins: 0, losses: 0, draws: 0, winPct: 0, longestStreak: 0, currentStreak: 0, opponents: [], capped: list.length >= HISTORY_MAX, duels: 0 };
   let run = 0;
-  for (const b of [...list].reverse()) {
+  // A Host vs Guests competitor the host took out has no result for that battle.
+  const counted = list.filter(b => b.result !== 'OUT');
+  s.total = counted.length;
+  for (const b of [...counted].reverse()) {
     if (b.result === 'WIN') { s.wins++; run++; s.longestStreak = Math.max(s.longestStreak, run); }
     else if (b.result === 'DRAW') s.draws++;
     else { run = 0; s.losses++; }
   }
-  for (const b of list) { if (b.result === 'DRAW') continue; if (b.result !== 'WIN') break; s.currentStreak++; }
-  const stage = list.filter(b => b.kind === 'stage');
-  s.duels = list.length - stage.length;
+  for (const b of counted) { if (b.result === 'DRAW') continue; if (b.result !== 'WIN') break; s.currentStreak++; }
+  // Host vs Guests battles have their own stored record (battleStats/{uid}/modes/guests).
+  const stage = counted.filter(b => b.kind === 'stage' && b.mode !== 'guests');
+  s.duels = list.filter(b => b.kind !== 'stage').length;
   s.stage = stage.reduce((r, b) => { r[b.result === 'WIN' ? 'wins' : b.result === 'DRAW' ? 'draws' : 'losses']++; return r; }, { total: stage.length, wins: 0, losses: 0, draws: 0 });
   s.winPct = s.total ? Math.round((s.wins / s.total) * 100) : 0;
   const opp = new Map();
@@ -379,8 +395,13 @@ function withResult(b, uid) {
     const others = Object.entries(scores).filter(([k]) => k !== mine);
     const best = others.sort((x, y) => y[1] - x[1])[0];
     const rivals = (b.participants || []).filter(u => u !== uid && b.teamOf?.[u] !== mine);
-    const label = b.format === 'ffa' ? `Free-for-all · ${(b.participants || []).length}` : `${b.format.replace('v', ' vs ')}`;
-    return { ...b, result: b.winner === 'draw' ? 'DRAW' : b.winner === mine ? 'WIN' : 'LOSS', mine: scores[mine] || 0, theirs: best ? best[1] : 0,
+    // Host vs Guests (as the rules record it): a draw is a draw for the top scorers only; someone
+    // taken out of the battle has no result.
+    const guests = b.mode === 'guests', top = Math.max(0, ...Object.values(scores));
+    const label = guests ? `Host vs Guests · ${(b.participants || []).length}` : b.format === 'ffa' ? `Free-for-all · ${(b.participants || []).length}` : `${b.format.replace('v', ' vs ')}`;
+    const result = guests && (b.removed || []).includes(uid) ? 'OUT'
+      : b.winner === 'draw' ? (guests && (scores[mine] || 0) < top ? 'LOSS' : 'DRAW') : b.winner === mine ? 'WIN' : 'LOSS';
+    return { ...b, result, mine: scores[mine] || 0, theirs: best ? best[1] : 0,
       opp: { uid: rivals[0] || b.room, name: `${label} · ${rivals.map(u => b.names?.[u] || 'Legend').join(', ')}`, avatar: b.avatars?.[rivals[0]] || '', avatarName: b.names?.[rivals[0]] || 'Legend' } };
   }
   const isA = b.a === uid;

@@ -19,6 +19,9 @@
  *     points         { uid: n }  each person's battle points: the viewers' taps on them
  *     scores         { t0: n, … } each team's points (always the sum of its members' taps)
  *     winner         't0'…'t5' | 'draw', written when the host finalises
+ *     mode           'guests' for a Host vs Guests battle (services/guest-battle.js): it starts as
+ *                    invitations (status 'invited'), competitors can be taken out (removed), and
+ *                    it ends with every competitor's record (battleStats/{uid}/modes/guests)
  *
  * Points: viewers' taps only. A tap on a battling person's Flame button is 1 point for that
  * person and their team (batched, at most 25 a write, checked by the rules), so teammates' taps
@@ -28,7 +31,7 @@
 import { db } from '../core/firebase.js';
 import { doc, addDoc, updateDoc, collection, onSnapshot, serverTimestamp, increment, runTransaction } from '../core/fb.js';
 import { COL, APP } from '../core/config.js';
-import { phaseOf, TAP_WINDOW_MS } from './battles.js';
+import { phaseOf, TAP_WINDOW_MS, modeRecordRef, nextRecord } from './battles.js';
 import { requireFeature } from './platform.js';
 import { serverNow, startClock } from '../core/clock.js';
 
@@ -127,14 +130,31 @@ export function winnerOf(scores = {}) {
   const lead = e.filter(([, v]) => (v || 0) === top);
   return lead.length === 1 ? lead[0][0] : 'draw';
 }
-/** Host finalises once time is up and the last taps are in (see TAP_WINDOW_MS). Idempotent. */
+/**
+ * Host finalises once time is up and the last taps are in (see TAP_WINDOW_MS). Idempotent.
+ * A Host vs Guests battle also counts in the record of every competitor still in it, in the
+ * same transaction (the rules require it): the top scorer wins, competitors sharing the top
+ * score draw, everyone else loses. A host who only hosts, and anyone taken out, gets nothing.
+ */
 export async function finalizeStageBattle(id) {
   await runTransaction(db, async tx => {
     const s = await tx.get(battleRef(id));
     if (!s.exists()) return;
     const b = s.data();
     if (b.status !== 'active') return;
-    tx.update(battleRef(id), { status: 'ended', winner: winnerOf(b.scores), endedAt: serverTimestamp() });
+    const winner = winnerOf(b.scores);
+    if (b.mode === 'guests') {
+      const out = new Set(b.removed || []);
+      const who = (b.participants || []).filter(u => !out.has(u) && b.teamOf?.[u]);
+      const recs = await Promise.all(who.map(u => tx.get(modeRecordRef(u, 'guests'))));
+      const top = Math.max(0, ...who.map(u => b.scores?.[b.teamOf[u]] || 0));
+      who.forEach((u, i) => {
+        const mine = b.scores?.[b.teamOf[u]] || 0;
+        const result = winner === b.teamOf[u] ? u : winner === 'draw' && mine === top ? 'draw' : null;
+        tx.set(modeRecordRef(u, 'guests'), nextRecord(recs[i].exists() ? recs[i].data() : null, u, { id, winner: result, endsAt: b.endsAt }));
+      });
+    }
+    tx.update(battleRef(id), { status: 'ended', winner, endedAt: serverTimestamp() });
   });
 }
 
@@ -185,12 +205,12 @@ async function flushTaps() {
  * Just hang out; a cancelled battle comes off the stage at once.
  * It never touches the live connection.
  *
- *   new BattleSession({ battleId, isHost, onChange(state) })
+ *   new BattleSession({ battleId, isHost, me, onChange(state) })
  *   state: { battle, phase: 'countdown'|'live'|'finishing'|'ended'|'cancelled'|'none', left (s), countdown (s), standings }
  */
 export class BattleSession {
-  constructor({ battleId, isHost, onChange }) {
-    this.id = battleId; this.isHost = isHost; this.onChange = onChange || (() => {});
+  constructor({ battleId, isHost, me = null, onChange }) {
+    this.id = battleId; this.isHost = isHost; this.me = me; this.onChange = onChange || (() => {});
     this.battle = null; this.phase = 'none'; this.destroyed = false; this.finalizing = false;
     startClock();
     this.unsub = onSnapshot(battleRef(battleId), s => {
@@ -216,7 +236,11 @@ export class BattleSession {
     const prev = this.phase, b = this.battle, now = serverNow();
     this.phase = b ? phaseOf(b, now) : 'none';
     // The host decides the winner once the last taps are in (sent every 0.9 s, accepted until 2 s after the end).
-    if (this.phase === 'finishing' && this.isHost && !this.finalizing && now >= b.endsAt + TAP_WINDOW_MS) {
+    // A Host vs Guests battle keeps records, so a competitor's phone does it a little later if
+    // the host's hasn't (the host's phone may be gone); the transaction counts it once.
+    const due = this.isHost ? b?.endsAt + TAP_WINDOW_MS
+      : b?.mode === 'guests' && b.participants?.includes(this.me) && !(b.removed || []).includes(this.me) ? b.endsAt + TAP_WINDOW_MS + 4000 : Infinity;
+    if (this.phase === 'finishing' && !this.finalizing && now >= due) {
       this.finalizing = true;
       finalizeStageBattle(this.id).catch(e => console.warn('[stage battle] finalize', e.code || e))
         .finally(() => setTimeout(() => { this.finalizing = false; }, 3000));

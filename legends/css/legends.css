@@ -787,6 +787,9 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .stage.fit .tile-live.tl-tall:not(.tl-sm):not(.tl-xs) > .sb-actions { bottom: 38px; }
 .stage.fit .tile-live.tl-narrow.tl-sm:has(> .sb-actions) .tl-name { max-width: calc(100% - 64px); } /* its buttons are 24 px */
 .stage.fit .tile-live.tl-side > .sb-actions { top: 50%; bottom: auto; transform: translateY(-50%); flex-direction: column; }
+/* ... raised to just above the shoulder below it where halfway down would cover it (short boxes:
+   js/ui/stage-layout.js sizeClass sets --act-top) */
+.stage.fit .tile-live.tl-side.tl-act-up > .sb-actions { top: var(--act-top); transform: none; }
 .stage.fit .tile-live.tl-side:has(> .sb-actions) .tl-name { max-width: calc(100% - 12px); }
 .stage.fit .tile-live.tl-side.tl-sm:has(> .sb-actions) .tl-name { max-width: calc(100% - 8px); }
 .stage.fit .tile-live.tl-side.tl-xs:has(> .sb-actions) .tl-name { max-width: calc(100% - 6px); }
@@ -897,6 +900,89 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .stage.fit .tile-live.tl-xs .duel-record .dr-chip { height: 15px; }
 .stage.fit .tile-live.tl-xs .duel-record .dr-chip b { font-size: 10.5px; }
 .stage.fit .tile-live.tl-thumb .duel-record { display: none; }
+
+/* ════════ HOST VS GUESTS (js/ui/stage-battle-ui.js, js/ui/guest-lobby.js) ════════ */
+/* Score bar: every competitor ranked, with their place, photo, name, taps and gifts received. */
+.gb-board { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 5px; }
+.gb-chip { display: flex; align-items: center; gap: 5px; min-width: 0; height: 26px; padding: 0 8px 0 3px; border-radius: 99px; border: 1.5px solid; background: rgba(0,0,0,.55); font-size: 11.5px; font-weight: 800; }
+.gb-chip .gb-place { width: 17px; height: 17px; flex-shrink: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.14); font-size: 10px; }
+.gb-chip[data-place="1"] .gb-place { background: var(--gold); color: #1a1200; }
+.gb-chip .av { flex-shrink: 0; }
+.gb-chip .gb-name { flex: 1; min-width: 0; }
+.gb-chip .sb-n, .gb-chip .gb-gifts { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gb-chip .gb-gifts { color: #ffe1a0; }
+.gb-chip svg { width: 11px; height: 11px; flex-shrink: 0; }
+@media (max-width: 380px) { .gb-board { grid-template-columns: 1fr 1fr; } .gb-chip { font-size: 11px; gap: 4px; padding-right: 6px; } }
+/* A competitor's place in their box's corner, before their taps. */
+.tile-live .sb-pts .sb-place { font-size: 10px; font-weight: 900; padding-right: 3px; margin-right: 1px; border-right: 1px solid rgba(255,255,255,.35); }
+/* Small boxes (five or six battling on a phone): place and taps in a compact chip, tight in the
+   corner, so it stays off the face in the middle of the box. */
+.stage.fit .tile-live:is(.tl-sm, .tl-xs) .sb-pts:has(.sb-place) { top: 2px; left: 2px; min-width: 0; height: 16px; padding: 0 5px; gap: 2px; font-size: 10px; line-height: 16px; }
+.stage.fit .tile-live:is(.tl-sm, .tl-xs) .sb-pts:has(.sb-place) svg { display: none; }
+.stage.fit .tile-live:is(.tl-sm, .tl-xs) .sb-pts .sb-place { font-size: 9px; padding-right: 3px; }
+/* ... and the smallest boxes' Flame and Gift buttons slightly smaller, tighter in the corner, below
+   the shoulders (js/ui/stage-layout.js sizeClass uses the same sizes). */
+.stage.fit[data-guest-layout] .tile-live.tl-xs .sb-actions { right: 3px; gap: 3px; }
+.stage.fit[data-guest-layout] .tile-live.tl-xs:not(.tl-side) .sb-actions { bottom: 3px; }
+.stage.fit[data-guest-layout] .tile-live.tl-xs .sb-actions .round-btn { width: 22px; height: 22px; }
+/* Their Host vs Guests record (wins · win streak), below the taps, where the box has room beside the face. */
+.tile-live .gb-rec { position: absolute; z-index: 4; top: 30px; left: 6px; display: none; align-items: center; gap: 3px; height: 20px; padding: 0 7px 0 5px; border-radius: 6px; background: rgba(3, 9, 24, .8); border: 1px solid rgba(79, 180, 255, .5); color: #eaf4ff; font-size: 11px; pointer-events: none; }
+.stage.fit .tile-live.tl-roomy .gb-rec { display: inline-flex; }
+.tile-live .gb-rec b { font-weight: 900; font-variant-numeric: tabular-nums; }
+.tile-live .gb-rec svg:first-child { color: var(--gold); }
+.tile-live .gb-rec svg:last-of-type { color: var(--ok); }
+.tile-live .gb-rec .gb-dot { width: 3px; height: 3px; border-radius: 50%; background: rgba(255,255,255,.45); margin: 0 2px; }
+/* Results: each competitor's place, photo, name, record, taps, gifts and result. */
+.gb-results { max-width: 460px; }
+.gb-final .gb-row { gap: 8px; padding: 7px 10px; }
+.gb-final .gb-row .av { flex-shrink: 0; }
+.gb-final .gb-who { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.gb-final .gb-nums { display: flex; flex-direction: column; align-items: flex-end; flex-shrink: 0; white-space: nowrap; font-size: 12px; }
+.gb-recline { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gb-badge { flex-shrink: 0; min-width: 44px; text-align: center; padding: 3px 6px; border-radius: 6px; font-size: 10px; font-weight: 900; letter-spacing: .08em; background: rgba(255,255,255,.08); color: var(--text-2); }
+.gb-badge.gb-win { background: linear-gradient(135deg, #ffd97a, #ffb341); color: #1a1200; }
+.gb-badge.gb-draw { background: rgba(79, 180, 255, .22); color: #cfe6ff; }
+.gb-badge.gb-loss { background: rgba(255, 79, 109, .16); color: #ffb3c0; }
+.gb-row.gb-out { opacity: .65; }
+.gb-row.gb-win { background: rgba(255, 200, 97, .1); }
+.gb-host-note { margin-top: 4px; text-align: center; }
+.sb-next.gb-next { grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.sb-next.gb-next .btn { min-height: 44px; padding: 0 8px; font-size: 13px; }
+.gb-next-note { grid-column: 1 / -1; text-align: center; }
+@media (max-width: 380px) { .sb-next.gb-next { grid-template-columns: 1fr 1fr; } .sb-next.gb-next [data-rematch] { grid-column: 1 / -1; } }
+/* The host's setup panel in the Battle sheet. */
+.gb-setup { margin-bottom: 6px; }
+.gb-setup .gb-opt { align-items: center; margin: 8px 0; }
+.gb-setup .gb-opt > span { min-width: 48px; }
+.gb-setup .seg button { flex: 1; }
+.gb-sub { margin: 12px 0 2px; font-weight: 700; letter-spacing: .04em; }
+.gb-warn { color: var(--warn, #ffb454); }
+.gb-status { font-size: 11px; font-weight: 800; padding: 1px 8px; border-radius: 99px; background: rgba(255,255,255,.08); color: var(--text-2); }
+.gb-status.ok { background: rgba(62, 230, 168, .16); color: var(--ok); }
+.gb-status.no { background: rgba(255, 79, 109, .14); color: #ff9aac; }
+.gb-invitee { flex-wrap: wrap; }
+.gb-replace { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 0 2px 42px; }
+.gb-comp { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 8px; padding: 10px; border-radius: 12px; background: rgba(79, 180, 255, .07); border: 1px solid rgba(79, 180, 255, .18); }
+.gb-comp-chip { display: inline-flex; align-items: center; gap: 5px; }
+.gb-setup .gb-cancel { margin-top: 8px; }
+/* The invitations on the live screen: an invited guest's card asks at the top; what stays up
+   (the host's summary, a guest's answer) is docked above the buttons, the cameras above it. */
+.gb-dock { position: absolute; z-index: 7; left: 10px; right: 10px; max-width: 560px; margin-inline: auto; bottom: calc(64px + var(--safe-b) + var(--tray-h, 0px)); }
+.room-tall .gb-dock { bottom: calc(var(--bar-h, 64px) + var(--tools-h, 0px) + var(--tray-h, 0px) + 2px); }
+.room-wide .gb-dock { left: calc(var(--chat-w, 0px) + 16px); right: 70px; }
+.gb-dock-card { padding: 8px 10px; border-radius: 14px; background: rgba(10, 22, 46, .94); border: 1px solid rgba(79, 180, 255, .45); box-shadow: var(--shadow); }
+.gb-dock-card b { font-size: 13px; }
+.gb-banner-ico { display: grid; place-items: center; width: 28px; height: 28px; flex-shrink: 0; border-radius: 50%; color: var(--gold); background: rgba(255, 200, 97, .12); }
+.gb-banner-list { display: flex; gap: 5px; margin-top: 6px; overflow-x: auto; scrollbar-width: none; }
+.gb-banner-list::-webkit-scrollbar { display: none; }
+.gb-banner-list .gb-mini { flex-shrink: 0; }
+.gb-mini { display: inline-flex; align-items: center; gap: 4px; max-width: 120px; height: 22px; padding: 0 8px 0 2px; border-radius: 99px; font-size: 11px; font-weight: 700; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); }
+.gb-mini.ok { border-color: rgba(62, 230, 168, .6); }
+.gb-mini.no { border-color: rgba(255, 79, 109, .5); opacity: .7; }
+.gb-invite.gb-answered { padding: 7px 10px; }
+.gb-invite.gb-answered .gb-banner-ico { width: 24px; height: 24px; }
+.gb-invite.gb-answered.ok .gb-banner-ico { color: var(--ok); background: rgba(62, 230, 168, .14); }
+.gb-invite.gb-answered.no .gb-banner-ico { color: var(--text-2); background: rgba(255,255,255,.08); }
 @keyframes giftPop { 0% { opacity: 0; transform: translateY(10px) scale(.9); } 12% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-14px); } }
 /* The corner box of the Me big / Opponent big layouts: framed so it reads as on top (a tight
    shadow: it sits beside the big picture's face). Small, so its buttons go in one row along its

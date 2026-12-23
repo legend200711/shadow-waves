@@ -51,6 +51,10 @@ export function normalizeRoom(id, d = {}) {
     // Host vs host battles: the layout the host picked for battles with another live
     // (ui/stage-layout.js BATTLE_LAYOUTS), the same on every screen of this live.
     battleLayout: typeof d.battleLayout === 'string' ? d.battleLayout : 'split',
+    // Host vs Guests (services/guest-battle.js): the invitations out now (a battle document in
+    // status 'invited'), and the layout the host picked for these battles (GUEST_LAYOUTS).
+    battleLobby: typeof d.battleLobby === 'string' && d.battleLobby ? d.battleLobby : null,
+    guestLayout: typeof d.guestLayout === 'string' ? d.guestLayout : 'auto',
     startedAt: d.startedAt || d.createdAt || null,
     thumbnail: d.thumbnail || '',
     heartbeatAt: d.heartbeatAt || 0,
@@ -90,6 +94,7 @@ export const markBack = hostUid => updateDoc(roomRef(hostUid), { awayAt: 0, hear
 export const heartbeat = hostUid => updateDoc(roomRef(hostUid), { heartbeatAt: Date.now() }).catch(() => {});
 /** The host picks the layout of battles with another live (everyone on this live sees it). */
 export const setBattleLayout = (hostUid, key) => updateDoc(roomRef(hostUid), { battleLayout: String(key).slice(0, 20) });
+export const setGuestLayout = (hostUid, key) => updateDoc(roomRef(hostUid), { guestLayout: String(key).slice(0, 20) });
 /** URL to open a room: Legends rooms open in-app, legacy rooms in the classic player. */
 export const roomHref = r => r.engine === 'livekit' ? `#/live/${r.hostId}` : `live.html?room=${encodeURIComponent(r.id)}`;
 
@@ -140,7 +145,7 @@ export async function startRoom({ title, category, recordReplay = false }) {
 export const setRecordingState = (hostUid, state, { record } = {}) =>
   updateDoc(roomRef(hostUid), { recording: state ? { state, at: Date.now() } : null, ...(record === undefined ? {} : { recordReplay: !!record }) }).catch(() => {});
 export async function endRoom(hostUid) {
-  await updateDoc(roomRef(hostUid), { status: 'ended', isLive: false, endedAt: serverTimestamp(), seats: {}, battleId: null, battleKind: null, link: null, recording: null }).catch(() => {});
+  await updateDoc(roomRef(hostUid), { status: 'ended', isLive: false, endedAt: serverTimestamp(), seats: {}, battleId: null, battleKind: null, battleLobby: null, link: null, recording: null }).catch(() => {});
   await updateDoc(doc(db, COL.users, hostUid), { isLive: false }).catch(() => {});
 }
 

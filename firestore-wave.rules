@@ -886,7 +886,7 @@ service cloud.firestore {
         && room.get('status', '') == 'live' && room.get('engine', '') == 'livekit'
         && d.participants.size() >= 2 && d.participants.size() <= 6 && ps.size() == d.participants.size()
         && ps.difference([request.auth.uid].toSet()).hasOnly(room.get('seats', {}).keys())
-        && d.format in ['1v1', '2v2', '3v3', 'ffa']
+        && d.format in ['1v1', '2v2', '3v3', 'ffa'] && !('mode' in d)
         && d.teamOf.keys().toSet() == ps && d.teamOf.values().toSet().hasOnly(teams)
         && d.scores.keys().toSet() == d.teamOf.values().toSet() && d.scores.values().toSet() == [0].toSet()
         && d.teams == d.scores.size() && d.teams >= 2
@@ -905,7 +905,7 @@ service cloud.firestore {
         && resource.data.status == 'active'
         && request.time.toMillis() >= resource.data.startsAt - 2000
         && request.time.toMillis() <= resource.data.endsAt + 2000
-        && d.tap in resource.data.participants
+        && d.tap in resource.data.participants && !(d.tap in resource.data.get('removed', []))
         && d.points.diff(resource.data.points).affectedKeys().hasOnly([d.tap])
         && d.scores.diff(resource.data.scores).affectedKeys().hasOnly([t])
         && dp >= 1 && dp <= 25 && d.scores[t] - resource.data.scores[t] == dp;
@@ -923,23 +923,164 @@ service cloud.firestore {
                 && !stageTop(s, 't3') && !stageTop(s, 't4') && !stageTop(s, 't5'))
         || (d.winner != 'draw' && d.winner in s && stageTop(s, d.winner));
     }
-    function stageUpdateOk() {
+    function stageUpdateOk(id) {
       let r = resource.data;
       let d = request.resource.data;
-      return (request.auth.uid == r.room && r.status == 'active'
+      return (request.auth.uid == r.room && r.status in ['active', 'invited']
           && d.status == 'cancelled' && changed().hasOnly(['status', 'endedAt']))
-        || (request.auth.uid == r.room && r.status == 'active'
+        || (request.auth.uid == r.room && r.status == 'active' && !isGuests(r)
           && request.time.toMillis() >= r.endsAt - 2000
           && d.status == 'ended' && changed().hasOnly(['status', 'winner', 'endedAt'])
           && stageWinnerOk())
-        || stageTapOk();
+        || stageTapOk()
+        || (isGuests(r) && guestUpdateOk(id));
+    }
+
+    // Host vs Guests (stage battles with mode 'guests', legends/js/services/guest-battle.js):
+    // the host invites up to 5 of the guests on their stage; only guests who accept (and the
+    // host, if they chose to battle) are in it; it ends with the record of every competitor
+    // still in it (battleStats/{uid}/modes/guests), in the same write.
+    function isGuests(d) { return d.get('mode', '') == 'guests'; }
+    function guestLengthOk(d) { return d.durationSec is int && d.durationSec >= 30 && d.durationSec <= 600; }
+    // The host sends the invitations: guests on their stage, nobody has answered yet.
+    function guestLobbyCreateOk() {
+      let d = request.resource.data;
+      let room = get(/databases/$(database)/documents/liveRooms/$(request.auth.uid)).data;
+      let inv = d.invited.toSet();
+      return d.keys().hasOnly(['kind', 'mode', 'format', 'room', 'a', 'status', 'invited', 'accepted', 'declined',
+            'hostPlays', 'durationSec', 'names', 'avatars', 'round', 'prev', 'createdAt', 'updatedAt'])
+        && d.format == 'ffa' && d.room == request.auth.uid && d.a == request.auth.uid
+        && room.get('status', '') == 'live' && room.get('engine', '') == 'livekit'
+        && d.status == 'invited'
+        && d.invited.size() >= 1 && d.invited.size() <= 5 && inv.size() == d.invited.size()
+        && !(request.auth.uid in inv) && inv.difference(room.get('seats', {}).keys().toSet()).size() == 0
+        && d.accepted == [] && d.declined == []
+        && d.hostPlays is bool && guestLengthOk(d)
+        && d.names is map && d.avatars is map;
+    }
+    // The host changes the invitations before the start: invites guests on their stage (at
+    // most 5), withdraws invitations, battles or only hosts, the length. They can clear a
+    // guest's answer (to invite them again) but never answer for them.
+    function guestLobbyEditOk() {
+      let r = resource.data;
+      let d = request.resource.data;
+      let seats = get(/databases/$(database)/documents/liveRooms/$(r.room)).data.get('seats', {});
+      let inv = d.invited.toSet();
+      return request.auth.uid == r.room
+        && changed().hasOnly(['invited', 'accepted', 'declined', 'hostPlays', 'durationSec', 'names', 'avatars', 'updatedAt'])
+        && d.invited.size() <= 5 && inv.size() == d.invited.size() && !(r.room in inv)
+        && inv.difference(r.invited.toSet()).difference(seats.keys().toSet()).size() == 0
+        && d.accepted.toSet().difference(r.accepted.toSet()).size() == 0
+        && d.declined.toSet().difference(r.declined.toSet()).size() == 0
+        && d.accepted.toSet().difference(inv).size() == 0 && d.declined.toSet().difference(inv).size() == 0
+        && d.hostPlays is bool && guestLengthOk(d)
+        && d.names is map && d.avatars is map;
+    }
+    // An invited guest accepts or declines (and can change their mind until the start): only
+    // their own answer moves.
+    function guestAnswerOk() {
+      let r = resource.data;
+      let d = request.resource.data;
+      let me = [request.auth.uid].toSet();
+      let a0 = r.accepted.toSet();
+      let d0 = r.declined.toSet();
+      return request.auth.uid in r.invited
+        && changed().hasOnly(['accepted', 'declined'])
+        && d.accepted.size() == d.accepted.toSet().size() && d.declined.size() == d.declined.toSet().size()
+        && ((d.accepted.toSet() == a0.union(me) && d.declined.toSet() == d0.difference(me))
+          || (d.declined.toSet() == d0.union(me) && d.accepted.toSet() == a0.difference(me)));
+    }
+    // The host starts: 2–6 competitors, each alone (one team each), all at zero. The guests in
+    // it accepted and are still on stage; the host is in it exactly when they chose to battle.
+    function guestStartOk() {
+      let r = resource.data;
+      let d = request.resource.data;
+      let room = get(/databases/$(database)/documents/liveRooms/$(r.room)).data;
+      let ps = d.participants.toSet();
+      let guests = ps.difference([r.room].toSet());
+      let teams = ['t0', 't1', 't2', 't3', 't4', 't5'];
+      return request.auth.uid == r.room && d.status == 'active'
+        && changed().hasOnly(['status', 'participants', 'teamOf', 'teams', 'points', 'scores', 'startsAt', 'endsAt', 'winner', 'startedAt'])
+        && room.get('status', '') == 'live'
+        && d.participants.size() >= 2 && d.participants.size() <= 6 && ps.size() == d.participants.size()
+        && guests.difference(r.accepted.toSet()).size() == 0
+        && guests.difference(room.get('seats', {}).keys().toSet()).size() == 0
+        && (r.room in ps) == r.hostPlays
+        && d.teamOf.keys().toSet() == ps && d.teamOf.values().toSet().hasOnly(teams)
+        && d.teamOf.values().toSet().size() == ps.size()
+        && d.scores.keys().toSet() == d.teamOf.values().toSet() && d.scores.values().toSet() == [0].toSet()
+        && d.teams == ps.size()
+        && d.points.keys().toSet() == ps && d.points.values().toSet() == [0].toSet()
+        && d.winner == null
+        && d.startsAt >= request.time.toMillis() - 30000 && d.startsAt <= request.time.toMillis() + 30000
+        && d.endsAt == d.startsAt + r.durationSec * 1000;
+    }
+    // The host takes one competitor out before the time is up: their score leaves the scores
+    // (they can't win, and get no result), their taps stop.
+    function guestRemoveOk() {
+      let r = resource.data;
+      let d = request.resource.data;
+      let gone = r.get('removed', []);
+      return request.auth.uid == r.room && request.time.toMillis() < r.endsAt
+        && changed().hasOnly(['removed', 'scores', 'out'])
+        && d.out in r.participants && !(d.out in gone)
+        && d.removed.size() == gone.size() + 1 && d.removed.toSet() == gone.toSet().union([d.out].toSet())
+        && d.scores.diff(r.scores).affectedKeys() == [r.teamOf[d.out]].toSet()
+        && !(r.teamOf[d.out] in d.scores);
+    }
+    // A competitor still in it with the top score (shared or not).
+    function stageAtTop(s, t) {
+      return s.get(t, 0) >= s.get('t0', -1) && s.get(t, 0) >= s.get('t1', -1) && s.get(t, 0) >= s.get('t2', -1)
+        && s.get(t, 0) >= s.get('t3', -1) && s.get(t, 0) >= s.get('t4', -1) && s.get(t, 0) >= s.get('t5', -1);
+    }
+    // Competitor i (if there is one and they weren't taken out) has this battle in their record.
+    function guestRecOk(r, i, id) {
+      return r.participants.size() <= i || r.participants[i] in r.get('removed', [])
+        || getAfter(/databases/$(database)/documents/battleStats/$(r.participants[i])/modes/guests).data.get('lastBattle', '') == id;
+    }
+    // Finishing: the host, or a competitor still in it once the last taps are in (if the host's
+    // phone didn't). The winner must match the scores, and every remaining competitor's record
+    // must count it in this same write.
+    function guestFinishOk(id) {
+      let r = resource.data;
+      let d = request.resource.data;
+      return (request.auth.uid == r.room
+          || (request.auth.uid in r.participants && !(request.auth.uid in r.get('removed', []))
+            && request.time.toMillis() >= r.endsAt + 2000))
+        && request.time.toMillis() >= r.endsAt - 2000
+        && d.status == 'ended' && changed().hasOnly(['status', 'winner', 'endedAt'])
+        && d.endedAt == request.time
+        && stageWinnerOk()
+        && guestRecOk(r, 0, id) && guestRecOk(r, 1, id) && guestRecOk(r, 2, id)
+        && guestRecOk(r, 3, id) && guestRecOk(r, 4, id) && guestRecOk(r, 5, id);
+    }
+    function guestUpdateOk(id) {
+      let r = resource.data;
+      return (r.status == 'invited' && request.resource.data.status == 'invited' && (guestLobbyEditOk() || guestAnswerOk()))
+        || (r.status == 'invited' && guestStartOk())
+        || (r.status == 'active' && (guestRemoveOk() || guestFinishOk(id)));
+    }
+    // A record in the Host vs Guests mode changes only in the write that ends a guest battle
+    // its Legend competed in to the end, by exactly that battle's result (recordStepOk): the
+    // top scorer wins, a shared top score is a draw, everyone else loses.
+    function guestRecordOk(uid) {
+      let d = request.resource.data;
+      let after = getAfter(/databases/$(database)/documents/battles/$(d.get('lastBattle', '-'))).data;
+      let t = after.teamOf.get(uid, '-');
+      return d.keys().hasOnly(['wins', 'losses', 'draws', 'total', 'streak', 'best', 'lastBattle', 'lastAt', 'updatedAt'])
+        && isStage(after) && isGuests(after) && after.status == 'ended' && after.endedAt == request.time
+        && uid in after.participants && !(uid in after.get('removed', []))
+        && (request.auth.uid == after.room || request.auth.uid in after.participants)
+        && recordStepOk(d, resource == null ? {} : resource.data, after.winner == t,
+             after.winner == 'draw' && stageAtTop(after.scores, t), after.endsAt);
     }
 
     match /battles/{battleId} {
       allow read: if isSignedIn();
-      allow create: if nonAnon() && isStage(request.resource.data) && stageCreateOk()
+      allow create: if nonAnon() && isStage(request.resource.data)
+        && (isGuests(request.resource.data) ? guestLobbyCreateOk() : stageCreateOk())
         && accountOk() && featureOn('battles');
-      allow update: if isSignedIn() && isStage(resource.data) && stageUpdateOk();
+      allow update: if isSignedIn() && isStage(resource.data) && stageUpdateOk(battleId);
       allow create: if nonAnon()
         && !isStage(request.resource.data)
         && accountOk() && featureOn('battles')
@@ -984,6 +1125,13 @@ service cloud.firestore {
       allow read: if isSignedIn();
       allow create, update: if isSignedIn() && battleRecordOk(uid);
       allow delete: if false;
+      // battleStats/{uid}/modes/guests — their Host vs Guests record, the same fields, kept
+      // apart from the Host vs Host one. Changed only with the guest battle it counts.
+      match /modes/{mode} {
+        allow read: if isSignedIn();
+        allow create, update: if isSignedIn() && mode == 'guests' && guestRecordOk(uid);
+        allow delete: if false;
+      }
     }
 
     // dailyFlameCommunities/{creatorId} — THE DAILY FLAME (see the helpers above).
