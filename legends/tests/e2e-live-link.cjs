@@ -147,6 +147,7 @@ async function hearing(page, hostUid, peer) {
 
   /* ── Battle between the linked lives ── */
   await A.page.click(`[data-link-battle="${B.uid}"]`);
+  await A.page.click('[data-duel-pick="60"]'); // the length: 1, 3 or 5 minutes
   (await until(() => B.page.$('[data-accept-battle]:not([disabled])'), 10000))?.click();
   ok(await until(async () => { const a = await roomDoc(A.uid), b = await roomDoc(B.uid); return a.battleId && a.battleId === b.battleId; }, 10000), 'Anna taps Battle on Chris\'s tile, Chris accepts: a battle between the two lives');
   ok(await until(() => VA.page.evaluate(({ a, b }) => { const s = document.querySelector('.stage'), L = s.querySelector('[data-duel-side][data-side="left"]'), R = s.querySelector('[data-duel-side][data-side="right"]'); return s.classList.contains('dueling') && L?.dataset.seat === a && R?.dataset.seat === b && !!R.querySelector(':scope > video:not(.tl-blur)')?.videoWidth; }, { a: A.uid, b: B.uid }), 20000), 'the battle shows on Anna\'s stage: Anna and Chris side by side');

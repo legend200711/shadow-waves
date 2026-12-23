@@ -6,7 +6,8 @@
  * other (this room's link.uid = partner, the partner room's link.uid = this host). Their video
  * and voice come from the partner's own live, received like a viewer (receive-only); this
  * live's own connections are never touched. On the host's phone the link ends itself when
- * the partner unlinks, their live ends, or they never link back.
+ * the partner unlinks, their live ends, or they never link back. A partner whose page reloads
+ * (marked away for a moment) stays linked.
  *
  * mountLink({ hostUid, partner: { uid, name, avatar }, isHost, onChange, onEnded(reason) })
  *   → { partner, mutual, note, participant(), audio(), parts(), onParts(fn), onGone(fn), destroy() }
@@ -22,14 +23,21 @@ export function mountLink({ hostUid, partner, isHost, onChange, onEnded }) {
   const partsFns = new Set(), goneFns = new Set();
   const end = reason => { if (ended || destroyed || !isHost) return; ended = true; onEnded?.(reason); };
 
-  const unsub = L.watchRoom(partner.uid, r => {
+  // A partner whose page reloads is marked away and still counts as live for a little while
+  // (services/live.js AWAY_GRACE_MS): a refresh doesn't end the link. Re-checked every few
+  // seconds, since nothing new arrives from a page that closed for good.
+  let last;
+  const check = r => {
     if (destroyed) return;
+    last = r;
     const live = r?.status === 'live' && !L.isStale(r);
     const back = live && r.link?.uid === hostUid;
     if (back && !mutual) { mutual = true; connect(); onChange?.(); return; }
     if (!back && mutual) { mutual = false; onChange?.(); end(live ? 'ended' : 'offline'); return; }
     if (!live && r !== undefined) end('offline');
-  });
+  };
+  const unsub = L.watchRoom(partner.uid, check);
+  const recheck = setInterval(() => { if (last !== undefined) check(last); }, 5000);
   const wait = setTimeout(() => { if (!mutual) end('timeout'); }, LINK_WAIT_MS);
 
   async function connect() {
@@ -58,9 +66,11 @@ export function mountLink({ hostUid, partner, isHost, onChange, onEnded }) {
     onGone(fn) { goneFns.add(fn); return () => goneFns.delete(fn); },
     destroy() {
       if (destroyed) return;
-      destroyed = true; unsub(); clearTimeout(wait);
+      destroyed = true; mutual = false; unsub(); clearTimeout(wait); clearInterval(recheck);
       stage?.disconnect(); stage = null; parts = [];
-      goneFns.forEach(f => { try { f(); } catch {} });
+      // Told once, from a copy: a listener may look for another connection (never this one again).
+      const gone = [...goneFns]; goneFns.clear(); partsFns.clear();
+      gone.forEach(f => { try { f(); } catch {} });
     },
   };
   return ctl;

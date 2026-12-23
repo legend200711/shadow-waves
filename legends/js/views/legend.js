@@ -7,7 +7,7 @@ import { watchUser } from '../services/users.js';
 import { userPosts } from '../services/posts.js';
 import { creatorFlameStats } from '../services/flames.js';
 import { isFollowedBy, block, unblock, removeFollower } from '../services/social.js';
-import { battleHistory } from '../services/battles.js';
+import * as Battles from '../services/battles.js';
 import { avatar, followButton, empty, loader, postTile, infiniteScroll } from '../ui/components.js';
 import { actionSheet, confirmSheet } from '../ui/sheet.js';
 import { reportSheet } from '../ui/post-actions.js';
@@ -143,22 +143,36 @@ export async function render(root, { params, query }) {
     if (shown) { mount(content, head, grid, sentinel); if (!done) stopScroll = infiniteScroll(sentinel, more); }
   }
 
+  /* Battles: the record and statistics (worked out from the stored battles, services/battles.js),
+     the most battled opponents, then the latest battles with their length and final score. */
   async function loadBattles(myGen) {
     try {
-      const { list, record } = await battleHistory(uid);
+      const { list, record, stats: st } = await Battles.battleHistory(uid);
       if (myGen !== loadGen) return;
+      const stats = st || { total: list.length, ...record, winPct: list.length ? Math.round((record.wins / list.length) * 100) : 0, longestStreak: 0, currentStreak: 0, opponents: [] };
       const rows = list.map(b => {
         const { opp, mine: mineScore, theirs, result: res } = b;
-        return h('div.list-item', { onclick: () => navigate(`/legend/${opp.uid}`), 'data-battle': b.id }, avatar({ displayName: opp.avatarName || opp.name.replace(/^vs /, ''), avatar: opp.avatar }, 'sm'),
-          h('div.meta', h('div.name.truncate', opp.name), h('div.sub', `${fmtNum(mineScore)} – ${fmtNum(theirs)} · ${timeAgo(b.endedAt || b.endsAt)}`)),
+        const len = b.durationSec ? `${Math.max(1, Math.round(b.durationSec / 60))} min` : '';
+        const round = (b.round || 1) > 1 ? ` · round ${b.round}` : '';
+        return h('div.list-item', { onclick: () => navigate(`/legend/${opp.uid}`), 'data-battle': b.id, 'data-result': res }, avatar({ displayName: opp.avatarName || opp.name.replace(/^vs /, ''), avatar: opp.avatar }, 'sm'),
+          h('div.meta', h('div.name.truncate', opp.name), h('div.sub', `${fmtNum(mineScore)} – ${fmtNum(theirs)} taps${len ? ` · ${len}` : ''}${round} · ${timeAgo(b.endedAt || b.endsAt)}`)),
           h(`span.pill${res === 'WIN' ? '.pill-blue' : '.pill-dark'}`, res));
       });
-      mount(content, 
-        h('div.stat-cards', { style: { marginBottom: '12px' } },
-          h('div.stat-card', h('b', String(record.wins)), h('span', 'Wins')),
-          h('div.stat-card', h('b', String(record.losses)), h('span', 'Losses')),
-          h('div.stat-card', h('b', String(record.draws)), h('span', 'Draws'))),
-        rows.length ? h('div.list', rows) : empty({ icon: 'battle', title: 'No battles yet', text: mine ? 'Go live and challenge another live Legend.' : '' }));
+      const card = (k, v, label) => h('div.stat-card', { 'data-stat': k }, h('b', v), h('span', label));
+      const opps = (stats.opponents || []).map(o => h('div.list-item', { onclick: () => navigate(`/legend/${o.uid}`), 'data-opponent': o.uid }, avatar({ displayName: o.name, avatar: o.avatar }, 'sm'),
+        h('div.meta', h('div.name.truncate', o.name), h('div.sub', `${o.battles} ${o.battles === 1 ? 'battle' : 'battles'} · ${o.wins}–${o.losses}${o.draws ? `–${o.draws}` : ''}`))));
+      mount(content,
+        h('div.stat-cards.battle-stats', { style: { marginBottom: '12px' }, 'data-battle-stats': '1' },
+          card('total', fmtNum(stats.total), 'Battles'),
+          card('wins', fmtNum(stats.wins), 'Wins'),
+          card('losses', fmtNum(stats.losses), 'Losses'),
+          card('draws', fmtNum(stats.draws), 'Draws'),
+          card('winPct', `${stats.winPct}%`, 'Win rate'),
+          card('longestStreak', fmtNum(stats.longestStreak), 'Longest win streak'),
+          card('currentStreak', fmtNum(stats.currentStreak), 'Current win streak')),
+        stats.capped ? h('p.tiny.muted', { style: { margin: '-4px 0 10px' } }, `Worked out from the latest ${fmtNum(stats.total)} battles.`) : null,
+        opps.length ? [h('div.section', h('div.label', 'Most battled')), h('div.list', { 'data-opponents': '1', style: { marginBottom: '12px' } }, opps)] : null,
+        rows.length ? [h('div.section', h('div.label', 'Recent battles')), h('div.list', rows)] : empty({ icon: 'battle', title: 'No battles yet', text: mine ? 'Go live and challenge another live Legend.' : '' }));
     } catch (e) { mount(content, empty({ icon: 'shield', title: 'Couldn\'t load battles', text: errMsg(e) })); }
   }
 

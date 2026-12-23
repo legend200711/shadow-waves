@@ -14,7 +14,9 @@
  * itself: nobody's head or shoulders are cut off, and no box shows empty black bars.
  *
  * Layouts (the host picks one, everyone sees it): Auto · Side by side · Two columns · Three
- * columns · Large host · Equal grid · Spotlight. Battles use the same stage: one team per column
+ * columns · Large host · Equal grid · Spotlight. A host vs host battle has its own layouts
+ * (BATTLE_LAYOUTS, also picked by the host): Side by side · Top & bottom · Leader big · Me big ·
+ * Opponent big · Face-off · Widescreen. Stage battles use the same stage: one team per column
  * (1v1, 2v2) or per row (3v3 on a phone), whichever shows everyone bigger; a free-for-all uses
  * the Auto grid. People on stage who aren't battling sit small along the bottom (the bench).
  * Recomputed when people join or leave, the screen turns or resizes, or a camera's size changes.
@@ -46,6 +48,24 @@ export const LAYOUTS = [
 // Layouts of the earlier picker, still stored in some rooms: shown as their closest new one.
 const LEGACY = { stack: 'auto', three: 'grid3', grid4: 'grid2', grid6: 'grid3' };
 export const layoutKey = k => (LAYOUTS.some(l => l.key === k) ? k : LEGACY[k] || 'auto');
+
+/**
+ * Host vs host battle layouts: this live's host and the other live's host (in that order),
+ * synced to everyone on this live through the room's `battleLayout`. Pictures are never
+ * stretched: each box shows its camera filled (cropped a little) or whole over a blurred copy
+ * of itself, as everywhere on the stage.
+ */
+export const BATTLE_LAYOUTS = [
+  { key: 'split', label: 'Side by side', hint: 'Both hosts in equal boxes, side by side' },
+  { key: 'stack', label: 'Top & bottom', hint: 'One host above the other, each the full width' },
+  { key: 'leader', label: 'Leader big', hint: 'Whoever is ahead gets the bigger box' },
+  { key: 'pip-me', label: 'Me big', hint: 'This live\'s host big, the opponent in a corner' },
+  { key: 'pip-them', label: 'Opponent big', hint: 'The opponent big, this live\'s host in a corner' },
+  { key: 'faceoff', label: 'Face-off', hint: 'Two square boxes, more room for the chat' },
+  { key: 'cinema', label: 'Widescreen', hint: 'Wide boxes, for laptop and desktop cameras' },
+];
+export const battleLayoutKey = k => (BATTLE_LAYOUTS.some(l => l.key === k) ? k : 'split');
+const WIDESCREEN = 16 / 9;
 
 /* ── Geometry: every plan returns { w, h, cells: [{ x, y, w, h }] } from its own top-left ── */
 
@@ -168,6 +188,68 @@ function teamPlan(sizes, W, Hmax, a, wide) {
   return plans.reduce((x, y) => (y.s > x.s * 1.01 ? y : x));
 }
 
+/* A host vs host battle (two boxes: this live's host, then the opponent). lead: 0 (this live's
+   host is ahead), 1 (the opponent is) or null, for Leader big. A corner box gets z: 2. */
+function duelPlan(key, W, Hmax, a, wide, lead) {
+  const G = TEAM_DIVIDER;
+  const pair = (w0, w1, h) => ({ w: w0 + G + w1, h, cells: [{ x: 0, y: 0, w: w0, h }, { x: w0 + G, y: 0, w: w1, h }] });
+  switch (battleLayoutKey(key)) {
+    case 'stack': {
+      let cw = W;
+      const ch = Math.max(1, Math.min((Hmax - G) / 2, cw / Math.min(a, 1)));
+      if (wide && cw / ch > a * WIDE_MAX) cw = ch * a * WIDE_MAX;
+      return { w: cw, h: 2 * ch + G, cells: [{ x: 0, y: 0, w: cw, h: ch }, { x: 0, y: ch + G, w: cw, h: ch }] };
+    }
+    case 'leader': {
+      const f = lead === 0 ? 0.62 : lead === 1 ? 0.38 : 0.5;
+      let big = (W - G) * Math.max(f, 1 - f);
+      const ch = Math.max(1, Math.min(Hmax, big / a));
+      if (wide && big / ch > a * WIDE_MAX) big = ch * a * WIDE_MAX;
+      const small = big * Math.min(f, 1 - f) / Math.max(f, 1 - f);
+      return lead === 1 ? pair(small, big, ch) : pair(big, small, ch);
+    }
+    case 'pip-me': case 'pip-them': {
+      let bw = W;
+      const bh = Math.max(1, Math.min(Hmax, W / Math.min(a, 1)));
+      if (wide && bw / bh > a * WIDE_MAX) bw = bh * a * WIDE_MAX;
+      // The corner box: under a third of the big one's width (a centred face spans its middle
+      // third or so, so the corner stays beside it), the cameras' shape, at the top on the right.
+      const sw = Math.max(Math.min(96, bw * 0.3), Math.min(bw * 0.28, 170)), sh = Math.min(sw / a, bh * 0.42), m = Math.round(Math.max(6, bw * 0.025));
+      // Too small for a face and its buttons (a small phone): the two side by side instead, the
+      // big one 62% of the width; this live's host stays on the left.
+      if (sw < 110 || sh < 150) {
+        let big = (W - G) * 0.62;
+        const ch = Math.max(1, Math.min(Hmax, big / a));
+        if (wide && big / ch > a * WIDE_MAX) big = ch * a * WIDE_MAX;
+        const small = big * 0.38 / 0.62;
+        return key === 'pip-me' ? pair(big, small, ch) : pair(small, big, ch);
+      }
+      const bigCell = { x: 0, y: 0, w: bw, h: bh }, corner = { x: bw - sw - m, y: m, w: sw, h: sh, z: 2 };
+      return { w: bw, h: bh, cells: key === 'pip-me' ? [bigCell, corner] : [corner, bigCell] };
+    }
+    case 'faceoff': {
+      const side = Math.max(1, Math.min((W - G) / 2, Hmax));
+      return pair(side, side, side);
+    }
+    case 'cinema': {
+      if (wide) {
+        let cw = (W - G) / 2, ch = cw / WIDESCREEN;
+        if (ch > Hmax) { ch = Hmax; cw = ch * WIDESCREEN; }
+        return pair(cw, cw, ch);
+      }
+      let cw = W, ch = W / WIDESCREEN;
+      if (2 * ch + G > Hmax) { ch = Math.max(1, (Hmax - G) / 2); cw = ch * WIDESCREEN; }
+      return { w: cw, h: 2 * ch + G, cells: [{ x: 0, y: 0, w: cw, h: ch }, { x: 0, y: ch + G, w: cw, h: ch }] };
+    }
+    default: { // split: like a 1 vs 1 stage battle
+      let cw = (W - G) / 2;
+      const ch = Math.max(1, Math.min(cw / a, Hmax));
+      if (wide && cw / ch > a * WIDE_MAX) cw = ch * a * WIDE_MAX;
+      return pair(cw, cw, ch);
+    }
+  }
+}
+
 /** Auto: the layout that shows the smallest face biggest (then: no empty space, fewer rows). */
 function auto(n, W, Hmax, a, wide) {
   const smallest = p => Math.min(...p.cells.map(c => shown(c.w, c.h, a)));
@@ -177,10 +259,12 @@ function auto(n, W, Hmax, a, wide) {
 
 /**
  * Where n boxes go in a W × Hmax area. layout: a LAYOUTS key; team: people per team in a team
- * battle (the people come grouped by team); a: the cameras' shape (w/h); wide: a wide screen.
+ * battle (the people come grouped by team); duel: { layout: a BATTLE_LAYOUTS key, lead } for a
+ * host vs host battle; a: the cameras' shape (w/h); wide: a wide screen.
  */
-export function plan(n, W, Hmax, a = PHONE, { layout = 'auto', team = null, wide = false } = {}) {
+export function plan(n, W, Hmax, a = PHONE, { layout = 'auto', team = null, wide = false, duel = null } = {}) {
   if (n <= 1) return { w: W, h: Hmax, cells: [{ x: 0, y: 0, w: W, h: Hmax }] };
+  if (duel && n === 2) return duelPlan(duel.layout, W, Hmax, a, wide, duel.lead ?? null);
   if (team && team.length >= 2) return teamPlan(team, W, Hmax, a, wide);
   switch (layoutKey(layout)) {
     case 'side': return fillRows([n], W, Hmax, a, wide);
@@ -194,10 +278,10 @@ export function plan(n, W, Hmax, a = PHONE, { layout = 'auto', team = null, wide
 }
 
 /** Box rectangles for n boxes in a box { x, y, w, h } (the layout picker's drawings). */
-export function arrange(n, box, aspect = PHONE, { layout = 'auto', team = null, wide = box.w > box.h * 1.1 } = {}) {
-  const p = plan(n, box.w, box.h, aspect, { layout, team, wide });
+export function arrange(n, box, aspect = PHONE, { layout = 'auto', team = null, duel = null, wide = box.w > box.h * 1.1 } = {}) {
+  const p = plan(n, box.w, box.h, aspect, { layout, team, wide, duel });
   const x0 = box.x + (box.w - p.w) / 2, y0 = box.y + (wide ? Math.max(0, (box.h - p.h) / 2) : 0);
-  return { tiles: p.cells.map(c => snap({ left: x0 + c.x, top: y0 + c.y, width: c.w, height: c.h })), bottom: y0 + p.h, right: x0 + p.w };
+  return { tiles: p.cells.map(c => ({ ...snap({ left: x0 + c.x, top: y0 + c.y, width: c.w, height: c.h }), z: c.z || 0 })), bottom: y0 + p.h, right: x0 + p.w };
 }
 /* Whole pixels that still leave the dividers: edges are rounded, not sizes. */
 const snap = r => { const left = Math.round(r.left), top = Math.round(r.top); return { left, top, width: Math.round(r.left + r.width) - left, height: Math.round(r.top + r.height) - top }; };
@@ -221,10 +305,11 @@ export function cameraAspect(videos) {
  * order; bench: people on stage who aren't battling (small, below). reserve: what the boxes must
  * avoid { top: [els] (top bar, score bar), bottom: [els] (bottom bar, buttons, picker),
  * right: [els] (button column, wide screens only), chat (true: keep room for it) }. team: people
- * per team in a team battle. framing: uid → { x, y } picture positions set by the host.
+ * per team in a team battle. duel: { layout, lead } for a host vs host battle (BATTLE_LAYOUTS).
+ * framing: uid → { x, y } picture positions set by the host.
  * Returns where the stage ended up, for the chat and the panels around it.
  */
-export function layoutStage(stage, tiles, { bench = [], reserve = {}, team = null, layout = 'auto', framing = {} } = {}) {
+export function layoutStage(stage, tiles, { bench = [], reserve = {}, team = null, layout = 'auto', duel = null, framing = {} } = {}) {
   const S = stage.getBoundingClientRect();
   if (!S.width || !S.height) return null;
   const edge = (els, f) => Math.max(0, ...els.filter(Boolean).map(e => { const r = e.getBoundingClientRect(); return r.height && r.width ? f(r) : 0; }));
@@ -241,7 +326,7 @@ export function layoutStage(stage, tiles, { bench = [], reserve = {}, team = nul
     : { x: 0, y: top, w: S.width, h: S.height - top - bottom - chatH - (benchH ? benchH + DIVIDER : 0) };
   const videos = [...tiles, ...bench].map(t => mainVideo(t));
   const aspect = cameraAspect(videos);
-  const p = plan(tiles.length, box.w, Math.max(40, box.h), aspect, { layout, team, wide });
+  const p = plan(tiles.length, box.w, Math.max(40, box.h), aspect, { layout, team, wide, duel });
   const x0 = box.x + (box.w - p.w) / 2, y0 = box.y + (wide ? Math.max(0, (box.h - p.h) / 2) : 0);
   tiles.forEach((t, i) => { const c = p.cells[i]; place(t, snap({ left: x0 + c.x, top: y0 + c.y, width: c.w, height: c.h }), aspect, framing, c); });
   let end = y0 + p.h;
@@ -272,7 +357,8 @@ const ownAspect = v => (v?.videoWidth && v.videoHeight ? v.videoWidth / v.videoH
    are decided on the layout's own cell c, before rounding: boxes of one size in a layout come out
    alike, even where rounding leaves one a pixel wider than the box beside it. */
 function place(t, r, aspect, framing, c = { w: r.width, h: r.height }) {
-  Object.assign(t.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+  Object.assign(t.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`, zIndex: c.z ? String(c.z) : '' });
+  t.classList.toggle('tl-corner', !!c.z); // a box over a corner of another (battle layouts Me big / Opponent big)
   const v = mainVideo(t), fa = ownAspect(v) || aspect;
   const fill = fills(c.w / c.h, fa);
   t.dataset.fit = fill ? 'cover' : 'contain';

@@ -268,7 +268,14 @@ const videosPlaying = page => page.evaluate(() => [...document.querySelectorAll(
   const finalPills = await V[3].page.evaluate(() => [...document.querySelectorAll('[data-final-taps]')].map(p => p.textContent).join(' | '));
   ok(/: 39 taps/.test(finalPills) && /: 2 taps/.test(finalPills), `the result shows each side's taps (${finalPills})`);
   await V[3].page.screenshot({ path: `${OUT}/27-battle-winner.png` });
-  ok(await until(async () => !(await H.adminGet(`liveRooms/${host.uid}`)).battleId, 20000), 'room unlinked after battle');
+  // The result stays on the live until its host chooses what's next (both lives carry on meanwhile).
+  await wait(3000);
+  const kept = await H.adminGet(`liveRooms/${host.uid}`);
+  ok(kept.battleId === battleId && kept.status === 'live' && (await H.adminGet(`liveRooms/${host2.uid}`)).status === 'live', 'the result stays until the host chooses; both lives carry on');
+  ok(await until(() => host.page.$('[data-post-battle] [data-rematch]'), 8000) && !!(await host.page.$('[data-hang-out]')) && !!(await host.page.$('[data-end-cohost]')), 'the host gets Battle again / Keep hanging out / End co-hosting');
+  await host.page.click('[data-end-cohost]'); await host.page.click('[data-confirm]');
+  ok(await until(async () => { const r = await H.adminGet(`liveRooms/${host.uid}`); return !r.battleId && !r.link; }, 20000), 'room unlinked after battle (End co-hosting)');
+  ok(await until(async () => { const r = await H.adminGet(`liveRooms/${host2.uid}`); return !r.battleId && !r.link && r.status === 'live'; }, 20000), 'the other live unlinks too and is still live');
   ok(await until(() => host.page.evaluate(() => !document.querySelector('.stage').classList.contains('hidden')), 10000), 'stage returns after battle');
   ok(Object.keys((await H.adminGet(`liveRooms/${host.uid}`)).seats || {}).length === guestsNow && await until(async () => (await videosPlaying(V[3].page)) === guestsNow + 1, 30000), `after the duel the co-hosts are still on stage and seen (${await videosPlaying(V[3].page)} videos)`);
   await H.go(host.page, '/legend'); // host leaves room screen → live ends

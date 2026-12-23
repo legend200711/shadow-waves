@@ -457,6 +457,11 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .stat-card { padding: 14px; border-radius: var(--r); background: var(--panel); border: 1px solid var(--line); }
 .stat-card b { font-size: 24px; font-weight: 900; display: block; }
 .stat-card span { font-size: 12px; color: var(--muted); }
+/* Battle statistics: three to a row on a phone. */
+.battle-stats { grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 8px; }
+.battle-stats .stat-card { padding: 10px 12px; }
+.battle-stats .stat-card b { font-size: 20px; }
+.battle-stats .stat-card span { display: block; line-height: 1.25; }
 .bars { display: flex; align-items: flex-end; gap: 8px; height: 120px; padding: 10px 4px 0; }
 .bars .bar { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; height: 100%; justify-content: flex-end; }
 .bars .bar i { width: 100%; max-width: 34px; border-radius: 8px 8px 3px 3px; background: linear-gradient(180deg, var(--cyan), var(--blue)); box-shadow: 0 0 12px rgba(79,180,255,.4); min-height: 3px; }
@@ -813,6 +818,70 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .sb-team-pick button { min-width: 56px; padding: 5px 9px; border-radius: 99px; border: 1px solid var(--line); background: transparent; color: var(--text-2); font-weight: 800; font-size: 12px; cursor: pointer; }
 .sb-team-pick button.on { color: #fff; border-color: var(--c); background: color-mix(in srgb, var(--c) 35%, transparent); }
 .score-pop { position: absolute; z-index: 6; font-weight: 900; font-size: 18px; pointer-events: none; animation: scorePop 1s ease-out forwards; text-shadow: 0 0 10px currentColor; }
+/* ── Host vs host battles (ui/battle-ui.js) ── */
+/* Who leads and by how much, under the score bar. */
+.duel-lead { margin: 4px auto 0; width: fit-content; max-width: 100%; padding: 2px 10px; border-radius: 99px; font-size: 12px; font-weight: 800; background: rgba(0,0,0,.55); border: 1px solid rgba(255,255,255,.12); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.duel-lead[hidden] { display: none; }
+.tile-live.duel-side[data-leading] { box-shadow: inset 0 0 0 3px var(--team), 0 0 22px color-mix(in srgb, var(--team) 60%, transparent); }
+/* Preparation: both hosts, the length, a countdown. The cameras stay in view around it. */
+.duel-prep { position: absolute; z-index: 15; left: var(--panel-l, 12px); right: var(--panel-r, 12px); margin-inline: auto; max-width: 380px; top: 50%; translate: 0 -50%; padding: 14px 14px 12px; border-radius: 18px; text-align: center; pointer-events: none;
+  background: radial-gradient(circle at 50% 0, rgba(46,125,255,.3), rgba(2,6,18,.9) 72%); border: 1px solid rgba(110,170,255,.32); box-shadow: 0 20px 60px rgba(0,0,0,.55); animation: sbIn .35s var(--ease); }
+.room-below-ok .duel-prep { top: calc(var(--below-top) + 6px); translate: none; }
+.dp-title { font-family: var(--font-display); font-size: 12px; letter-spacing: .2em; text-transform: uppercase; color: var(--text-2, #c8d3ea); }
+.dp-hosts { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; margin: 10px 0 6px; }
+.dp-host { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
+.dp-host b { max-width: 100%; font-size: 14px; }
+.dp-a b { color: var(--side-a); } .dp-b b { color: var(--side-b); }
+.dp-vs { font-family: var(--font-display); font-weight: 900; font-size: 18px; padding: 4px 10px; border-radius: 10px; background: linear-gradient(135deg, var(--side-a), var(--side-b)); box-shadow: 0 0 18px rgba(122,107,255,.6); }
+.dp-len { font-size: 13px; font-weight: 700; color: var(--text-2, #c8d3ea); }
+.dp-count span { display: inline-block; font-family: var(--font-display); font-size: 46px; font-weight: 900; line-height: 1.1; color: #fff; text-shadow: 0 0 24px var(--electric), 0 0 50px var(--blue); animation: dpTick 1s var(--ease); }
+@keyframes dpTick { from { transform: scale(1.5); opacity: .2; } }
+.duel-finishing { position: absolute; z-index: 15; left: 50%; translate: -50% 0; top: calc(var(--stage-top, 120px) + 10px); padding: 6px 14px; border-radius: 99px; font-weight: 800; font-size: 13px; background: rgba(0,0,0,.7); border: 1px solid rgba(255,255,255,.18); pointer-events: none; white-space: nowrap; }
+/* Results: series, rounds, the rematch question. */
+.duel-final { margin-top: 10px; }
+.duel-series { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; align-items: center; }
+.duel-streak { display: inline-flex; align-items: center; gap: 4px; color: var(--gold); font-weight: 800; }
+.duel-rounds { width: 100%; display: flex; flex-direction: column; gap: 4px; margin-top: 4px; text-align: left; }
+.dr-row { display: flex; align-items: center; gap: 8px; padding: 5px 9px; border-radius: 9px; background: rgba(255,255,255,.05); font-size: 12px; }
+.dr-row .grow { min-width: 0; }
+.dr-n { font-weight: 900; color: var(--text-2, #c8d3ea); width: 22px; flex-shrink: 0; }
+.dr-w { flex-shrink: 0; font-size: 11px; }
+.duel-again { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.duel-again .btn { min-height: 46px; justify-content: center; font-weight: 800; }
+.duel-ask { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; padding: 10px 12px; border-radius: 12px; text-align: left; background: rgba(46,125,255,.12); border: 1px solid rgba(110,170,255,.3); }
+.duel-ask > div:first-child { min-width: 0; }
+.sb-next.one { grid-template-columns: 1fr; }
+.sb-results.no-anim { animation: none; }
+/* Host vs host results: compact, so the three choices fit on a phone without scrolling, and
+   opaque, so the chat behind doesn't show through. */
+.duel-results { padding: 12px 12px; background: radial-gradient(circle at 50% 0, rgba(46,125,255,.3), rgba(2,6,18,0) 70%), rgba(3,8,20,.96); }
+.duel-results .dr-head { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.duel-results .dr-head h2 { margin: 0; font-size: 19px; }
+.duel-results .dr-winner { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 6px; }
+.duel-results .dr-winner b { font-size: 16px; }
+.duel-results .duel-final { margin-top: 8px; }
+.duel-results .duel-again { margin-top: 10px; }
+.duel-results .duel-ask { margin-top: 10px; }
+.battle-meta [hidden] { display: none; }
+.duel-results .sb-next { margin-top: 10px; }
+/* A gift to a battling host pops on their box (gifts never change the score). */
+.gift-pop { position: absolute; z-index: 6; left: 50%; top: 20%; translate: -50% 0; max-width: 88%; display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 99px; font-size: 12px; font-weight: 800; color: #ffe1a0; background: rgba(0,0,0,.62); border: 1px solid rgba(255,200,97,.65); pointer-events: none; animation: giftPop 2.6s ease-out forwards; }
+.gift-pop svg { flex-shrink: 0; color: var(--gold); }
+@keyframes giftPop { 0% { opacity: 0; transform: translateY(10px) scale(.9); } 12% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-14px); } }
+/* The corner box of the Me big / Opponent big layouts: framed so it reads as on top (a tight
+   shadow: it sits beside the big picture's face). Small, so its buttons go in one row along its
+   top edge, above the head, and its name tag drops the photo and crown to keep the whole name. */
+.stage.fit .tile-live.tl-corner { border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 2px rgba(0,0,0,.65), 0 3px 8px rgba(0,0,0,.45), inset 0 0 0 2px var(--team, transparent); }
+/* (.tl-corner twice: these win over the tall / side placements of the buttons above) */
+.stage.fit .tile-live.duel-side.tl-corner.tl-corner > .sb-actions { top: 5px; right: 5px; bottom: auto; transform: none; flex-direction: row; gap: 4px; }
+.stage.fit .tile-live.duel-side.tl-corner > .sb-actions .round-btn { width: 26px; height: 26px; }
+.stage.fit .tile-live.duel-side.tl-corner > .sb-actions svg { width: 13px; height: 13px; }
+.stage.fit .tile-live.duel-side.tl-corner .tl-name { left: 4px; bottom: 4px; height: 20px; gap: 3px; padding: 0 6px; font-size: 10px; max-width: calc(100% - 8px); }
+.stage.fit .tile-live.duel-side.tl-corner .tl-name .av, .stage.fit .tile-live.duel-side.tl-corner .tl-host, .stage.fit .tile-live.duel-side.tl-corner .tl-you { display: none; }
+.stage.fit .tile-live.duel-side.tl-corner .tl-tag { top: 5px; left: 5px; height: 15px; padding: 0 4px; font-size: 8px; }
+.duel-pick { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.duel-pick .btn { min-height: 48px; justify-content: center; font-weight: 800; }
+
 @keyframes scorePop { from { transform: translateY(0) scale(.8); opacity: 1; } to { transform: translateY(-50px) scale(1.2); opacity: 0; } }
 
 /* ════════ GIFTS ════════ */
@@ -1225,7 +1294,7 @@ body[data-bare="1"] .net-pill { top: calc(var(--safe-t) + 60px); } /* below the 
 /* Data saver, low-end devices and reduced motion (html[data-motion="low"]): decorative loops stop.
    Spinners, LIVE and REC dots, timers, countdowns and the reconnecting dot keep moving. */
 html[data-motion="low"] .av-ring.live, html[data-motion="low"] .skeleton, html[data-motion="low"] .auth::before,
-html[data-motion="low"] .winner .w-crown, html[data-motion="low"] .sb-results .w-crown, html[data-motion="low"] .gfx-ring,
+html[data-motion="low"] .winner .w-crown, html[data-motion="low"] .sb-results .w-crown, html[data-motion="low"] .dp-count span, html[data-motion="low"] .gift-pop, html[data-motion="low"] .gfx-ring,
 html[data-motion="low"] .df-flicker, html[data-motion="low"] .df-holo-text, html[data-motion="low"] .df-crest,
 html[data-motion="low"] .df-chip, html[data-motion="low"] .df-frame::before, html[data-motion="low"] .df-flame,
 html[data-motion="low"] .df-hero::after, html[data-motion="low"] .df-hero-tier, html[data-motion="low"] .df-lu-rays { animation: none; }
