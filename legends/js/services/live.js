@@ -55,6 +55,9 @@ export function normalizeRoom(id, d = {}) {
     // status 'invited'), and the layout the host picked for these battles (GUEST_LAYOUTS).
     battleLobby: typeof d.battleLobby === 'string' && d.battleLobby ? d.battleLobby : null,
     guestLayout: typeof d.guestLayout === 'string' ? d.guestLayout : 'auto',
+    // Featured competitor / Champion vs Challenger: who the host put in the big or crowned box,
+    // for the battle they picked it in ({ battle, uid }; the next battle starts from the default).
+    guestSpot: d.guestSpot && typeof d.guestSpot === 'object' && typeof d.guestSpot.uid === 'string' && typeof d.guestSpot.battle === 'string' ? { battle: d.guestSpot.battle, uid: d.guestSpot.uid } : null,
     startedAt: d.startedAt || d.createdAt || null,
     thumbnail: d.thumbnail || '',
     heartbeatAt: d.heartbeatAt || 0,
@@ -95,6 +98,8 @@ export const heartbeat = hostUid => updateDoc(roomRef(hostUid), { heartbeatAt: D
 /** The host picks the layout of battles with another live (everyone on this live sees it). */
 export const setBattleLayout = (hostUid, key) => updateDoc(roomRef(hostUid), { battleLayout: String(key).slice(0, 20) });
 export const setGuestLayout = (hostUid, key) => updateDoc(roomRef(hostUid), { guestLayout: String(key).slice(0, 20) });
+/** Featured / Champion: the competitor the host puts in the big or crowned box in this battle (no uid: the default). */
+export const setGuestSpot = (hostUid, battleId, uid) => updateDoc(roomRef(hostUid), { guestSpot: uid ? { battle: String(battleId).slice(0, 128), uid: String(uid).slice(0, 128) } : null });
 /** URL to open a room: Legends rooms open in-app, legacy rooms in the classic player. */
 export const roomHref = r => r.engine === 'livekit' ? `#/live/${r.hostId}` : `live.html?room=${encodeURIComponent(r.id)}`;
 

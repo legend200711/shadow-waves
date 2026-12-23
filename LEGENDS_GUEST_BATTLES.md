@@ -45,7 +45,9 @@ from the first invitation to the results, separate from the live.
 
 The live room points at the battle: `battleLobby` while the invitations are out (so the invited
 guests' phones see their invitation), then `battleId` once it starts, as for every battle.
-`guestLayout` is the host's layout for these battles.
+`guestLayout` is the host's layout for these battles, and `guestSpot` the competitor the host
+put in the big or crowned box (Featured competitor, Champion vs Challenger), with the battle it
+was picked in.
 
 ### Flow
 
@@ -55,9 +57,10 @@ guests' phones see their invitation), then `battleId` once it starts, as for eve
    viewers on stage first and opens the stage invite sheet.
 2. **Invitations.** Each invited guest gets a card at the top with Accept and Decline, the
    length and who else is invited. Once they answer, it shrinks to a one-line note docked above
-   the buttons, where they can change their mind until the start. The host sees every guest's
-   answer as it comes (Accepted, Waiting, Declined, or Left the stage), in the Battle sheet and
-   in a short summary docked above the buttons with Manage and Start. The host can remove a
+   the buttons, where they can change their mind until the start. Sending the invitations
+   closes the Battle sheet and the host is back on the live. They see every guest's answer as it
+   comes (Accepted, Waiting, Declined, or Left the stage) in a short summary docked above the
+   buttons, with Manage (the sheet again, with everything below) and Start. The host can remove a
    guest's invitation, replace a guest who declined with anyone else on stage in one tap,
    invite again, invite more, switch between battling and hosting, change the length, or
    cancel. A guest who declines stays on stage, connected. While the invitations are out, the
@@ -103,16 +106,53 @@ keep their meaning.
 
 ### Layouts
 
-The host picks one for everyone on the live. Every layout fits 2–6 competitors on any screen,
-with the existing framing, so faces stay in view and pictures keep their shape:
+The host picks one for everyone on the live. The layout tray lists only the layouts that fit
+the competitors still in the battle. If the one in use stops fitting (a competitor taken out),
+every screen goes back to Auto. In all of them faces stay in view and pictures keep their shape
+(the existing framing).
 
-* **Auto:** the biggest boxes.
-* **Equal grid.**
-* **Side by side:** one row.
-* **Two columns.**
-* **Three columns.**
-* **Leader big:** whoever leads gets the big box.
-* **Large host:** when the host battles.
+After Auto come the eight from the host's design:
+
+| Layout (tray name) | Offered for | The competitors | The host, while only hosting |
+|---|---|---|---|
+| Full-screen split (Split) | 2 | two big equal boxes side by side, VS on the divider halfway down | no box (still heard) |
+| Host in the middle (Host middle) | 2, the host only hosting | the same two boxes | a small box over the middle of their lower edge, just above their names, on top of both |
+| Host above | 2 or 3, the host only hosting | one row of equal boxes | a box above them, centred |
+| Three equal boxes (3 equal) | 2, the host only hosting | the host and both competitors in three equal boxes | the first of the three |
+| Champion vs Challenger (Champion) | 2 | as Full-screen split; the champion's box has a gold border and a crown with their win streak at the top | no box |
+| Four-guest grid (2×2 grid) | 4 | two by two | no box |
+| Five-guest arena (Arena) | 5 or 6 | three on top, the others centred below (three and two, or three and three) | no box (with six, the host is one of them) |
+| Featured competitor (Featured) | 2–6 | the featured one big, the others smaller beside or below | no box |
+
+Then the earlier ones, unchanged: Equal grid, Side by side, Two columns, Three columns, Leader
+big, and Large host (only while the host battles). In those, a host who only hosts sits on the
+bench, as before. Anyone else on stage who isn't battling sits on the bench in every layout.
+
+* **Champion and Featured.** The champion is the competitor on the longest Host vs Guests
+  winning streak (then the most wins), unless the host crowns someone else in the tray
+  ("Champion:"). The crown shows the streak, with "wins in a row" where the box has room. The
+  featured competitor is the first one unless the host picks another ("Big box:"). Both picks
+  are stored as the room's `guestSpot`, so every screen shows the same. A pick holds for the
+  battle it was made in. The next battle, Battle again included, starts from the default again,
+  so a crown the host gave never stays on someone who has since lost to a challenger on a streak.
+* **The tray's drawings** show each layout as it would be: the host's own box grey, the big or
+  crowned box gold, the VS badge.
+* **Nothing important is covered.** The VS badge and the host's box stay clear of every name,
+  place and taps chip, record and button. Each competitor's Flame and Gift buttons move out of
+  their way: up the right edge above them, else down the left edge (the left competitor, whose
+  right edge has the VS badge or the host's box on it), else the corner. The VS badge is 42 px,
+  32 px on small boxes, and left out on the smallest. The host's box is at least 96 px tall,
+  so its own name stays below its shoulders (less only where the stage is too short to leave the
+  competitors room), and at most 150 × 200 on big screens. In Host in the
+  middle it covers the inner edge of each competitor's shoulders, as in the design, but never
+  a head or a name.
+* **Replays** show these layouts as the host's screen does. The recorder now draws the boxes in
+  their stacking order, so the host's box is drawn over the two competitors (it used to draw
+  every picture in page order). This also fixes Host vs Host's Opponent big layout in replays:
+  its small corner box comes first on the page, so it was drawn under the big one. Checked with
+  the recorder on a test page with a box laid over another, first on the page: the last
+  commit's recorder drew the big box's colour where the small box is, this one draws the small
+  box. (Not checked in a recording of a real Host vs Host battle.)
 
 Five or six competitors on a phone make small boxes, and each box carries its competitor's
 place, taps, name and Flame and Gift buttons. So that none of them covers a face:
@@ -133,12 +173,12 @@ place, taps, name and Flame and Gift buttons. So that none of them covers a face
   would have the name over the shoulders, so the picture moves up just enough for the shoulders
   to clear the name (never past the top of the head). Anyone's own framing (Adjust framing) is
   kept as they set it.
-* On an upright phone with five others, Leader big and Large host keep the big box on top and
-  put the others in rows of three below it, rather than a single row of narrow boxes. With six
-  battling on a small phone (360 × 640), even that leaves the others too short. There, the boxes
-  are the same size as in Auto, with the leader (or the host) first. On a wide screen, Leader
-  big keeps the row below the leader unless its boxes get too small (under 96 × 120). Then the
-  others go beside the leader in two columns, as in Large host.
+* On an upright phone with five others, Leader big, Large host and Featured keep the big box on
+  top and put the others in rows of three below it, rather than a single row of narrow boxes.
+  With six battling on a phone, even that leaves the others too short. There, the boxes are the
+  same size as in Auto, with the leader (the host, the featured one) first. On a wide screen,
+  Leader big keeps the row below the leader unless its boxes get too small (under 96 × 120).
+  Then the others go beside the leader in two columns, as in Large host.
 
 ## 3. Changes
 
@@ -167,6 +207,22 @@ place, taps, name and Flame and Gift buttons. So that none of them covers a face
 | `legends/css/legends.css` | Styles for the above: score bar, results, setup panel, docked cards, compact chips and buttons in small boxes, the raised button column. |
 | `sw.js` | Cache version, so installed apps load the new files. |
 
+### Update: the eight layouts from the design, and the invitation window
+
+| File | Change |
+|---|---|
+| `legends/js/ui/stage-layout.js` | The eight layouts in `GUEST_LAYOUTS`, each with where the host goes while only hosting, which numbers of competitors it fits (`guestFits`, `guestLayoutKey` with the number), the VS badge and the host's pick (`guestSpec`). New arrangements: the arena, Host in the middle (the host's floating box) and Host above. `layoutStage` places the VS badge (`vsSpot`) and tells each box what sits over it; `sizeClass` moves the Flame and Gift buttons out of the way (up the right edge, down the left edge: `tl-act-left`, or the corner). |
+| `legends/js/views/live-room.js` | The host's box placed as the layout says (in the row, over the competitors, above them, or not shown), the VS badge, the layout only while it fits the competitors still in it. The tray: the layouts that fit, short names, drawings with the host's box and the VS badge, and the Champion / Big box picks. Send invitations closes the Battle sheet (`onSent`). |
+| `legends/js/ui/stage-battle-ui.js` | Featured and Champion put the host's pick (by default the first competitor, or the longest winning streak) first; the champion's gold border and crown with the win streak; the champion follows the records as they load. |
+| `legends/js/services/live.js` | The room's `guestSpot` field (the host's pick and its battle) and `setGuestSpot`. |
+| `legends/js/ui/guest-lobby.js` | `onSent`: the setup panel tells the live room the invitations are out. |
+| `legends/js/media/stage-recorder.js` | Replays draw the boxes in their stacking order (each level's backgrounds, pictures, then labels), so a box over another is drawn on top. |
+| `legends/css/legends.css` | The VS badge, the gold border and crown, the host's grey box and floating box, buttons down the left edge, the tray's drawings. |
+| `legends/tests/e2e-guest-layouts.cjs` (new) | The eight layouts on the host's phone and a viewer's phone, tablet and computer (see Tests). |
+| `legends/tests/e2e-guest-battles.cjs` | Send now closes the window: the test checks that and carries on from the docked summary. The layout lists now hold the new layouts that fit (8 with five competitors, 8 with the host and two guests). The arena and Featured show five boxes (no host box). |
+| `legends/tests/stage-check.cjs` | Something laid over a box on purpose can be counted as covering only some parts of the figure (the host's box: the heads), and the points under it are not read. |
+| `sw.js` | Cache version. |
+
 ### Database
 
 * **New:** `battleStats/{uid}/modes/guests`, one document per Legend: wins, losses, draws, total,
@@ -174,7 +230,9 @@ place, taps, name and Flame and Gift buttons. So that none of them covers a face
   battle.
 * **New fields** on a stage battle (`battles/{id}`): `mode`, `invited`, `accepted`,
   `declined`, `hostPlays`, `removed`. On a live room (`liveRooms/{host}`): `battleLobby`,
-  `guestLayout`.
+  `guestLayout`, and with the update `guestSpot` (`{ battle, uid }`: the host's pick and the
+  battle it was made in, or none). The host writes it on their own room, which the rules already
+  allow: **the update needs no rules change**.
 * **Unchanged:** `battleStats/{uid}` (Host vs Host records), the other stage battles, the live
   rooms' other fields, accounts, gifts and replays.
 * **Rules:** `firestore-wave.rules` must be published (Firebase console → Firestore Database →
@@ -206,7 +264,7 @@ face" was checked on the rendered screen, not only from box sizes.
 The live was never ended or restarted during the seven battles, everyone on stage stayed
 connected, and no page had an error.
 
-### Suites
+### Suites (the mode's first release)
 
 | Suite | Checks | Result |
 |---|---|---|
@@ -229,7 +287,7 @@ connected, and no page had an error.
 | `daily-flame-rules.cjs` | 84 | passed (see below) |
 | `verify-id-token.cjs`, `worker-prod-auth.cjs`, `webm-engine.cjs`, `smoke-auth.cjs` | 13, 42, 57, no errors | passed |
 
-All 33 suites, 2,395 checks, pass on the final code. Two needed a second run:
+All 33 suites, 2,395 checks, passed on that release's code. Two needed a second run:
 
 * `e2e-host-battle-long.cjs` first had 83 passed and 4 failed. In Host vs Host's Opponent big
   layout, the host's small corner box cut their name short, on four screens. The new button
@@ -253,6 +311,86 @@ shoulders), as "combinations with something over a face":
 Screen sizes: 400 × 760, 360 × 640, 390 × 844 (phones), 768 × 1024 (tablet upright), 1024 × 768
 (tablet turned), 1280 × 800 (computer); the host's screen without 1280 × 800.
 
+### The update: the eight layouts from the design, and the invitation window
+
+`legends/tests/e2e-guest-layouts.cjs` (new): 7 phones (a host, 5 guests, a viewer) on real
+phone-to-phone video, five battles on one live. Each layout is checked on the host's own phone
+(layout tray open) and on the viewer's screen as a phone (400 × 760), a tablet (820 × 1180) and a
+computer (1280 × 800): every box in view, heads and shoulders visible (colours read on the
+screenshot), names, places, taps chips and buttons whole and clear of the VS badge and the
+host's box, and the layout's own arrangement.
+
+| Step | What is checked | Result |
+|---|---|---|
+| L1: the host only hosting, 2 guests | The layouts offered for two, and not the four-guest grid, the arena or Large host. Full-screen split: no box for the host, who is still heard on a viewer's and a competitor's phone. Host in the middle: the host's box on top, over the competitors' lower inner edge, above their names. Host above. Three equal boxes, the host first. Champion vs Challenger: Gus, on a 3-win streak, crowned by default; the host crowns Gia and the crown moves on every screen; the tray shows who is crowned. Featured: the host features Gus and his box is the big one everywhere. A replay drawn meanwhile shows the host's box on top | Passed |
+| L2: 3 guests | Only the layouts for three offered. Host above with three below. Featured from the first competitor again: L1's pick held for that battle only | Passed |
+| L3: 4 guests | The four-guest grid | Passed |
+| L4: 5 guests | The arena: three on top, two centred below. A guest taken out: the arena no longer fits, every screen goes back to Auto, the tray offers the four-guest grid | Passed |
+| L5: the host battling with 5 guests | The arena, three and three. Featured with the host's pick | Passed |
+
+Throughout, the live stayed the same broadcast, everyone on stage stayed connected, and no page
+had an error. `e2e-guest-battles.cjs` also checks, at each Send invitations, that the window
+closes by itself and the invitations are docked on the stage; it carries on from Manage.
+
+The boxes as measured on the screens (the competitors' boxes; the host's own box where the
+layout has one):
+
+| Layout | Host's phone, tray open | Viewer, phone | Tablet | Computer |
+|---|---|---|---|---|
+| Full-screen split | 199 × 198, VS 42 | 199 × 329, VS 42 | 409 × 676, VS 42 | 369 × 530, VS 42 |
+| Host in the middle | 199 × 198, host 72 × 96 | 199 × 329, host 88 × 117 | 409 × 676, host 150 × 200 | 369 × 530, host 150 × 200 |
+| Host above, two | 199 × 100, host 72 × 96 | 199 × 231, host 72 × 96 | 409 × 485, host 142 × 189 | 277 × 379, host 112 × 149 |
+| Host above, three | 132 × 69, host 72 × 96 | 132 × 200, host 72 × 96 | 272 × 484, host 142 × 189 | 245 × 379, host 112 × 149 |
+| Three equal boxes | 132 × 198 | 132 × 235 | 272 × 484 | 245 × 436 |
+| Champion vs Challenger | 199 × 160, VS 32 | 199 × 329, VS 42 | 409 × 676, VS 42 | 369 × 530, VS 42 |
+| Four-guest grid | 199 × 83 | 199 × 148 | 409 × 337 | 193 × 264 |
+| Five-guest arena, five | 132 × 106 | 132 × 172 | 272 × 386 | 223 × 305 |
+| Arena, six (the host battling) | 132 × 106 | 132 × 172 | 272 × 371 | 223 × 305 |
+| Featured, two | 278 × 160 and 120 × 160 | 246 × 329 and 152 × 329 | 506 × 676 and 312 × 676 | 298 × 530 and 178 × 530 |
+| Featured, three | 318 × 129, others 80 × 64 | 287 × 298, others 111 × 148 | 565 × 676, others 253 × 337 | 298 × 530, others 178 × 264 |
+| Featured, six | six of 65 × 116 | six of 132 × 172, the featured one first | 820 × 370, others 272 × 184 | 344 × 612, others 129 × 203 (the fifth 260 × 203) |
+
+On the host's phone the tray is open, so the stage is shorter: Champion and Featured add the
+row of names to pick from.
+
+Every suite was run again on the final code:
+
+| Suite | Checks | Result |
+|---|---|---|
+| `e2e-guest-layouts.cjs` (new) | 108 | 108 passed, 0 failed |
+| `e2e-guest-battles.cjs` | 146 | 146 passed, 0 failed |
+| `guest-battle-rules.cjs` | 101 | passed |
+| `e2e-cohost-battles.cjs`, `e2e-cohost-stage.cjs`, `e2e-cohost-layouts.cjs` | 109, 227, 83 | passed |
+| `e2e-host-battle.cjs`, `e2e-host-battle-long.cjs`, `e2e-duel-framing.cjs` | 70, 87, 27 | passed (see below) |
+| `e2e-battle-records.cjs`, `e2e-battle-end.cjs` | 140, 43 | passed (see below) |
+| `e2e-replays.cjs`, `e2e-live.cjs`, `e2e-live-link.cjs`, `e2e-perf.cjs` | 92, 65, 48, 62 | passed |
+| `e2e-admin.cjs`, `e2e-daily-flame.cjs`, `e2e-social.cjs`, `e2e-routes.cjs`, `e2e-brand.cjs`, `e2e-update-recovery.cjs` | 92, 53, 30, 24, 44, 9 | passed |
+| `e2e-index-fallback.cjs`, `e2e-legacy-claim.cjs`, `e2e-test-coins.cjs`, `e2e-r2-upload.cjs` | 19, 26, 39, 22 | passed |
+| `api-admin.cjs`, `api-gifts.cjs`, `api-replays.cjs`, `api-test-coins.cjs`, `daily-flame-rules.cjs` | 343, 36, 89, 82, 84 | passed |
+| `verify-id-token.cjs`, `worker-prod-auth.cjs`, `webm-engine.cjs`, `smoke-auth.cjs` | 13, 42, 57, no errors | passed (smoke-auth: no errors) |
+
+All 34 suites pass on the final code: 2,512 checks, 0 failed. How they were run:
+
+* The full run was made before two last fixes. Two suites stopped in it, with no check failed:
+  * `e2e-battle-records.cjs`, after 12 checks. It reads what the replay recorder would draw
+    (`comp.items`), and the recorder change had altered that list's shape. Fixed by keeping
+    `items` as it was; the drawing uses a separate list by stacking level. Then 140 passed,
+    0 failed.
+  * `e2e-host-battle-long.cjs`, after 5 checks. Going live timed out (20 s) at the start of its
+    3-minute scenario, which runs alongside its 5-minute one. Run again: 87 passed, 0 failed.
+* After those two fixes (the recorder's `items` kept as it was, the host's pick held for its
+  battle), the suites that use what they changed were run again: `e2e-guest-layouts.cjs`,
+  `e2e-guest-battles.cjs`, `e2e-battle-records.cjs`, `e2e-replays.cjs`, `e2e-host-battle.cjs`
+  and `e2e-host-battle-long.cjs`. The other suites' results are from the full run: none of them
+  reads the recorder's lists or the pick, and the recorder draws in the same order in both
+  versions.
+* `e2e-guest-layouts.cjs` failed once in L4 (77 passed, 2 failed, then stopped). The test started
+  the battle as soon as Start was enabled, which is once two have accepted. The last guest's
+  acceptance hadn't reached the host's phone yet, so the battle had four competitors, not five.
+  The app behaved as designed: the host's summary showed who was still waiting. The test now
+  waits for every answer on the host's docked summary, as `e2e-guest-battles.cjs` does. Then
+  108 passed, 0 failed.
+
 ## 5. Remaining issues
 
 * **The rules must be published** before the mode works on the real site (see Database). Until
@@ -274,5 +412,29 @@ Screen sizes: 400 × 760, 360 × 640, 390 × 844 (phones), 768 × 1024 (tablet u
 * **Six battling on the host's own phone with the layout tray open** gives small boxes (about
   99 × 106 on a 400 × 760 phone). Faces and shoulders stay clear, but closing the tray gives each
   box about 2.3 times the area (132 × 182). Viewers' screens have no tray.
-* **Leader big and Large host with six on a small phone** (360 × 640) show equal boxes, the
-  leader or the host first (see Layouts).
+* **Leader big, Large host and Featured with six on a phone** show equal boxes, the leader (the
+  host, the featured one) first: a big box would leave the other five too short for a face, a
+  name and the buttons (see Layouts). On tablets and computers the big box is there.
+* **While the host only hosts, five of the new layouts show no box for them** (Full-screen split,
+  Champion vs Challenger, the four-guest grid, the arena, Featured), as in the design: the host
+  runs the battle without a box. They are still heard and their camera keeps sending; a replay
+  recorded meanwhile doesn't show them either. Host in the middle, Host above, Three equal boxes
+  and the earlier layouts show them.
+* **Host in the middle covers the inner edge of each competitor's shoulders** on every screen:
+  the host's box overlaps both boxes, as in the design. Heads, names and buttons stay clear
+  (checked on every screen size).
+* **The host's own phone with the layout tray open** is tight for the layouts with a host box:
+  on a 400 × 760 phone, Host above leaves the competitors 199 × 100 with two, 132 × 69 with three,
+  and the host's box is 72 × 96. Closing the tray gives them the room (199 × 231 and 132 × 200 on
+  a viewer's phone of the same size).
+* **Featured and Champion add a row to the tray** (the names to pick from, as the co-host
+  Spotlight layout's picker does), which makes the host's stage shorter while the tray is open.
+  With six battling under Featured, the host's own phone shows six boxes of 65 × 116 in one row
+  (faces checked clear) until the tray is closed. Viewers see the layout as usual.
+* **Three boxes in a row on a short stage shorten names with "…"** (Three equal boxes on the
+  host's own phone with the tray open, Host above with three on a phone), as Side by side with
+  three already did there: the Flame and Gift buttons go in the corner, below the shoulders,
+  beside the name. The new checks require whole names only where two competitors have the row
+  to themselves.
+* **The champion's crown with no streak** (a champion picked by the host who hasn't won yet)
+  shows the crown alone, without a number.

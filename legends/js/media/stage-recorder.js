@@ -47,7 +47,7 @@ class Compositor {
     this.root = root; this.label = label || '';
     this.canvas = Object.assign(document.createElement('canvas'), { width, height });
     this.ctx = this.canvas.getContext('2d', { alpha: false }); // opaque: smaller files, SimpleBlocks
-    this.items = [];
+    this.items = []; this.levels = [];
     this.layoutAt = 0;
     this.pics = new Map(); // src → Image (CORS copy) | null (can't be drawn)
   }
@@ -66,20 +66,24 @@ class Compositor {
   /** Where things are on screen (read 4 times a second; drawing uses the last answer). */
   layout() {
     const R = this.root.getBoundingClientRect();
-    if (!R.width || !R.height) { this.items = []; return; }
+    if (!R.width || !R.height) { this.items = []; this.levels = []; return; }
     const W = this.canvas.width, H = this.canvas.height;
     // Contain: the whole room is recorded (letterboxed if the screen turned since the start).
     const s = Math.min(W / R.width, H / R.height), ox = (W - R.width * s) / 2, oy = (H - R.height * s) / 2;
     const map = r => ({ x: ox + (r.left - R.left) * s, y: oy + (r.top - R.top) * s, w: r.width * s, h: r.height * s });
     const shown = (el, r) => r.width > 1 && r.height > 1 && r.right > R.left && r.left < R.right && r.bottom > R.top && r.top < R.bottom
       && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+    // Stacking: a camera box over another (a duel's corner box, the host's small box in Host vs
+    // Guests' Host in the middle) is drawn after it, with all that is on it: its z-index (a box's
+    // inline z-index, or data-rec-z), else 0, in page order within one level.
+    const zOf = el => { const z = el.dataset.recZ ?? el.closest('.tile-live')?.style.zIndex; return Number.parseInt(z, 10) || 0; };
     const bg = [], videos = [], boxes = [];
     for (const el of this.root.querySelectorAll('[data-rec]')) {
       const r = el.getBoundingClientRect();
       if (!shown(el, r)) continue;
       const cs = getComputedStyle(el);
       const item = {
-        rect: map(r), fill: el.dataset.recFill || cs.backgroundColor, radius: parseFloat(cs.borderTopLeftRadius) * s || 0,
+        z: zOf(el), rect: map(r), fill: el.dataset.recFill || cs.backgroundColor, radius: parseFloat(cs.borderTopLeftRadius) * s || 0,
         text: el.dataset.rec === 'bg' || el.dataset.rec === 'box' ? '' : (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60),
         color: cs.color, font: `${cs.fontWeight} ${Math.max(9, parseFloat(cs.fontSize) * s)}px ${cs.fontFamily}`,
         align: cs.justifyContent === 'flex-end' || cs.textAlign === 'right' ? 'right' : cs.textAlign === 'center' || cs.justifyContent === 'center' ? 'center' : 'left',
@@ -96,42 +100,46 @@ class Compositor {
       const r = (blur ? v.parentElement : v).getBoundingClientRect();
       if (!shown(v, r)) continue;
       const cs = getComputedStyle(v), pos = cs.objectPosition.split(/\s+/).map(x => (/%$/.test(x) ? parseFloat(x) / 100 : 0.5));
-      videos.push({ el: v, rect: map(r), contain: !blur && cs.objectFit === 'contain', blur, px: blur ? 0.5 : pos[0] ?? 0.5, py: blur ? 0.5 : pos[1] ?? 0.5 });
+      videos.push({ z: zOf(v), el: v, rect: map(r), contain: !blur && cs.objectFit === 'contain', blur, px: blur ? 0.5 : pos[0] ?? 0.5, py: blur ? 0.5 : pos[1] ?? 0.5 });
     }
     this.items = { bg, videos, boxes };
+    // Drawn one stacking level at a time, lowest first: its backgrounds, pictures, then labels.
+    const zs = [...new Set([...bg, ...videos, ...boxes].map(i => i.z))].sort((a, b) => a - b);
+    this.levels = zs.map(z => ({ bg: bg.filter(i => i.z === z), videos: videos.filter(i => i.z === z), boxes: boxes.filter(i => i.z === z) }));
     this.layoutAt = performance.now();
   }
   draw() {
     const g = this.ctx, W = this.canvas.width, H = this.canvas.height;
     if (performance.now() - this.layoutAt > 250) this.layout();
     g.fillStyle = '#03060d'; g.fillRect(0, 0, W, H);
-    const { bg = [], videos = [], boxes = [] } = this.items;
-    for (const b of bg) this.box(b);
-    for (const { el, rect, contain, blur, px, py } of videos) {
-      const vw = blur ? el.width : el.videoWidth, vh = blur ? el.height : el.videoHeight;
-      if ((!blur && el.readyState < 2) || !vw || !vh) continue;
-      const vr = vw / vh, tr = rect.w / rect.h;
-      if (contain) {
-        // object-fit: contain (a camera far from its box's shape is shown whole)
-        let w = rect.w, hh = rect.h;
-        if (vr > tr) hh = w / vr; else w = hh * vr;
-        try { g.drawImage(el, rect.x + (rect.w - w) / 2, rect.y + (rect.h - hh) / 2, w, hh); } catch { /* frame not ready */ }
-        continue;
+    for (const { bg, videos, boxes } of this.levels || []) {
+      for (const b of bg) this.box(b);
+      for (const { el, rect, contain, blur, px, py } of videos) {
+        const vw = blur ? el.width : el.videoWidth, vh = blur ? el.height : el.videoHeight;
+        if ((!blur && el.readyState < 2) || !vw || !vh) continue;
+        const vr = vw / vh, tr = rect.w / rect.h;
+        if (contain) {
+          // object-fit: contain (a camera far from its box's shape is shown whole)
+          let w = rect.w, hh = rect.h;
+          if (vr > tr) hh = w / vr; else w = hh * vr;
+          try { g.drawImage(el, rect.x + (rect.w - w) / 2, rect.y + (rect.h - hh) / 2, w, hh); } catch { /* frame not ready */ }
+          continue;
+        }
+        // object-fit: cover, cropped where the box shows it (object-position: the host's framing)
+        let sw = vw, sh = vh, sx = 0, sy = 0;
+        if (vr > tr) { sw = sh * tr; sx = (vw - sw) * px; } else { sh = sw / tr; sy = (vh - sh) * py; }
+        if (blur) {
+          // The backdrop: its few pixels stretched over the box (smoothing keeps it soft), scaled
+          // up a little as on screen. No canvas filter: it is already blurred and darkened.
+          g.save(); g.beginPath(); g.rect(rect.x, rect.y, rect.w, rect.h); g.clip();
+          try { g.drawImage(el, sx, sy, sw, sh, rect.x - rect.w * 0.075, rect.y - rect.h * 0.075, rect.w * 1.15, rect.h * 1.15); } catch { /* not drawn yet */ }
+          g.restore();
+          continue;
+        }
+        try { g.drawImage(el, sx, sy, sw, sh, rect.x, rect.y, rect.w, rect.h); } catch { /* frame not ready */ }
       }
-      // object-fit: cover, cropped where the box shows it (object-position: the host's framing)
-      let sw = vw, sh = vh, sx = 0, sy = 0;
-      if (vr > tr) { sw = sh * tr; sx = (vw - sw) * px; } else { sh = sw / tr; sy = (vh - sh) * py; }
-      if (blur) {
-        // The backdrop: its few pixels stretched over the box (smoothing keeps it soft), scaled
-        // up a little as on screen. No canvas filter: it is already blurred and darkened.
-        g.save(); g.beginPath(); g.rect(rect.x, rect.y, rect.w, rect.h); g.clip();
-        try { g.drawImage(el, sx, sy, sw, sh, rect.x - rect.w * 0.075, rect.y - rect.h * 0.075, rect.w * 1.15, rect.h * 1.15); } catch { /* not drawn yet */ }
-        g.restore();
-        continue;
-      }
-      try { g.drawImage(el, sx, sy, sw, sh, rect.x, rect.y, rect.w, rect.h); } catch { /* frame not ready */ }
+      for (const b of boxes) this.box(b);
     }
-    for (const b of boxes) this.box(b);
     // LEGENDS mark, top left.
     g.save();
     g.font = `900 ${Math.round(H / 48)}px system-ui, sans-serif`;
