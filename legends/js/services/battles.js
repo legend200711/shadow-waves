@@ -1,8 +1,32 @@
 /**
- * battles.js — Live Battles between two live hosts.
- *   battles/{id}: a, b (host uids), participants[a,b], names/avatars,
- *                 status invited → active → ended (or declined / cancelled); countdown/live phases derive from startsAt/endsAt
- *                 startsAt / endsAt (ms epoch), durationSec, scoreA, scoreB, winner
+ * battles.js — HOST VS HOST battles: a duel between two independent livestreams.
+ *
+ * A BATTLE IS NOT A LIVESTREAM. It is a temporary competition between two hosts who each stay
+ * in their OWN live. It is its own document and owns no connection: starting, ending or
+ * restarting it never changes either live's status, camera, viewers or co-hosts. Accepting a
+ * battle also links the two lives (co-hosting, ui/live-link.js), so when it ends each host can
+ * battle again, keep hanging out, or end co-hosting; both lives carry on whatever they pick.
+ *
+ *   battles/{id}   (duels; stage battles between the people on one stage: battle-session.js)
+ *     kind 'duel', a (challenger), b (challenged), participants [a, b], aName/aAvatar, bName/bAvatar
+ *     aLive, bLive      when each host's live started (ms): which two livestreams it joined
+ *     status            'invited' → 'active' → 'ended'   (or 'declined' / 'cancelled')
+ *     durationSec       1, 3 or 5 minutes (the rules allow 30 s – 10 min)
+ *     startsAt, endsAt  server time (ms), set on accepting: preparation until startsAt
+ *     scoreA, scoreB    viewers' taps;  winner: a's or b's uid, or 'draw'
+ *     series, round, prev   every round between the same two hosts shares `series` (the first
+ *                       round's id); round counts up; prev is the round before
+ *
+ * In the spec's words (specStatus): pending = invited · preparing = active before startsAt ·
+ * active · completed = ended · rematch_pending = ended with the next round invited ·
+ * cancelled = cancelled or declined.
+ *
+ * Time is the server's (core/clock.js), so both hosts and every viewer see the same preparation
+ * countdown, timer and end, whatever their phone's clock says; the rules check the times against
+ * request.time. One battle at a time: an invite to someone already invited is not repeated, two
+ * hosts inviting each other at the same moment end up in one battle (crossedInvites), and a live
+ * in a running battle can't start or accept another.
+ *
  * Scoring: viewers' taps only. Each tap on a side's Flame button is 1 point for that side
  * (sent in batches, at most 25 a write, checked by the rules). Gifts never change a score:
  * they are still sent, paid, shown and recorded, but the gift endpoint doesn't touch battles.
@@ -10,7 +34,7 @@
  */
 import { db } from '../core/firebase.js';
 import {
-  doc, getDoc, addDoc, updateDoc, collection, query, where, orderBy, limit, onSnapshot,
+  doc, getDoc, setDoc, updateDoc, collection, query, where, orderBy, limit, onSnapshot,
   serverTimestamp, increment, getDocs, runTransaction,
 } from '../core/fb.js';
 import { COL, APP } from '../core/config.js';
@@ -18,45 +42,146 @@ import { store } from '../core/store.js';
 import { notify } from './notifications.js';
 import { getDocsIndexed, desc } from '../core/index-fallback.js';
 import { requireFeature } from './platform.js';
+import { serverNow, startClock } from '../core/clock.js';
 
+export { serverNow, startClock };
 export const battleRef = id => doc(db, COL.battles, id);
+const roomRef = uid => doc(db, COL.liveRooms, uid);
 
-export async function challenge(opponentRoom, durationSec = APP.battleSeconds) {
-  requireFeature('battles');
-  const { user, profile } = store.get();
-  const opp = await getDoc(doc(db, COL.liveRooms, opponentRoom.hostId));
-  if (!opp.exists() || opp.data().status !== 'live') throw Object.assign(new Error('offline'), { userMessage: `${opponentRoom.hostName} is no longer live.` });
-  if (opp.data().battleId) throw Object.assign(new Error('busy'), { userMessage: `${opponentRoom.hostName} is already in a battle.` });
-  // A live co-hosting with another live only battles that live.
-  const ol = opp.data().link?.uid;
-  if (ol && ol !== user.uid) throw Object.assign(new Error('busy'), { userMessage: `${opponentRoom.hostName} is co-hosting with another live.` });
-  const ref = await addDoc(collection(db, COL.battles), {
-    a: user.uid, b: opponentRoom.hostId, participants: [user.uid, opponentRoom.hostId],
-    aName: profile.displayName, aAvatar: profile.avatar || '',
-    bName: opponentRoom.hostName, bAvatar: opponentRoom.hostAvatar || '',
-    status: 'invited', durationSec, scoreA: 0, scoreB: 0, winner: null,
-    createdAt: serverTimestamp(),
-  });
-  notify(opponentRoom.hostId, 'battle_invite', { battleId: ref.id, hostUid: user.uid });
-  return ref.id;
+/** Host vs host battle lengths (seconds): 1, 3 or 5 minutes. */
+export const DUEL_LENGTHS = [60, 180, 300];
+/** Preparation before a host vs host battle starts: both hosts on screen, the length, a countdown. */
+export const PREP_SECONDS = 10;
+
+const busy = m => Object.assign(new Error('busy'), { userMessage: m });
+const ms = t => (t && typeof t.toMillis === 'function' ? t.toMillis() : typeof t === 'number' ? t : null);
+/** A battle still running (or about to start): a live in one can't start or accept another.
+    An 'active' battle long past its end that nobody finalised doesn't count. */
+const running = d => !!d && d.status === 'active' && serverNow() < (d.endsAt || 0) + TAP_WINDOW_MS + 60000;
+async function battleRunning(id) {
+  if (!id) return false;
+  const s = await getDoc(battleRef(id)).catch(() => null);
+  return !!s?.exists() && running(s.data());
+}
+const roomLive = d => !!d && d.status === 'live' && !(d.awayAt > 0 && serverNow() - d.awayAt > 45000);
+/** Invites (pending duels) between me and another host, either way. */
+async function openInvitesWith(me, them) {
+  // Same query (and index) as watchBattleInvites.
+  const s = await getDocs(query(collection(db, COL.battles), where('participants', 'array-contains', me), where('status', 'in', ['invited', 'active']), limit(10)));
+  return s.docs.map(d => ({ id: d.id, ...d.data() })).filter(b => b.status === 'invited' && b.kind !== 'stage' && (b.participants || []).includes(them));
 }
 
-/** Opponent accepts: countdown starts for both rooms. */
+/**
+ * Invite another live's host to a battle (durationSec: 60, 180 or 300). opts { series, round,
+ * prev } make it the next round of a series (Battle again). Returns { id, outcome }:
+ *   'sent'     a new invite
+ *   'already'  this host already has an invite out to them (not repeated)
+ *   'accepted' they had invited me: that counts as a yes and the battle starts
+ */
+export async function invite(opponentRoom, durationSec = APP.battleSeconds, { series = null, round = 1, prev = null } = {}) {
+  requireFeature('battles');
+  startClock();
+  const { user, profile } = store.get();
+  const me = user.uid, them = opponentRoom.hostId, name = opponentRoom.hostName || 'This Legend';
+  const [opp, mine] = await Promise.all([getDoc(roomRef(them)), getDoc(roomRef(me))]);
+  if (!opp.exists() || !roomLive(opp.data())) throw Object.assign(new Error('offline'), { userMessage: `${name} is no longer live.` });
+  const o = opp.data(), m = mine.data() || {};
+  // A live co-hosting with another live only battles that live.
+  if (o.link?.uid && o.link.uid !== me) throw busy(`${name} is co-hosting with another live.`);
+  if (m.link?.uid && m.link.uid !== them) throw busy('End your current live co-host first.');
+  if (await battleRunning(o.battleId)) throw busy(`${name} is already in a battle.`);
+  if (await battleRunning(m.battleId)) throw busy('Finish the battle on your live first.');
+  const open = await openInvitesWith(me, them);
+  const sent = open.find(b => b.a === me);
+  if (sent) return { id: sent.id, outcome: 'already' };
+  const theirs = open.find(b => b.a === them);
+  if (theirs) { await acceptBattle(theirs.id); return { id: theirs.id, outcome: 'accepted' }; }
+  const ref = doc(collection(db, COL.battles));
+  await setDoc(ref, {
+    kind: 'duel', a: me, b: them, participants: [me, them],
+    aName: profile.displayName, aAvatar: profile.avatar || '',
+    bName: o.hostName || name, bAvatar: o.hostAvatar || opponentRoom.hostAvatar || '',
+    aLive: ms(m.startedAt), bLive: ms(o.startedAt),
+    status: 'invited', durationSec, scoreA: 0, scoreB: 0, winner: null,
+    series: series || ref.id, round, prev: prev || null,
+    createdAt: serverTimestamp(),
+  });
+  // A first invite may reach a host who isn't looking; a rematch is answered on screen.
+  if (round === 1) notify(them, 'battle_invite', { battleId: ref.id, hostUid: me });
+  return { id: ref.id, outcome: 'sent' };
+}
+/** A battle's stored status (null if it's gone): what became of an invite that left the list. */
+export const battleStatus = id => getDoc(battleRef(id)).then(s => (s.exists() ? s.data().status : null));
+/** invite() that returns the battle's id (the earlier API, used by tests and older screens). */
+export const challenge = (opponentRoom, durationSec = APP.battleSeconds, opts) => invite(opponentRoom, durationSec, opts).then(r => r.id);
+
+/**
+ * The invited host accepts: preparation starts for both lives (server time), the battle shows
+ * on this live, and this live links to the challenger's (co-hosting) if it isn't already. The
+ * challenger's live does the same on its side when it sees the battle start (linkRoom).
+ */
 export async function acceptBattle(id) {
-  const now = Date.now();
+  startClock();
+  const me = store.get().user.uid;
   await runTransaction(db, async tx => {
     const s = await tx.get(battleRef(id));
     if (!s.exists() || s.data().status !== 'invited') throw Object.assign(new Error('gone'), { userMessage: 'This battle invite is no longer available.' });
-    const startsAt = now + APP.battleCountdown * 1000;
-    tx.update(battleRef(id), { status: 'active', acceptedAt: serverTimestamp(), startsAt, endsAt: startsAt + s.data().durationSec * 1000 });
-    tx.update(doc(db, COL.liveRooms, store.get().user.uid), { battleId: id, battleKind: 'duel' });
+    const b = s.data();
+    const mine = await tx.get(roomRef(me)), theirs = await tx.get(roomRef(b.a));
+    if (!theirs.exists() || !roomLive(theirs.data())) throw Object.assign(new Error('offline'), { userMessage: `${b.aName || 'They'} is no longer live.` });
+    const m = mine.data() || {}, t = theirs.data();
+    if (m.link?.uid && m.link.uid !== b.a) throw busy('End your current live co-host first.');
+    if (t.link?.uid && t.link.uid !== me) throw busy(`${b.aName || 'They'} is co-hosting with another live.`);
+    // Neither live may be in another running battle (the results of an earlier round are fine).
+    for (const other of new Set([m.battleId, t.battleId].filter(x => x && x !== id))) {
+      if (running((await tx.get(battleRef(other))).data())) throw busy('One of the lives is already in a battle.');
+    }
+    const startsAt = Math.round(serverNow()) + (b.kind === 'duel' ? PREP_SECONDS : APP.battleCountdown) * 1000;
+    tx.update(battleRef(id), { status: 'active', acceptedAt: serverTimestamp(), startsAt, endsAt: startsAt + b.durationSec * 1000 });
+    const patch = { battleId: id, battleKind: 'duel' };
+    if (!m.link?.uid) patch.link = { uid: b.a, name: b.aName || 'Legend', avatar: b.aAvatar || '', since: Date.now() };
+    tx.update(roomRef(me), patch);
   });
 }
 export const declineBattle = id => updateDoc(battleRef(id), { status: 'declined' });
 export const cancelBattle = id => updateDoc(battleRef(id), { status: 'cancelled' });
-/** Challenger links the battle to their own room once accepted. */
-export const linkRoom = id => updateDoc(doc(db, COL.liveRooms, store.get().user.uid), { battleId: id, battleKind: 'duel' });
-export const unlinkRoom = () => updateDoc(doc(db, COL.liveRooms, store.get().user.uid), { battleId: null, battleKind: null }).catch(() => {});
+/**
+ * The challenger shows the accepted battle on their own live and, if partner is given, links
+ * their live to the opponent's (co-hosting), so both lives point at each other.
+ */
+export const linkRoom = (id, partner = null) => updateDoc(roomRef(store.get().user.uid), {
+  battleId: id, battleKind: 'duel',
+  ...(partner ? { link: { uid: partner.uid, name: partner.name || 'Legend', avatar: partner.avatar || '', since: Date.now() } } : {}),
+});
+/** The battle comes off this live's screen (results closed: keep hanging out). The live and its co-hosting link stay. */
+export const unlinkRoom = () => updateDoc(roomRef(store.get().user.uid), { battleId: null, battleKind: null }).catch(() => {});
+/** End co-hosting after a battle: the battle and the link come off this live; the live itself carries on. */
+export const endCohosting = () => updateDoc(roomRef(store.get().user.uid), { battleId: null, battleKind: null, link: null });
+
+/** Battle again: the next round between the same two hosts, in the same series. If the other host already asked, that's a yes. */
+export async function rematch(b, durationSec) {
+  const me = store.get().user.uid, them = b.a === me ? b.b : b.a;
+  return invite({ hostId: them, hostName: them === b.a ? b.aName : b.bName, hostAvatar: them === b.a ? b.aAvatar : b.bAvatar },
+    durationSec || b.durationSec, { series: b.series || b.id, round: (b.round || 1) + 1, prev: b.id });
+}
+/** Withdraws this host's pending invites to them and declines theirs (keep hanging out / end co-hosting / not now). */
+export async function clearInvitesWith(them) {
+  const me = store.get().user.uid;
+  const open = await openInvitesWith(me, them).catch(() => []);
+  await Promise.all(open.map(b => (b.a === me ? cancelBattle(b.id) : declineBattle(b.id)).catch(() => {})));
+}
+/**
+ * Two hosts who invited each other at the same moment: the invite with the smaller id stands,
+ * so both phones agree without talking. Returns { accept, cancel } for this phone, or null.
+ */
+export function crossedInvites(list, me) {
+  const pending = list.filter(b => b.status === 'invited' && b.kind !== 'stage');
+  for (const mine of pending.filter(b => b.a === me)) {
+    const theirs = pending.find(b => b.a === mine.b && b.b === me);
+    if (theirs && theirs.id < mine.id) return { accept: theirs, cancel: mine };
+  }
+  return null;
+}
 
 export function watchBattle(id, cb) {
   return onSnapshot(battleRef(id), s => cb(s.exists() ? { id: s.id, ...s.data() } : null), e => { console.warn('[battle]', e.code); cb(null); });
@@ -67,8 +192,38 @@ export function watchBattleInvites(uid, cb) {
     s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), e => { console.warn('[battle] invites', e.code); cb([]); });
 }
 
-/** Phase derived from timestamps so all clients agree without a server tick. */
-export function phaseOf(b, now = Date.now()) {
+/** Every finished round of a battle's series, in order (the battle itself included). */
+export async function seriesRounds(b) {
+  const series = b.series || b.id;
+  let list = [];
+  try {
+    const s = await getDocs(query(collection(db, COL.battles), where('series', '==', series), limit(60)));
+    list = s.docs.map(d => ({ id: d.id, ...d.data() }));
+  } catch (e) { console.warn('[battle] series', e.code || e); }
+  if (b.status === 'ended' && !list.some(x => x.id === b.id)) list.push(b);
+  return list.filter(x => x.status === 'ended').sort((x, y) => (x.round || 1) - (y.round || 1) || (x.endsAt || 0) - (y.endsAt || 0));
+}
+/** A series in numbers: wins per host, draws, and the current run of consecutive wins. */
+export function seriesSummary(rounds) {
+  const wins = {}; let draws = 0, streak = { uid: null, n: 0 };
+  for (const r of rounds) {
+    if (!r.winner || r.winner === 'draw') { draws++; streak = { uid: null, n: 0 }; continue; }
+    wins[r.winner] = (wins[r.winner] || 0) + 1;
+    streak = streak.uid === r.winner ? { uid: r.winner, n: streak.n + 1 } : { uid: r.winner, n: 1 };
+  }
+  return { wins, draws, streak, rounds: rounds.length };
+}
+/** The spec's status names for a battle (see the top of this file). next: its next round's pending invite, if any. */
+export function specStatus(b, { now = serverNow(), next = null } = {}) {
+  if (!b) return 'none';
+  if (b.status === 'invited') return 'pending';
+  if (b.status === 'declined' || b.status === 'cancelled') return 'cancelled';
+  if (b.status === 'ended') return next ? 'rematch_pending' : 'completed';
+  return now < b.startsAt ? 'preparing' : 'active';
+}
+
+/** Phase derived from the battle's times and the server's clock, so all phones agree without a server tick. */
+export function phaseOf(b, now = serverNow()) {
   if (!b) return 'none';
   if (['invited', 'declined', 'cancelled', 'ended'].includes(b.status)) return b.status;
   if (now < b.startsAt) return 'countdown';
@@ -114,14 +269,45 @@ export async function finalizeBattle(id) {
   });
 }
 
+/** How many finished battles the statistics are worked out from (the most recent). */
+export const STATS_MAX = 500;
+/**
+ * A Legend's battles: the latest `max` for the list, plus their record and statistics worked
+ * out from up to STATS_MAX finished battles (stored battle documents: nothing extra to keep in
+ * step, and nobody can edit their own record).
+ */
 export async function battleHistory(uid, max = 30) {
   const mine = [collection(db, COL.battles), where('participants', 'array-contains', uid)];
   // Needs the battles (participants, status, endsAt) index; without it, read this Legend's battles and filter here.
   const { docs } = await getDocsIndexed('Battle history',
-    query(...mine, where('status', '==', 'ended'), orderBy('endsAt', 'desc'), limit(max)), query(...mine, limit(300)), desc('endsAt', { missingFirst: false }));
-  const list = docs.filter(d => d.get('status') === 'ended').slice(0, max).map(d => withResult({ id: d.id, ...d.data() }, uid));
-  const record = list.reduce((r, b) => { if (b.result === 'DRAW') r.draws++; else if (b.result === 'WIN') r.wins++; else r.losses++; return r; }, { wins: 0, losses: 0, draws: 0 });
-  return { list, record };
+    query(...mine, where('status', '==', 'ended'), orderBy('endsAt', 'desc'), limit(STATS_MAX)), query(...mine, limit(STATS_MAX)), desc('endsAt', { missingFirst: false }));
+  const all = docs.filter(d => d.get('status') === 'ended').map(d => withResult({ id: d.id, ...d.data() }, uid));
+  const stats = battleStats(all);
+  return { list: all.slice(0, max), record: { wins: stats.wins, losses: stats.losses, draws: stats.draws }, stats };
+}
+/**
+ * Statistics from battles (newest first, as battleHistory gives them): total, wins, losses,
+ * draws, win rate (wins out of all battles, %), the longest and the current run of wins, and
+ * the most battled opponents (host vs host) with the record against each.
+ */
+export function battleStats(list) {
+  const s = { total: list.length, wins: 0, losses: 0, draws: 0, winPct: 0, longestStreak: 0, currentStreak: 0, opponents: [], capped: list.length >= STATS_MAX };
+  let run = 0;
+  for (const b of [...list].reverse()) {
+    if (b.result === 'WIN') { s.wins++; run++; s.longestStreak = Math.max(s.longestStreak, run); }
+    else { run = 0; if (b.result === 'DRAW') s.draws++; else s.losses++; }
+  }
+  for (const b of list) { if (b.result !== 'WIN') break; s.currentStreak++; }
+  s.winPct = s.total ? Math.round((s.wins / s.total) * 100) : 0;
+  const opp = new Map();
+  for (const b of list) {
+    if (b.kind === 'stage' || !b.opp?.uid) continue;
+    const r = opp.get(b.opp.uid) || { uid: b.opp.uid, name: b.opp.name.replace(/^vs /, ''), avatar: b.opp.avatar || '', battles: 0, wins: 0, losses: 0, draws: 0 };
+    r.battles++; r[b.result === 'WIN' ? 'wins' : b.result === 'DRAW' ? 'draws' : 'losses']++;
+    opp.set(b.opp.uid, r);
+  }
+  s.opponents = [...opp.values()].sort((x, y) => y.battles - x.battles || y.wins - x.wins).slice(0, 5);
+  return s;
 }
 /** One battle from this Legend's side: result, their score, the best other score and who it was against. */
 function withResult(b, uid) {

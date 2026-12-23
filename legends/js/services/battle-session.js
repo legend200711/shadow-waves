@@ -30,6 +30,7 @@ import { doc, addDoc, updateDoc, collection, onSnapshot, serverTimestamp, increm
 import { COL, APP } from '../core/config.js';
 import { phaseOf, TAP_WINDOW_MS } from './battles.js';
 import { requireFeature } from './platform.js';
+import { serverNow, startClock } from '../core/clock.js';
 
 export { phaseOf };
 export const TEAM_KEYS = ['t0', 't1', 't2', 't3', 't4', 't5'];
@@ -93,7 +94,9 @@ export async function startStageBattle({ hostUid, format, teamOf, people, durati
   const participants = people.map(p => p.uid).filter(u => teamOf[u]);
   const teamKeys = [...new Set(participants.map(u => teamOf[u]))].sort();
   const pick = k => Object.fromEntries(people.filter(p => teamOf[p.uid]).map(p => [p.uid, String(p[k] || '').slice(0, k === 'name' ? 60 : 600)]));
-  const startsAt = Date.now() + APP.battleCountdown * 1000;
+  startClock();
+  // Server time (core/clock.js): every phone counts down from the same instant.
+  const startsAt = Math.round(serverNow()) + APP.battleCountdown * 1000;
   const ref = await addDoc(collection(db, COL.battles), {
     kind: 'stage', room: hostUid, a: hostUid, participants, format,
     teamOf: Object.fromEntries(participants.map(u => [u, teamOf[u]])), teams: teamKeys.length,
@@ -177,7 +180,7 @@ async function flushTaps() {
 
 /**
  * BattleSession — runs one stage battle on this phone: follows the battle document, derives
- * the phase every 250 ms (all phones agree from startsAt / endsAt) and, on the host's phone,
+ * the phase every 250 ms (all phones agree from startsAt / endsAt and the server's clock) and, on the host's phone,
  * finalises it when time is up. The results then stay until the host picks Battle again or
  * Just hang out; a cancelled battle comes off the stage at once.
  * It never touches the live connection.
@@ -189,6 +192,7 @@ export class BattleSession {
   constructor({ battleId, isHost, onChange }) {
     this.id = battleId; this.isHost = isHost; this.onChange = onChange || (() => {});
     this.battle = null; this.phase = 'none'; this.destroyed = false; this.finalizing = false;
+    startClock();
     this.unsub = onSnapshot(battleRef(battleId), s => {
       if (this.destroyed) return;
       this.battle = s.exists() ? { id: s.id, ...s.data() } : null;
@@ -199,7 +203,7 @@ export class BattleSession {
   }
   get active() { return !!this.battle && ['countdown', 'live', 'finishing', 'ended'].includes(this.phase); }
   state() {
-    const b = this.battle, now = Date.now();
+    const b = this.battle, now = serverNow();
     return {
       battle: b, phase: this.phase,
       left: b ? Math.max(0, Math.ceil((b.endsAt - now) / 1000)) : 0,
@@ -209,7 +213,7 @@ export class BattleSession {
   }
   tick(changed) {
     if (this.destroyed) return;
-    const prev = this.phase, b = this.battle, now = Date.now();
+    const prev = this.phase, b = this.battle, now = serverNow();
     this.phase = b ? phaseOf(b, now) : 'none';
     // The host decides the winner once the last taps are in (sent every 0.9 s, accepted until 2 s after the end).
     if (this.phase === 'finishing' && this.isHost && !this.finalizing && now >= b.endsAt + TAP_WINDOW_MS) {

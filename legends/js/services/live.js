@@ -18,6 +18,7 @@ import { notify } from './notifications.js';
 import { watchIndexed, desc } from '../core/index-fallback.js';
 import { restrictionOf } from '../../shared/admin-roles.js';
 import { featureOn } from './platform.js';
+import { serverNow } from '../core/clock.js';
 
 export const roomNameFor = hostUid => `legends_${hostUid}`;
 const roomRef = hostUid => doc(db, COL.liveRooms, hostUid);
@@ -47,9 +48,15 @@ export function normalizeRoom(id, d = {}) {
     // Co-hosting with another live: the partner host this live is linked to. A link is shown
     // only while both lives point at each other (see ui/live-link.js).
     link: d.link && typeof d.link.uid === 'string' ? { uid: d.link.uid, name: d.link.name || 'Legend', avatar: d.link.avatar || '' } : null,
+    // Host vs host battles: the layout the host picked for battles with another live
+    // (ui/stage-layout.js BATTLE_LAYOUTS), the same on every screen of this live.
+    battleLayout: typeof d.battleLayout === 'string' ? d.battleLayout : 'split',
     startedAt: d.startedAt || d.createdAt || null,
     thumbnail: d.thumbnail || '',
     heartbeatAt: d.heartbeatAt || 0,
+    // The host's page closed or reloaded (server time, ms): the live waits AWAY_GRACE_MS for
+    // them to come back before it counts as ended. 0 = the host is here.
+    awayAt: typeof d.awayAt === 'number' ? d.awayAt : 0,
     // Live replays: whether the host chose to record, and the recording's state right now
     // ({ state: 'on' | 'paused' } while recording, else null) for the REC badge everyone sees.
     recordReplay: !!d.recordReplay,
@@ -66,8 +73,23 @@ export function normalizeRoom(id, d = {}) {
  * states never disconnects anyone.
  */
 export const liveMode = r => r?.battleId ? 'battle' : (Object.keys(r?.seats || {}).length || r?.link) ? 'cohost' : 'solo';
-export const isStale = r => r.engine === 'livekit' && r.heartbeatAt && Date.now() - r.heartbeatAt > 180000;
+/**
+ * A host's page that closes or reloads doesn't end the live: it marks the room `awayAt` and the
+ * live waits this long for the host to come back (a reload takes a few seconds), so a refresh
+ * keeps the live, its co-hosting link and a running battle. A host who doesn't come back:
+ * the live counts as ended for everyone once this has passed (or after 3 minutes without a
+ * heartbeat, if the page couldn't even say it was leaving).
+ */
+export const AWAY_GRACE_MS = 45000;
+export const isStale = r => r.engine === 'livekit' && (
+  (r.heartbeatAt && Date.now() - r.heartbeatAt > 180000) || (r.awayAt > 0 && serverNow() - r.awayAt > AWAY_GRACE_MS));
+/** The host's page is closing or reloading (best effort: the page may be gone before it's sent). */
+export const markAway = hostUid => updateDoc(roomRef(hostUid), { awayAt: serverNow() }).catch(() => {});
+/** The host is back on their live (after a reload): it carries on as if nothing happened. */
+export const markBack = hostUid => updateDoc(roomRef(hostUid), { awayAt: 0, heartbeatAt: Date.now() }).catch(() => {});
 export const heartbeat = hostUid => updateDoc(roomRef(hostUid), { heartbeatAt: Date.now() }).catch(() => {});
+/** The host picks the layout of battles with another live (everyone on this live sees it). */
+export const setBattleLayout = (hostUid, key) => updateDoc(roomRef(hostUid), { battleLayout: String(key).slice(0, 20) });
 /** URL to open a room: Legends rooms open in-app, legacy rooms in the classic player. */
 export const roomHref = r => r.engine === 'livekit' ? `#/live/${r.hostId}` : `live.html?room=${encodeURIComponent(r.id)}`;
 
@@ -104,7 +126,7 @@ export async function startRoom({ title, category, recordReplay = false }) {
     title: t, titleLower: t.toLowerCase(), category: category || 'Just Chatting',
     engine: 'livekit', roomName: roomNameFor(user.uid),
     status: 'live', isLive: true, viewers: 0, flames: 0, likes: 0, heartbeatAt: Date.now(),
-    seats: {}, mutedUids: [], battleId: null, battleKind: null, link: null, layout: 'auto', spotlight: null, recordReplay: !!recordReplay, recording: null,
+    seats: {}, mutedUids: [], battleId: null, battleKind: null, link: null, layout: 'auto', spotlight: null, recordReplay: !!recordReplay, recording: null, awayAt: 0,
     startedAt: serverTimestamp(), createdAt: serverTimestamp(),
   });
   await updateDoc(doc(db, COL.users, user.uid), { isLive: true }).catch(() => {});

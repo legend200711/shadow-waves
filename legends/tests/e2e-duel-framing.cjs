@@ -118,6 +118,11 @@ const roomDoc = uid => H.adminGet(`liveRooms/${uid}`);
   /* ── Battle over: back to co-hosting ── */
   await A.page.click('[data-battle-end]'); await A.page.click('[data-confirm]');
   ok(await until(async () => !(await roomDoc(A.uid)).battleId, 15000), 'A ends the battle');
+  // Accepting the battle linked the two lives: they are still co-hosting after it. A ends that
+  // too, to get back to the stage as it was before the battle.
+  ok(await until(async () => (await roomDoc(A.uid)).link?.uid === B.uid && (await roomDoc(B.uid)).link?.uid === A.uid, 10000), 'after the battle A and B are still co-hosting (linked lives)');
+  await A.page.click(`[data-link-end="${B.uid}"]`); await A.page.click('[data-confirm]');
+  ok(await until(async () => !(await roomDoc(A.uid)).link && !(await roomDoc(B.uid)).link && (await roomDoc(B.uid)).status === 'live', 15000), 'A ends co-hosting with B: both lives unlinked, B still live');
   ok(await until(() => V.page.evaluate(({ a, g, b }) => { const s = document.querySelector('.stage'); const seats = [...s.querySelectorAll('.tile-live')].map(t => t.dataset.seat); return !s.classList.contains('battling') && s.dataset.layout === 'auto' && seats.length === 2 && seats.includes(a) && seats.includes(g) && !seats.includes(b) && !document.querySelector('.battle-hud:not([style*="none"])'); }, { a: A.uid, g: G.uid, b: B.uid }), 15000), "the viewer sees A's live co-hosting again: A and the co-host, B's box gone");
   const f = await frames(V.page);
   ok(f.n === 2 && !f.problems.length && !edgesOk(f).length && f.tiles.every(t => t.info.tag && !t.info.flame), `the co-host stage is back as it was (${f.tiles.map(t => `${Math.round(t.r.width)}×${Math.round(t.r.height)}`).join(' + ')}${f.problems.length ? '; ' + f.problems.join('; ') : ''})`);
