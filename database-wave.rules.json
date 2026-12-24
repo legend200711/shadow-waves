@@ -60,29 +60,37 @@
       }
     },
 
+    // ── Classic live calls (live.html, live-room.html) ───────────────
+    // Used by every section below that has a $roomId, except livePresence
+    // (which is keyed by the host's uid). The room id says who the host is:
+    // live.html makes "<host uid>_<time>", live-room.html uses the host's
+    // uid itself. So "is this signed-in user the host of this room?" is
+    //   $roomId == auth.uid || $roomId.beginsWith(auth.uid + '_')
+    // The host runs the whole room. A viewer, or a guest in a box, reaches
+    // only their own part of it, and may always remove that part (leaving,
+    // or the automatic clean-up when a phone loses its connection).
+
     // ── Live Rooms ────────────────────────────────────────────────────
-    // Room metadata is keyed by roomId (NOT a uid). Any authenticated user
-    // can read; only the host (identified via room.hostId) can write.
-    // Since RTDB rules cannot do cross-path reads, we restrict writes to
-    // authenticated non-anonymous users and rely on Firestore liveRooms
-    // rules (which do enforce hostId ownership) as the authoritative gate.
-    // Anonymous signaling/presence writes go through the signaling paths.
+    // The room's details, layout and counters. Any signed-in user can read
+    // them; only the host writes them. A viewer writes just two things:
+    // that they are watching (their own viewerPresence entry), and a like,
+    // which raises the count by one (or leaves it, when two people tap at
+    // the same moment) and needs a count the host has already started.
     "liveRooms": {
       "$roomId": {
         ".read":  "auth != null",
-        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'"
-      }
-    },
-
-    // ── WebRTC signaling ──────────────────────────────────────────────
-    // Scoped by roomId. Any authenticated user may read/write because both
-    // host and viewers need to exchange offers, answers, and ICE candidates.
-    // Anonymous viewers are permitted here since WebRTC requires signaling
-    // before the stream can start.
-    "liveSignaling": {
-      "$roomId": {
-        ".read":  "auth != null",
-        ".write": "auth != null"
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && ($roomId == auth.uid || $roomId.beginsWith(auth.uid + '_'))",
+        "hostId": {
+          ".validate": "newData.val() == auth.uid"
+        },
+        "viewerPresence": {
+          "$uid": {
+            ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && auth.uid == $uid"
+          }
+        },
+        "likes": {
+          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && data.isNumber() && newData.isNumber() && (newData.val() == data.val() || newData.val() == data.val() + 1)"
+        }
       }
     },
 
@@ -109,50 +117,95 @@
       }
     },
 
-    // ── WebRTC signaling (legacy live.js) ─────────────────────────────
+    // ── Host → viewer video ───────────────────────────────────────────
+    // viewers/{uid}: the offer, the answer and the network addresses of the
+    // call between the host and that one viewer. Nobody else can see them,
+    // replace them or hang up. Anonymous viewers stay allowed.
     "liveConnections": {
       "$roomId": {
-        ".read":  "auth != null",
-        ".write": "auth != null"
-      }
-    },
-
-    // ── Guest box requests ────────────────────────────────────────────
-    // A viewer requests to join as a guest by writing under their own UID.
-    // The host writes status updates (accept/decline) for any request in the room.
-    "guestRequests": {
-      "$roomId": {
-        ".read":  "auth != null",
-        "$uid": {
-          ".write": "auth != null && auth.uid == $uid"
-        },
-        "hostResponse": {
-          ".write": "auth != null"
+        ".read":  "auth != null && ($roomId == auth.uid || $roomId.beginsWith(auth.uid + '_'))",
+        ".write": "auth != null && ($roomId == auth.uid || $roomId.beginsWith(auth.uid + '_'))",
+        "viewers": {
+          "$uid": {
+            ".read":  "auth != null && auth.uid == $uid",
+            ".write": "auth != null && auth.uid == $uid"
+          }
         }
       }
     },
 
-    // ── Guest WebRTC signaling ────────────────────────────────────────
-    "guestSignaling": {
+    // ── Guest box requests ────────────────────────────────────────────
+    // A viewer asks to join as a guest by writing under their own uid, and
+    // only as themselves. The host sees every request in the room, marks it
+    // accepted or declined, and clears it.
+    "guestRequests": {
       "$roomId": {
-        ".read":  "auth != null",
-        ".write": "auth != null"
+        ".read":  "auth != null && ($roomId == auth.uid || $roomId.beginsWith(auth.uid + '_'))",
+        ".write": "auth != null && ($roomId == auth.uid || $roomId.beginsWith(auth.uid + '_'))",
+        "$uid": {
+          ".read":  "auth != null && auth.uid == $uid",
+          ".write": "auth != null && auth.uid == $uid",
+          "uid": {
+            ".validate": "newData.val() == $uid"
+          }
+        }
       }
     },
 
-    // ── Guest presence ────────────────────────────────────────────────
+    // ── Guest box → host video ────────────────────────────────────────
+    // The host accepts a guest by writing an offer for them. The guest reads
+    // only their own call, answers it, and can end it; they can't write the
+    // host's side of it.
+    "guestSignaling": {
+      "$roomId": {
+        ".read":  "auth != null && ($roomId == auth.uid || $roomId.beginsWith(auth.uid + '_'))",
+        ".write": "auth != null && ($roomId == auth.uid || $roomId.beginsWith(auth.uid + '_'))",
+        "$uid": {
+          ".read":  "auth != null && auth.uid == $uid",
+          ".write": "auth != null && auth.uid == $uid && !newData.exists()",
+          "answer": {
+            ".write": "auth != null && auth.uid == $uid"
+          },
+          "guestCandidates": {
+            ".write": "auth != null && auth.uid == $uid"
+          }
+        }
+      }
+    },
+
+    // ── Who is in the boxes ───────────────────────────────────────────
+    // Every viewer draws the boxes from this list. The host writes the list
+    // (their own entry is _host_). A guest keeps their own entry up to date
+    // (camera, mic, still here) only while the host's offer to them stands
+    // and the host hasn't removed them, so nobody can put themselves in a
+    // box without being accepted, or put themselves back. Each entry
+    // carries the uid of the person it belongs to.
     "liveGuests": {
       "$roomId": {
         ".read":  "auth != null",
-        ".write": "auth != null"
+        ".write": "auth != null && ($roomId == auth.uid || $roomId.beginsWith(auth.uid + '_'))",
+        "$uid": {
+          ".write": "auth != null && auth.uid == $uid && (!newData.exists() || (!newData.child('isHost').exists() && root.child('guestSignaling').child($roomId).child($uid).child('offer').exists() && !root.child('guestSignaling').child($roomId).child($uid).child('removedByHost').exists()))",
+          "uid": {
+            ".validate": "newData.val() == ($uid == '_host_' ? auth.uid : $uid)"
+          }
+        }
       }
     },
 
-    // ── Guest→viewer relay signaling ──────────────────────────────────
+    // ── Guest box → viewers video (relayed by the host) ───────────────
+    // {guest}/{viewer}: the call that carries one guest's video from the
+    // host to one viewer. Only the host and that viewer.
     "guestViewerSignaling": {
       "$roomId": {
-        ".read":  "auth != null",
-        ".write": "auth != null"
+        ".read":  "auth != null && ($roomId == auth.uid || $roomId.beginsWith(auth.uid + '_'))",
+        ".write": "auth != null && ($roomId == auth.uid || $roomId.beginsWith(auth.uid + '_'))",
+        "$guestUid": {
+          "$viewerUid": {
+            ".read":  "auth != null && auth.uid == $viewerUid",
+            ".write": "auth != null && auth.uid == $viewerUid"
+          }
+        }
       }
     },
 
@@ -181,12 +234,16 @@
       }
     },
 
-    // ── Guest Signal (live.js co-host relay) ──────────────────────────
+    // ── Not used by any page ──────────────────────────────────────────
+    // liveSignal is only in firebase-live.js, which no page loads;
+    // liveSignaling is in no code at all. Closed.
     "liveSignal": {
-      "$roomId": {
-        ".read":  "auth != null",
-        ".write": "auth != null"
-      }
+      ".read":  false,
+      ".write": false
+    },
+    "liveSignaling": {
+      ".read":  false,
+      ".write": false
     }
 
   }
