@@ -116,6 +116,9 @@ suite(async ({ ok, section, phone, person, write, notices, banner, toast, hash, 
   await write(ben, ana, 'Off and open'); await wait(1500);
   const none = await banner(p);
   ok(!none, `… and no banner${none ? ` (${JSON.stringify(none)})` : ''}`);
+  // Ben's message must be done with first: the Worker reads the choices as it sends, so switching messages
+  // back on too soon lets his through, and it would look like the blocked one's below.
+  await wait(4000);
   await p.evaluate(async uid => { const P = await import('/legends/js/services/push.js'); await P.saveChoices({ off: [] }); await (await import('/legends/js/services/social.js')).block(uid); }, cleo.uid);
   await ana.desk.bringToFront();
   shown = ana.centre.all.length;
