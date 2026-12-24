@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "online.waveshadownexussocial.legends",
+    "sha256_cert_fingerprints": ["70:8A:AA:9C:D2:77:9D:C9:13:35:C9:3D:AB:51:DF:65:59:2E:BE:E0:59:34:16:C9:64:6D:09:8E:89:DD:5A:40"]
+  }
+}]

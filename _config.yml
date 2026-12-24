@@ -1,0 +1,3 @@
+# GitHub Pages leaves out names that start with a dot. This one tells Android that the LEGENDS app
+# belongs to this site (LEGENDS_ANDROID.md); without it the app shows an address bar.
+include: [".well-known"]

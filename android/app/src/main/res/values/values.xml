@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <color name="legends">#02040a</color>
+  <string name="asset_statements" translatable="false">[{ \"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": { \"namespace\": \"web\", \"site\": \"https://waveshadownexussocial.online\" } }]</string>
+  <style name="Legends" parent="@android:style/Theme.Material.NoActionBar">
+    <item name="android:windowBackground">@color/legends</item>
+    <item name="android:statusBarColor">@color/legends</item>
+    <item name="android:navigationBarColor">@color/legends</item>
+  </style>
+</resources>
