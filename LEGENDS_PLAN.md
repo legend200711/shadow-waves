@@ -747,7 +747,7 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
   * `legends/tests/e2e-push-settings.cjs`: offering, refusing, blocking, choices, off and on, what can go wrong (43 checks);
   * `legends/tests/e2e-push-devices.cjs`: several devices, signing out, two people on one phone (27 checks);
   * `legends/tests/e2e-push-kinds.cjs`: every kind, from what people do to the page a tap opens (26 checks);
-  * `legends/tests/e2e-push-screens.cjs`: the new screens on four sizes (13 checks).
+  * `legends/tests/e2e-push-screens.cjs`: the new screens on four sizes (14 checks).
 * Live moderators (`LEGENDS_LIVE_MODERATORS.md`, section 7):
   * `legends/tests/api-live-mods.cjs`: every server action, with and without the permission it needs (182 checks);
   * `legends/tests/live-mod-rules.cjs`: who can read what, that no app can write any of it, and chat, flames and stage requests of muted and blocked people (31 checks);

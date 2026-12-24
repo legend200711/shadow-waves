@@ -75,6 +75,15 @@ suite(async ({ ok, section, phone, person, write, banner, end }) => {
   await p.waitForSelector('[data-push-here="on"]'); await mac.sees('Notifications are on');
   await H.go(p, '/home'); await H.go(p, '/settings?show=notifications'); await p.waitForSelector('[data-push-devices]'); await toasts();
   await look('settings', '[data-push-settings]', 'the group in Settings');
+  // "Choose" and the bell lead right to it: its title and the first switch stand free under the top bar
+  // (which floats over the Home page, so the way from there is a different one).
+  const away = [];
+  for (const [label, w, h] of SIZES) for (const from of ['/home', '/notifications']) {
+    await size(w, h); await H.go(p, from); await H.go(p, '/settings?show=notifications'); await p.waitForSelector('[data-push-here="on"]'); await wait(300);
+    const at = await p.evaluate(() => { const r = s => document.querySelector(s).getBoundingClientRect(); return { bar: r('.topbar').bottom, title: r('#setNotifications').top, row: r('[data-push-here]').bottom, end: Math.min(innerHeight, r('.nav').top || innerHeight) }; });
+    if (at.title < at.bar || at.title > at.bar + 40 || at.row > at.end) away.push(`${label} from ${from}: title at ${Math.round(at.title)}, the bar ends at ${Math.round(at.bar)}, the first row at ${Math.round(at.row)} of ${Math.round(at.end)}`);
+  }
+  ok(!away.length, `the way there shows its title and the first switch${away.length ? `: ${away.join(' | ')}` : ''}`);
   await p.click('[data-push-kinds]'); await p.waitForSelector('.scrim.open [data-push-kind]'); await look('kinds', '.scrim.open .sheet', 'what to hear about'); await closeSheets();
   await p.evaluate(() => document.querySelector('[data-push-devices]').click()); await p.waitForSelector('.scrim.open [data-push-remove]'); await look('devices', '.scrim.open .sheet', 'the other devices'); await closeSheets();
   await p.evaluate(async () => (await import('/legends/js/ui/push-ui.js')).homeScreenSheet()); await p.waitForSelector('.scrim.open .push-steps'); await look('home-screen', '.scrim.open .sheet', 'the steps to the Home Screen'); await closeSheets();

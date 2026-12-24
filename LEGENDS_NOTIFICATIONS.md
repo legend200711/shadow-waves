@@ -166,7 +166,7 @@ reads them.
 | `e2e-push-settings.cjs` | 43 | offering, refusing, blocking, choices, test, off and on, everything that can go wrong |
 | `e2e-push-devices.cjs` | 27 | several devices, signing out, two people on one phone |
 | `e2e-push-kinds.cjs` | 26 | every kind from what people do to the page a tap opens; lives; stage; notice to everyone |
-| `e2e-push-screens.cjs` | 13 | all new screens on a small phone, a phone lying down, a tablet and a computer |
+| `e2e-push-screens.cjs` | 14 | all new screens on a small phone, a phone lying down, a tablet and a computer |
 
 The `e2e-push` suites use a real Chromium that really shows notifications: a small stand-in for the
 desktop's notification centre (`notification-centre.py`) receives them and taps them. The push service in

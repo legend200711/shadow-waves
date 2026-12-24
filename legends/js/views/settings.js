@@ -93,7 +93,8 @@ export async function render(root, { query }) {
         if (await confirmSheet({ title: 'Sign out of LEGENDS?', message: 'You\'ll need your email and password (or Google) to sign back in.', confirm: 'Sign out' })) await logout();
       })),
     h('p.tiny.muted', { style: { textAlign: 'center' } }, 'LEGENDS · built on the Shadow Nexus Wave platform')));
-  if (query.get('show') === 'notifications') document.getElementById('setNotifications').scrollIntoView();
+  // In the next frame: only then is the top bar in its place (it floats over the Home page).
+  if (query.get('show') === 'notifications') requestAnimationFrame(() => document.getElementById('setNotifications')?.scrollIntoView());
   return () => { offPerf(); push.stop(); }; // the router calls it on leaving Settings
 
   function passwordSheet() {

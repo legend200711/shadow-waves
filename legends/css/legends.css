@@ -1666,6 +1666,7 @@ html[data-motion="low"] .duel-record .dr-chip, html[data-motion="low"] .duel-rec
 }
 
 /* ════════ NOTIFICATIONS ON PHONES AND COMPUTERS (ui/push-ui.js, ui/notice-banner.js) ════════ */
+#setNotifications { scroll-margin-top: calc(var(--top-h) + var(--safe-t) + 14px); } /* free of the top bar */
 .push-offer .row { margin-top: 10px; }
 .push-offer { padding-bottom: 12px; }
 [data-push-settings] .set-row > .switch input:disabled + span { opacity: .55; cursor: default; }
