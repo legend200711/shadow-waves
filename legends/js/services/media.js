@@ -13,6 +13,8 @@
  * co-host's audio is not played (`policy.isMuted`), and a co-host whose camera the host turned
  * off is not shown (`policy.isCamOff`). The co-host's own phone obeys too, also after a reload:
  * it sends neither until the host allows it again and the co-host turns it on themselves.
+ * Who may WATCH is enforced by each sender: a viewer the moderators removed or blocked gets no
+ * connection and no place in the queue (`policy.isRefused`), whatever their own app does.
  *
  * Capacity: each publisher uploads one copy per viewer, so video is limited to
  * MAX_VIDEO_VIEWERS viewers (first come, first served); later viewers can still chat.
@@ -101,13 +103,13 @@ const newSession = () => Math.random().toString(36).slice(2, 10) + Date.now().to
  * onUpdate(participants[]) fires whenever tracks / mute / connection state change.
  * participant: { identity, isLocal, video, audio, micOn, camOn, quality, speaking, publishing }
  * onState(s): 'connected' | 'audio-blocked' | 'full' | 'disconnected'
- * policy: { isPublisher(uid), isMuted(uid), isCamOff(uid) } — defaults to "only the host publishes".
+ * policy: { isPublisher(uid), isMuted(uid), isCamOff(uid), isRefused(uid, session) } — defaults to "only the host publishes".
  */
 export class LiveStage {
   constructor({ onUpdate, onState, policy } = {}) {
     this.onUpdate = onUpdate || (() => {});
     this.onState = onState || (() => {});
-    this.policy = { isPublisher: uid => uid === this.host, isMuted: () => false, isCamOff: () => false, ...(policy || {}) };
+    this.policy = { isPublisher: uid => uid === this.host, isMuted: () => false, isCamOff: () => false, isRefused: () => false, ...(policy || {}) };
     this.facing = 'user'; this.publishing = false; this.active = false; this.full = false;
     this.peers = new Map();   // uid → presence { session, publish, cam, mic, ts }
     this.conns = new Map();   // uid → connection state
@@ -245,8 +247,10 @@ export class LiveStage {
   /* ── Who connects to whom ── */
   isPub(uid) { const p = this.peers.get(uid); return !!p?.publish && this.policy.isPublisher(uid); }
   amPub() { return this.publishing && this.policy.isPublisher(this.me); }
+  /** A viewer who was removed from this live, or blocked from it. */
+  isRefused(uid) { return uid !== this.me && !this.isPub(uid) && this.policy.isRefused(uid, this.peers.get(uid)?.session); }
   viewerRank(uid) {
-    const viewers = [...this.peers.entries()].filter(([u]) => !this.isPub(u))
+    const viewers = [...this.peers.entries()].filter(([u]) => !this.isPub(u) && !this.isRefused(u))
       .sort((a, b) => ((a[1].ts || 0) - (b[1].ts || 0)) || (a[0] < b[0] ? -1 : 1)).map(([u]) => u);
     const i = viewers.indexOf(uid);
     return i < 0 ? Infinity : i;
@@ -256,7 +260,7 @@ export class LiveStage {
     const mePub = this.amPub(), themPub = this.isPub(uid);
     if (!mePub && !themPub) return false;           // viewers don't connect to each other
     if (!mePub) return this.viewerRank(this.me) < MAX_VIDEO_VIEWERS;
-    if (!themPub) return this.viewerRank(uid) < MAX_VIDEO_VIEWERS;
+    if (!themPub) return this.viewerRank(uid) < MAX_VIDEO_VIEWERS; // a refused viewer has no rank at all
     return true;                                     // publisher ↔ publisher
   }
   /** Re-check connections (call when presence or the room's seats change). */

@@ -1,7 +1,8 @@
 /**
  * live.js — live-room state in Firestore/RTDB (video itself is phone-to-phone WebRTC, see media.js).
  *
- *  liveRooms/{hostUid}                 room doc (engine 'livekit'), seats{}, mutedUids[], battleId
+ *  liveRooms/{hostUid}                 room doc (engine 'livekit'), seats{}, mutedUids[], battleId;
+ *                                      moderators' badges mods{}, timed mutes{}, removed{}, pinned (live-mod.js)
  *  liveRooms/{hostUid}/liveMessages    chat + system lines (+ 'dailyFlame' lines, see daily-flame.js)
  *  liveRooms/{hostUid}/invites/{uid}   co-host invites (host→viewer) and requests (viewer→host)
  *  RTDB livePresence/{hostUid}/{uid}   viewer presence (auto-removed on disconnect)
@@ -9,7 +10,7 @@
 import { db, rtdb } from '../core/firebase.js';
 import {
   doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where, orderBy, limit, onSnapshot,
-  serverTimestamp, increment, addDoc, deleteField, arrayUnion, arrayRemove, getDocs,
+  serverTimestamp, increment, addDoc, deleteField, arrayUnion, arrayRemove, getDocs, runTransaction,
   dbRef, dbSet, onValue, onDisconnect, dbRemove, dbTimestamp,
 } from '../core/fb.js';
 import { COL, APP } from '../core/config.js';
@@ -19,12 +20,15 @@ import { watchIndexed, desc } from '../core/index-fallback.js';
 import { restrictionOf } from '../../shared/admin-roles.js';
 import { featureOn } from './platform.js';
 import { serverNow } from '../core/clock.js';
+import { savedBadges } from './live-mod.js';
+import { mutedUntil } from '../../shared/live-mod.js';
 
 export const roomNameFor = hostUid => `legends_${hostUid}`;
 const roomRef = hostUid => doc(db, COL.liveRooms, hostUid);
 
 /* A seat always has a slot. One without is all that is left when the host changes a co-host's seat
    (below) at the very moment they leave it: it must never put them back on stage, camera on. */
+const mapOf = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const seatsOf = seats => Object.fromEntries(Object.entries(seats || {}).filter(([, s]) => Number.isInteger(s?.slot)));
 
 export function normalizeRoom(id, d = {}) {
@@ -34,12 +38,19 @@ export function normalizeRoom(id, d = {}) {
     title: d.title || 'Live now', category: d.category || 'Just Chatting',
     engine: d.engine || 'legacy',
     status: d.status || (d.isLive ? 'live' : 'ended'),
-    endedBy: d.endedBy === 'admin' ? 'admin' : null,   // ended from the Admin Control Center
+    // Ended from the Admin Control Center, or by a moderator the host trusts with it (endedLog: that history entry).
+    endedBy: d.endedBy === 'admin' || d.endedBy === 'moderator' ? d.endedBy : null,
+    endedLog: typeof d.endedLog === 'string' ? d.endedLog : null,
     viewers: Math.max(0, d.viewers || d.viewerCount || 0),
     flames: Math.max(0, d.flames || d.likes || 0),
     giftCount: Math.max(0, d.giftCount || 0), // gifts received this live (written by the Worker)
     seats: seatsOf(d.seats),
     mutedUids: d.mutedUids || [],
+    // Moderators (written by the Worker, legends/worker/live-mod-api.js): who has a badge
+    // { uid: 'mod' | 'lead' }, timed mutes { uid: until }, who was removed { uid: { at, block } },
+    // and the message pinned above the chat { id, uid, name, text }.
+    mods: mapOf(d.mods), mutes: mapOf(d.mutes), removed: mapOf(d.removed),
+    pinned: d.pinned && typeof d.pinned.id === 'string' ? { id: d.pinned.id, uid: d.pinned.uid || '', name: String(d.pinned.name || 'Legend'), text: String(d.pinned.text || '') } : null,
     battleId: d.battleId || null,
     battleKind: d.battleId ? (d.battleKind || 'duel') : null, // 'stage' (people on this stage) | 'duel' (another live)
     // Camera layout picked by the host (ui/stage-layout.js LAYOUTS), the same on every screen;
@@ -135,12 +146,13 @@ export async function startRoom({ title, category, recordReplay = false }) {
   if (refusal) throw Object.assign(new Error('live_refused'), { userMessage: refusal.text, code: 'live_refused' });
   const { user, profile } = store.get();
   const t = (title || '').trim().slice(0, 80) || `${profile.displayName} is live`;
+  const mods = await savedBadges(user.uid); // the host's saved moderators have their badge from the start
   await setDoc(roomRef(user.uid), {
     hostId: user.uid, hostName: profile.displayName, hostAvatar: profile.avatar || '', hostUsername: profile.username || '',
     title: t, titleLower: t.toLowerCase(), category: category || 'Just Chatting',
     engine: 'livekit', roomName: roomNameFor(user.uid),
     status: 'live', isLive: true, viewers: 0, flames: 0, likes: 0, heartbeatAt: Date.now(),
-    seats: {}, mutedUids: [], battleId: null, battleKind: null, link: null, layout: 'auto', spotlight: null, recordReplay: !!recordReplay, recording: null, awayAt: 0,
+    seats: {}, mutedUids: [], mutes: {}, removed: {}, pinned: null, mods, battleId: null, battleKind: null, link: null, layout: 'auto', spotlight: null, recordReplay: !!recordReplay, recording: null, awayAt: 0,
     startedAt: serverTimestamp(), createdAt: serverTimestamp(),
   });
   await updateDoc(doc(db, COL.users, user.uid), { isLive: true }).catch(() => {});
@@ -182,9 +194,16 @@ export async function systemLine(hostUid, text) {
 }
 export const deleteChat = (hostUid, id) => deleteDoc(doc(db, COL.liveRooms, hostUid, 'liveMessages', id));
 
-/* ── Moderation (host) ── */
-export const muteInChat = (hostUid, uid) => updateDoc(roomRef(hostUid), { mutedUids: arrayUnion(uid) });
-export const unmuteInChat = (hostUid, uid) => updateDoc(roomRef(hostUid), { mutedUids: arrayRemove(uid) });
+/* ── Moderation (host) ──
+   Moderation goes through the Worker, which keeps the history and checks moderators' permissions
+   (services/live-mod.js). These are the host's own direct writes, for when it can't be reached. */
+/** minutes 0: for the rest of the live. */
+export const muteInChat = (hostUid, uid, minutes = 0) => updateDoc(roomRef(hostUid), minutes ? { [`mutes.${uid}`]: serverNow() + minutes * 60000 } : { mutedUids: arrayUnion(uid) });
+export const unmuteInChat = (hostUid, uid) => updateDoc(roomRef(hostUid), { mutedUids: arrayRemove(uid), [`mutes.${uid}`]: deleteField() });
+/** Until when someone can't chat in this live (ms; 0 = they can). Muted for the rest of the live = REST_OF_LIVE. */
+export const chatMutedUntil = (room, uid) => mutedUntil(room, uid, serverNow());
+/** The host's app makes the live's badges match the team (when it couldn't be read as the live started). */
+export const setModBadges = (hostUid, mods) => updateDoc(roomRef(hostUid), { mods });
 
 /* ── Flames in live (batched to keep writes low) ── */
 let pending = 0, timer = null, pendingHost = null;
@@ -249,13 +268,43 @@ export function watchMyInvite(hostUid, uid, cb) {
   return onSnapshot(doc(db, COL.liveRooms, hostUid, 'invites', uid),
     s => cb(s.exists() ? { id: s.id, ...s.data() } : null), () => cb(null));
 }
+/* Positions this phone is giving out right now, uid → { slot, done }: several Legends can accept in the
+   same instant, before the room shows the first of them, and each needs a position of their own. */
+const seating = new Map();
 /** Host seats a Legend (after accepting their request or seeing their accepted invite). */
 export async function seatGuest(hostUid, guest, room) {
-  const slot = freeSlot(room.seats);
+  if (seating.has(guest.uid)) return; // on their way to the stage already
+  const slot = freeSlot({ ...Object.fromEntries(seating), ...room.seats });
   if (slot == null) throw Object.assign(new Error('full'), { userMessage: 'All 6 positions are filled.' });
-  await updateDoc(roomRef(hostUid), { [`seats.${guest.uid}`]: { name: guest.name, avatar: guest.avatar || '', slot, joinedAt: Date.now(), forceMuted: false, forceCamOff: false } });
+  const done = updateDoc(roomRef(hostUid), { [`seats.${guest.uid}`]: { name: guest.name, avatar: guest.avatar || '', slot, joinedAt: Date.now(), forceMuted: false, forceCamOff: false } });
+  seating.set(guest.uid, { slot, done });
+  try { await done; } finally { seating.delete(guest.uid); }
   await deleteDoc(doc(db, COL.liveRooms, hostUid, 'invites', guest.uid)).catch(() => {});
   await systemLine(hostUid, `${guest.name} joined the stage`);
+}
+let separating = false;
+/**
+ * Host: nobody shares a position. A moderator can approve somebody in the same instant as this phone
+ * seats somebody else, and both get the same one: whoever came later moves to the next free position.
+ */
+export async function separateSeats(hostUid, room) {
+  const slots = Object.values(room.seats).map(s => s.slot);
+  if (separating || new Set(slots).size === slots.length) return;
+  separating = true;
+  try {
+    await Promise.allSettled([...seating.values()].map(x => x.done)); // what this phone wrote has to be there too
+    await runTransaction(db, async tx => {
+      const seats = seatsOf((await tx.get(roomRef(hostUid))).data()?.seats), had = new Set(), change = {};
+      for (const [uid, x] of Object.entries(seats).sort(([, a], [, b]) => (a.joinedAt || 0) - (b.joinedAt || 0))) {
+        const slot = had.has(x.slot) ? freeSlot(seats) : x.slot;
+        if (slot == null) continue;
+        if (slot !== x.slot) { change[`seats.${uid}.slot`] = slot; seats[uid] = { ...x, slot }; }
+        had.add(slot);
+      }
+      if (Object.keys(change).length) tx.update(roomRef(hostUid), change);
+    });
+  } catch (e) { console.warn('[live] positions', e.code || e.message); } // the room's next change tries again
+  finally { separating = false; }
 }
 /* ── Co-hosting with another live ──
    liveRooms/{to}/links/{from}: host `from` asks host `to` to co-host (pending → accepted /

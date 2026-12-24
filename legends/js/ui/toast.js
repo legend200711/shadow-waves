@@ -7,6 +7,7 @@ export function toast(msg, { type = 'info', ms = 3200, action = null } = {}) {
   host.appendChild(t);
   requestAnimationFrame(() => t.classList.add('in'));
   setTimeout(() => { t.classList.remove('in'); setTimeout(() => t.remove(), 300); }, ms);
+  return t;
 }
 /** Turn a Firebase/network error into a human message. */
 export function errMsg(e) {

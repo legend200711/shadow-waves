@@ -1676,3 +1676,6 @@ export async function handleMemberEndpoints(request, env, c, H) {
     return H.json(c, 500, { error: 'server_error' });
   }
 }
+
+/* The database, limits and notices are also what the live moderators' endpoints use (live-mod-api.js). */
+export { makeDb, services, fail, str, num, autoId, memRate, liveOn, needUid, notice };

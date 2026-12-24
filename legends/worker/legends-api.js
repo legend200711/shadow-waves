@@ -4,6 +4,7 @@
  *   POST /livekit-token        { idToken, roomName, canPublish }   → { token, url }
  *   POST /legends/gift         { idToken, giftId, recipientUid, context, clientTxId } → { ok, txId, balance }
  *   POST /legends/live/moderate{ idToken, action: 'mute'|'remove', targetUid } → { ok }
+ *   POST /legends/live/mod/*   the live's moderators: team, actions, private channel, shutdown (live-mod-api.js)
  *   POST /legends/upload       multipart { file, folder, idToken } → { url, key }   (images → R2)
  *   POST /legends/ice          { idToken } → { iceServers, turn }  (STUN, + Cloudflare TURN if configured)
  *   POST /legends/media/*      live replays and clips: uploads, signed links, delete (media-api.js)
@@ -36,7 +37,9 @@
 import { GIFTS, CREATOR_PCT } from '../shared/gift-catalog.js';
 import { handleMedia, checkMediaAccess as mediaAccess, isProtectedMediaKey } from './media-api.js';
 import { handleAdmin, handleMemberEndpoints } from './admin-api.js';
+import { handleLiveMod } from './live-mod-api.js';
 import { restrictionOf } from '../shared/admin-roles.js';
+import { isBlocked } from '../shared/live-mod.js';
 
 const json = (c, status, body) => new Response(JSON.stringify(body), {
   status, headers: { ...c.cors, ...c.sec, 'Content-Type': 'application/json' },
@@ -307,6 +310,7 @@ async function handleGift(request, env, c) {
     const price = typeof D.cat?.coins === 'number' && D.cat.coins > 0 ? Math.floor(D.cat.coins) : base.coins;
     if (!D.recipient) return fail(404, 'recipient_not_found');
     if (D.blockA || D.blockB) return fail(403, 'blocked');
+    if (isBlocked(D.room, uid)) return fail(403, 'blocked'); // from this live, by its host or their moderators (live-mod-api.js)
     const test = await testCoinsActive(env, c, root, transaction, bearer, uid, D);
     if (wantTest && !test) return fail(403, 'test_coins_unavailable');
     const balance = typeof D.wallet?.shadowCoins === 'number' ? D.wallet.shadowCoins : 0;
@@ -506,6 +510,7 @@ export async function handleLegends(request, env, c) {
   try {
     if (path === '/legends/gift') return await handleGift(request, env, c);
     if (path === '/legends/live/moderate') return await handleModerate(request, env, c);
+    if (path.startsWith('/legends/live/mod/')) return await handleLiveMod(request, env, c, ADMIN_HELPERS);
     if (path === '/legends/upload') return await handleUpload(request, env, c);
     if (path === '/legends/ice') return await handleIce(request, env, c);
     if (path.startsWith('/legends/media/')) return await handleMedia(request, env, c, MEDIA_HELPERS);

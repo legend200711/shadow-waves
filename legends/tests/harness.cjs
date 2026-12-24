@@ -36,7 +36,16 @@ async function newUser(browser, { viewport = { width: 390, height: 844 }, name =
 
 const appUrl = (hash = '/home') => `${APP_URL}?emulator=1&worker=${encodeURIComponent(WORKER)}#${hash}`;
 
-/** Register through the real UI. */
+/**
+ * Register through the real UI.
+ *
+ * On a busy computer the Firestore EMULATOR sometimes confirms "no such profile" for a time after the
+ * profile was written. The app's database client then ignores the news about it (it looks older than what
+ * it was told), and the page stays on "Claim your Legend name". The real server never confirms a time
+ * before it has sent everything up to it. So at most twice per suite, and only when the profile really is
+ * in the database, the app is opened again; the line below says so. A third time counts as a failure.
+ */
+let lostProfiles = 0;
 async function register(page, { name, username, email, password = 'Legend123!' }) {
   await page.goto(appUrl('/auth/register'));
   await page.fill('#regName', name);
@@ -45,7 +54,13 @@ async function register(page, { name, username, email, password = 'Legend123!' }
   await page.fill('#regPassword', password);
   await page.check('#regTerms');
   await page.click('button[type=submit]');
-  await page.waitForFunction(() => location.hash.startsWith('#/home'), null, { timeout: 20000 });
+  await page.waitForFunction(() => location.hash.startsWith('#/home'), null, { timeout: 20000 }).catch(async e => {
+    const uid = await uidOf(page), there = uid && (await adminGet(`users/${uid}`))?.usernameLower === username;
+    if (!there || ++lostProfiles > 2) throw e;
+    console.log(`   (the Firestore emulator didn't pass on ${name}'s new profile: opening the app again)`);
+    await page.evaluate(() => history.replaceState(null, '', '#/home')); await page.reload();
+    await page.waitForFunction(async u => { const { user, profile } = (await import('/legends/js/core/store.js')).store.get(); return user?.uid === u && !!profile && location.hash.startsWith('#/home'); }, uid, { timeout: 20000 });
+  });
 }
 async function login(page, { email, password = 'Legend123!' }) {
   await page.goto(appUrl('/auth/login'));

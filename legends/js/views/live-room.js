@@ -3,6 +3,7 @@
  * gifts, moderation, co-host invites/requests, Live Battles (stage battles between the people
  * on this stage, services/battle-session.js, and duels with another live), and THE DAILY FLAME
  * (viewers' once-a-day loyalty flame for the host, with 60 levels per creator).
+ * Moderators (badges, warnings, mutes, removals, the Moderator Dashboard) are in ui/live-mod.js.
  */
 import { h, raw, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
@@ -12,11 +13,11 @@ import { APP } from '../core/config.js';
 import * as L from '../services/live.js';
 // By name: an app that was open during the update still holds an older live.js without it, and then
 // reloads itself once (core/router.js) instead of missing this.
-import { setGuestCamOff } from '../services/live.js';
+import { setGuestCamOff, chatMutedUntil } from '../services/live.js';
 import * as B from '../services/battles.js';
 import { LiveStage, LiveUnavailableError, MAX_VIDEO_VIEWERS } from '../services/media.js';
 import { avatar, followButton, empty, userRow } from '../ui/components.js';
-import { openSheet, actionSheet, confirmSheet } from '../ui/sheet.js';
+import { openSheet, actionSheet, confirmSheet, closeAllSheets } from '../ui/sheet.js';
 import { openGiftPanel, playGiftFx } from '../ui/gifts-ui.js';
 import { reportSheet } from '../ui/post-actions.js';
 import { searchUsers } from '../services/users.js';
@@ -35,6 +36,8 @@ import * as DF from '../../shared/daily-flame.js';
 import { dailyFlameButton, openDailyFlamePanel, openCommunitySheet, levelChip, styleName, dfChatLine, flameArrival, levelUpBanner, flameSvg } from '../ui/daily-flame-ui.js';
 import { liveRecorder } from '../ui/replay-live.js';
 import { recBadge } from '../ui/replay-ui.js';
+import { liveModeration, openTeamSheet } from '../ui/live-mod.js';
+import { logEntry } from '../services/live-mod.js';
 
 const LAYOUT_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="11" height="18" rx="2"/><rect x="16" y="3" width="5" height="8" rx="1.5"/><rect x="16" y="13" width="5" height="8" rx="1.5"/></svg>';
 
@@ -44,6 +47,7 @@ export async function render(root, { params }) {
   const isHost = hostUid === me;
   const cleanups = [];
   let room = null, role = null, stage = null, connecting = false, participants = [], videoNote = '', ended = false;
+  let out = null; // { block, reason, back }: the moderators removed me from this live
   let lastFlames = null, presence = [], battleCtl = null, myInvite = null, invites = [], incomingBattles = [], battleInvites = [];
   // Host: the page is closing (pagehide) / the away mark is being cleared after a reload.
   let leavingPage = false, clearingAway = false;
@@ -109,11 +113,15 @@ export async function render(root, { params }) {
     chatEl.scrollTop = chatEl.scrollHeight;
   }
   /* ── Room doc ── */
-  cleanups.push(L.watchRoom(hostUid, r => {
+  const stopRoom = L.watchRoom(hostUid, r => {
     const prev = room; room = r;
+    if (out) return stillOut(r);
     if (!r || r.status !== 'live' || r.engine !== 'livekit' || (!isHost && L.isStale(r))) return showEnded(r);
     // The host is back after a reload: the live carries on (services/live.js AWAY_GRACE_MS).
     if (isHost && r.awayAt > 0 && !leavingPage && !clearingAway) { clearingAway = true; (L.markBack ? L.markBack(hostUid) : Promise.resolve()).finally(() => { clearingAway = false; }); }
+    // Removed from this live, or blocked from it: nothing below runs for me.
+    const gone = mod.room(r);
+    if (gone) return showOut(gone);
     const since = ms(r.startedAt);
     if (since !== chatSince) { chatSince = since; paintChat(); }
     paintHost();
@@ -140,10 +148,12 @@ export async function render(root, { params }) {
       if (!prevSeats && n && !(r.battleId && r.battleKind !== 'stage')) trayOpen = true;
       if (!n) { trayOpen = false; previewLayout = null; }
       prevSeats = n;
+      L.separateSeats(hostUid, r);
     }
     paintTray(); paintStage(); paintBar();
     recorder?.sync(r);
-  }));
+  });
+  cleanups.push(stopRoom);
 
   /* ── Host heartbeat: rooms without one for 3 min are treated as ended ── */
   if (isHost) {
@@ -165,7 +175,7 @@ export async function render(root, { params }) {
   }
 
   /* ── Presence & viewer count ── */
-  cleanups.push(L.joinPresence(hostUid));
+  cleanups.push(L.joinPresence(hostUid)); // also runs when I'm removed: I'm not counted as watching any more
   let countT;
   cleanups.push(L.watchPresence(hostUid, list => {
     presence = list;
@@ -174,7 +184,7 @@ export async function render(root, { params }) {
 
   /* ── Chat ── */
   cleanups.push(L.watchChat(hostUid, msgs => {
-    lastMsgs = msgs; paintChat();
+    lastMsgs = msgs; paintChat(); mod.chat(msgs);
     msgs.filter(m => m.type === 'gift').forEach(m => {
       if (seenGift.has(m.id)) return; seenGift.add(m.id);
       if (!firstChat && m.userId !== me) playGiftFx(m.giftId, m.name, { username: m.username, test: !!m.test });
@@ -197,13 +207,13 @@ export async function render(root, { params }) {
   function chatLine(m) {
     if (m.type === 'system') return h('div.chat-line.system', m.text);
     // A TEST gift (free, moved no coins) shows a TEST tag in place of a coin amount.
-    if (m.type === 'gift') return h(`div.chat-line.gift${m.test ? '.test' : ''}`, { 'data-gift-line': m.giftId || '' }, h('b', m.name),
+    if (m.type === 'gift') return h(`div.chat-line.gift${m.test ? '.test' : ''}`, { 'data-gift-line': m.giftId || '' }, mod.badge(m.userId), h('b', m.name),
       m.username ? h('span.chat-at', `@${m.username}`) : null, `sent ${m.giftName || 'a gift'} `,
       m.test ? h('span.test-pill', 'TEST') : h('span.coin', `${m.coins || ''}`));
-    if (m.type === 'dailyFlame') return dfChatLine(m, dfCfg, () => chatUserMenu(m));
+    if (m.type === 'dailyFlame') { const line = dfChatLine(m, dfCfg, () => chatUserMenu(m)), badge = mod.badge(m.userId); if (badge) line.prepend(badge); return line; }
     // A Daily Flame level (checked by the rules) unlocks a chat badge and name colours with this host.
     const perks = m.dfLevel ? DF.perksFor(m.dfLevel, dfCfg) : null;
-    return h('div.chat-line', { 'data-chat': m.id }, perks?.chatBadge ? levelChip(m.dfLevel) : null,
+    return h('div.chat-line', { 'data-chat': m.id }, mod.badge(m.userId), perks?.chatBadge ? levelChip(m.dfLevel) : null,
       styleName(h('b', { onclick: () => chatUserMenu(m) }, m.name), perks?.nameColor), m.text);
   }
 
@@ -222,7 +232,7 @@ export async function render(root, { params }) {
     dfSheet?.close();
     dfSheet = openDailyFlamePanel({
       creator: { uid: hostUid, name: room?.hostName || 'this creator', username: room?.hostUsername || '', avatar: room?.hostAvatar || '' },
-      getState: () => ({ live: !!room && room.status === 'live' && !ended, muted: !!room?.mutedUids.includes(me) }),
+      getState: () => ({ live: !!room && room.status === 'live' && !ended, muted: !!room && chatMutedUntil(room, me) > 0 }),
     });
   }
   async function refreshDfCount() {
@@ -259,6 +269,7 @@ export async function render(root, { params }) {
     await connect(next !== 'viewer');
   }
   async function connect(publish) {
+    if (ended) return;
     if (connecting) { connect.pending = publish; return; }
     connecting = true; videoNote = 'Connecting…'; paintStage();
     try {
@@ -278,9 +289,12 @@ export async function render(root, { params }) {
           isPublisher: uid => uid === hostUid || !!room?.seats?.[uid],
           isMuted: uid => !!room?.seats?.[uid]?.forceMuted,
           isCamOff: uid => !!room?.seats?.[uid]?.forceCamOff,
+          // Someone the moderators removed or blocked gets no video from this phone.
+          isRefused: (uid, session) => mod.isRefused(uid, session),
         },
       });
       await stage.connect(L.roomNameFor(hostUid), { publish });
+      if (ended) { st.disconnect(); connecting = false; return; } // over, or I was removed, while it connected
       videoNote = '';
     } catch (e) {
       console.warn('[live] connect failed', e);
@@ -457,6 +471,8 @@ export async function render(root, { params }) {
       h('button.chip', { 'data-link-battle': person.uid, onclick: () => battleLinked() }, raw(icon('battle', 14)), 'Battle'),
       h('button.chip', { 'data-link-end': person.uid, onclick: () => endLinkAsk() }, 'End')));
     else if (isHost && !person.host && !person.linked) tile.appendChild(h('button.tl-manage', { 'aria-label': `Manage ${person.name}`, 'data-manage': person.uid, onclick: () => manageGuest(person) }, raw(icon('more', 16))));
+    // A moderator who may take guests off the stage; not on the cameras of a battle, where viewers tap (the dashboard has it there).
+    else if (!isHost && !person.host && !person.linked && person.uid !== me && !battleCtl?.active && mod.can('unseat') && !mod.M.roleOf(person.uid)) tile.appendChild(h('button.tl-manage', { 'aria-label': `Moderate ${person.name}`, 'data-manage': person.uid, onclick: () => mod.person(person) }, raw(icon('more', 16))));
     sb?.decorate(tile, person);
     duel?.decorate(tile, person);
     return tile;
@@ -480,14 +496,14 @@ export async function render(root, { params }) {
       if (!fit) {
         for (const k of ['--chat-max', '--chat-w', '--chat-bottom', '--chat-room', '--below-top', '--below-h', '--tools-h', '--bar-h', '--dock-h']) wrap.style.removeProperty(k);
         wrap.style.setProperty('--tray-h', '0px'); wrap.classList.remove('room-below-ok');
-        return;
+        return mod.place(); // the pinned message goes where the chat went
       }
       // Upright screens: the buttons are a row just above the bottom bar, off the cameras. A short
-      // row (a viewer's one button) sits beside the chat; a longer one has its own line.
+      // row (a viewer's button, a moderator's two) sits beside the chat; a longer one has its own line.
       const barH = Math.round(R.bottom - bar.getBoundingClientRect().top);
       wrap.style.setProperty('--bar-h', `${barH}px`);
       const toolsOn = tools.childElementCount > 0, T = tools.getBoundingClientRect();
-      const toolsH = !wide && toolsOn ? Math.round(T.height) + 6 : 0, beside = !wide && toolsOn && T.width <= R.width * 0.3;
+      const toolsH = !wide && toolsOn ? Math.round(T.height) + 6 : 0, beside = !wide && toolsOn && T.width <= Math.max(R.width * 0.3, 110);
       wrap.style.setProperty('--tools-h', `${toolsH}px`);
       const trayOn = !layoutTray.hidden, trayH = trayOn ? Math.round(layoutTray.getBoundingClientRect().height) + 6 : 0;
       wrap.style.setProperty('--tray-h', `${trayH}px`);
@@ -502,7 +518,7 @@ export async function render(root, { params }) {
         bench: lastLayout.bench, team: lastLayout.team, duel: lastLayout.duel, layout: lastLayout.layout, framing: framingNow(), vs: lastLayout.vs,
         reserve: { top: [topBar, sbHud, duelHud], bottom: [bar, !wide && toolsOn ? tools : null, trayOn ? layoutTray : null, dockOn ? lobbyDock : null], right: [tools], chat: true },
       });
-      if (!L) return;
+      if (!L) return mod.place();
       // The picker's drawings are made for this screen's real free area.
       const k = `${Math.round(L.box.w)}x${Math.round(L.box.h)}:${L.aspect}`;
       if (lastBox?.k !== k) { lastBox = { k, box: L.box, aspect: L.aspect }; if (trayOn) { trayKey = ''; paintTray(); } }
@@ -514,6 +530,7 @@ export async function render(root, { params }) {
       wrap.style.setProperty('--panel-l', `${wide ? L.left : 12}px`); wrap.style.setProperty('--panel-r', `${wide ? L.right : 12}px`);
       wrap.style.setProperty('--below-top', `${L.freeTop}px`); wrap.style.setProperty('--below-h', `${L.free}px`);
       wrap.classList.toggle('room-below-ok', L.free >= 250);
+      mod.place();
     });
   }
   const ro = new ResizeObserver(relayout);
@@ -536,6 +553,37 @@ export async function render(root, { params }) {
     e.preventDefault(); const t = chatInput.value; if (!t.trim()) return; chatInput.value = '';
     try { await L.sendChat(hostUid, t, { dfLevel: dfMember?.level }); } catch (x) { chatInput.value = t; toast(x.code === 'permission-denied' ? 'You\'ve been muted in this chat.' : errMsg(x), { type: 'error' }); }
   } }, chatInput);
+
+  /* ── Moderators (ui/live-mod.js) ── */
+  const mod = liveModeration({
+    hostUid, me, wrap, chatEl, input: chatInput,
+    getPresence: () => presence,
+    sessionOf: uid => stage?.peers.get(uid)?.session,
+    watchRequests: cb => L.watchInvites(hostUid, cb),
+    setBadges: mods => L.setModBadges(hostUid, mods),
+    // The host can still mute and delete in their own live while the server can't be reached.
+    direct: { mute: (uid, minutes) => L.muteInChat(hostUid, uid, minutes), unmute: uid => L.unmuteInChat(hostUid, uid), deleteMessage: id => L.deleteChat(hostUid, id) },
+    extras: personExtras,
+    onChange: what => {
+      if (what === 'notice') { if (out) { out.reason = mod.reason(); paintOut(); } return; }
+      if (!room || ended) return;
+      if (what === 'badges' || what === 'team') paintChat();
+      if (what === 'badges') return;
+      if (what === 'team' && !isHost) paintStage(); // a moderator's buttons on the cameras
+      paintBar();
+    },
+  });
+  /** More on a person's sheet, for the host and the moderators. A new tab for people on camera: leaving this screen ends their part. */
+  function personExtras(p, m) {
+    const seat = room?.seats[p.uid];
+    return [
+      p.uid !== me && { key: 'profile', label: 'View Legend File', icon: 'legend', onClick: () => (role === 'viewer' ? navigate(`/legend/${p.uid}`) : window.open(`#/legend/${p.uid}`, '_blank')) },
+      isHost && p.uid !== me && !seat && room && !room.removed[p.uid]?.block && { key: 'invite', label: 'Invite on stage', icon: 'userPlus', onClick: () => L.inviteToSeat(hostUid, { uid: p.uid, name: p.name, avatar: p.avatar }, room).then(() => toast('Invited.')).catch(e => toast(errMsg(e), { type: 'error' })) },
+      isHost && seat && { key: 'seat', label: 'Camera and microphone', icon: 'cam', onClick: () => (stillSeated(p) ? manageGuest({ uid: p.uid, ...room.seats[p.uid] }) : null) },
+      p.uid !== me && { key: 'flag', label: 'Report to LEGENDS', icon: 'flag', danger: true, onClick: () => reportSheet({ type: 'live', targetId: m ? `${hostUid}/${m.id}` : hostUid, targetUid: p.uid, title: `Report ${p.name}` }) },
+    ].filter(Boolean);
+  }
+
   function paintBar() {
     if (!room || ended) return;
     const btns = [chatForm], rail = [];
@@ -551,10 +599,13 @@ export async function render(root, { params }) {
       rail.push(h('button.round-btn', { 'aria-label': 'Flip camera', onclick: () => stage?.flipCamera().catch(() => {}) }, raw(icon('flip', 20))));
     }
     if (dfBtn && dfCfg.enabled) rail.unshift(dfBtn);
+    const shield = mod.button(); // the Moderator Dashboard: the host, and this live's moderators
+    if (role !== 'host' && shield) rail.push(shield);
     if (role === 'host') {
       rail.push(
         h('button.round-btn.df-host-btn', { 'aria-label': `Daily Flame community${dfToday ? ` (${dfToday} today)` : ''}`, 'data-df-community': '1', onclick: () => { dfSheet?.close(); dfSheet = openCommunitySheet(me); } }, raw(flameSvg(22)), dfToday ? h('span.badge.df-badge', String(dfToday)) : null),
         h('button.round-btn', { 'aria-label': 'Invite co-hosts', 'data-invite': '1', onclick: inviteSheet }, raw(icon('userPlus', 20)), pending ? h('span.badge', String(pending)) : null),
+        shield,
         Object.keys(room?.seats || {}).length || linkCtl?.mutual || duelOn() ? h(`button.round-btn${trayOpen ? '.lit' : ''}`, { 'aria-label': duelOn() ? 'Battle layout' : 'Camera layout', 'data-layout-btn': '1', onclick: () => { trayOpen = !trayOpen; if (!trayOpen) { previewLayout = null; framingFor = null; } paintTray(); paintStage(); paintBar(); } }, raw(LAYOUT_ICON)) : null,
         h('button.round-btn', { 'aria-label': 'Battle', 'data-battle-btn': '1', onclick: battleSheet }, raw(icon('battle', 20)), incomingBattles.length ? h('span.badge', '!') : null),
         h('button.round-btn.off', { 'aria-label': 'End live', 'data-end-live': '1', onclick: endLive }, raw(icon('logout', 20))));
@@ -628,14 +679,14 @@ export async function render(root, { params }) {
       const sent = invites.filter(i => i.kind === 'invite' && i.status === 'pending');
       const viewers = presence.filter(p => p.uid !== me && !room.seats[p.uid]);
       const guests = Object.entries(room.seats).map(([uid, g]) => ({ uid, ...g })).sort((a, b) => a.slot - b.slot);
-      const next = JSON.stringify([guests.map(g => [g.uid, !!g.forceMuted, !!g.forceCamOff]), invites.map(i => [i.uid, i.kind, i.status]), viewers.map(v => v.uid)]);
+      const next = JSON.stringify([guests.map(g => [g.uid, !!g.forceMuted, !!g.forceCamOff]), invites.map(i => [i.uid, i.kind, i.status]), viewers.map(v => v.uid), room.mods, room.removed]);
       if (next === sig) return;
       sig = next;
       mount(dynamic, 
         h('div.notice.info', `${seated + 1} of ${APP.maxSeats} positions filled.`),
         guests.length ? h('div.section', h('div.label', 'On stage')) : null,
         ...guests.map(g => h('div.list-item.guest-row', { 'data-guest': g.uid }, avatar(g, 'sm'),
-          h('div.meta', h('div.name', g.name), h('div.sub', `Position ${g.slot + 1}${g.forceMuted ? ' · muted by you' : ''}${g.forceCamOff ? ' · camera off by you' : ''}`)),
+          h('div.meta', h('div.name', g.name, mod.badge(g.uid)), h('div.sub', `Position ${g.slot + 1}${g.forceMuted ? ' · muted by you' : ''}${g.forceCamOff ? ' · camera off by you' : ''}`)),
           h('div.row.gap-sm',
             h('button.btn.btn-xs', { 'data-guest-mute': g.uid, onclick: e => { e.target.disabled = true; toggleGuestMute({ uid: g.uid, name: g.name }); } }, g.forceMuted ? 'Unmute' : 'Mute'),
             h('button.btn.btn-xs', { 'data-guest-cam': g.uid, onclick: async e => { const b = e.target; b.disabled = true; if (!await guestCamera(g, !g.forceCamOff)) b.disabled = false; } }, g.forceCamOff ? 'Allow camera' : 'Turn off camera'),
@@ -652,9 +703,10 @@ export async function render(root, { params }) {
         ...sent.map(r => h('div.list-item', avatar(r, 'sm'), h('div.meta', h('div.name', r.name), h('div.sub', 'Waiting for response…')),
           h('button.btn.btn-xs', { onclick: () => L.cancelInvite(hostUid, r.uid) }, 'Cancel'))),
         h('div.section', h('div.label', `Watching now · ${viewers.length}`)),
-        viewers.length ? h('div.list', viewers.map(v => h('div.list-item', { 'data-viewer': v.uid }, avatar({ displayName: v.name, avatar: v.avatar }, 'sm'), h('div.meta', h('div.name', v.name)), inviteBtn({ uid: v.uid, name: v.name, avatar: v.avatar })))) : h('p.muted.small', 'No viewers yet.'));
+        viewers.length ? h('div.list', viewers.map(v => h('div.list-item', { 'data-viewer': v.uid }, avatar({ displayName: v.name, avatar: v.avatar }, 'sm'), h('div.meta', h('div.name', v.name, mod.badge(v.uid))), inviteBtn({ uid: v.uid, name: v.name, avatar: v.avatar })))) : h('p.muted.small', 'No viewers yet.'));
     };
     const inviteBtn = target => {
+      if (room.removed[target.uid]?.block) return h('span.tiny.muted', { 'data-blocked-user': target.uid }, 'Blocked from this live');
       const already = invites.some(i => i.uid === target.uid && i.status === 'pending');
       return h('button.btn.btn-xs.btn-primary', { 'data-invite-user': target.uid, disabled: already || Object.keys(room.seats).length >= APP.maxSeats - 1, onclick: async e => {
         e.stopPropagation(); e.target.disabled = true;
@@ -716,15 +768,13 @@ export async function render(root, { params }) {
     catch (e) { toast(errMsg(e), { type: 'error' }); }
   }
 
-  /* ── Chat user menu (moderation for host) ── */
+  /* ── Chat user menu ── the host and the moderators get everything they may do about this person
+     and this message (ui/live-mod-parts.js); a viewer opens the Legend File or reports. */
   function chatUserMenu(m) {
+    if (mod.active()) return mod.person({ uid: m.userId, name: m.name, avatar: m.avatar }, m);
     if (m.userId === me) return;
-    const muted = room.mutedUids.includes(m.userId);
     actionSheet(m.name, [
       { label: 'View Legend File', icon: 'legend', onClick: () => navigate(`/legend/${m.userId}`) },
-      isHost && !room.seats[m.userId] && { label: 'Invite on stage', icon: 'userPlus', onClick: () => L.inviteToSeat(hostUid, { uid: m.userId, name: m.name, avatar: m.avatar }, room).then(() => toast('Invited.')).catch(e => toast(errMsg(e), { type: 'error' })) },
-      isHost && { label: muted ? 'Unmute in chat' : 'Mute in chat', icon: muted ? 'mic' : 'micOff', onClick: () => (muted ? L.unmuteInChat : L.muteInChat)(hostUid, m.userId).then(() => toast(muted ? 'Unmuted.' : `${m.name} can no longer chat.`)) },
-      isHost && { label: 'Delete message', icon: 'trash', danger: true, onClick: () => L.deleteChat(hostUid, m.id).catch(e => toast(errMsg(e))) },
       { label: 'Report', icon: 'flag', danger: true, onClick: () => reportSheet({ type: 'live', targetId: `${hostUid}/${m.id}`, targetUid: m.userId, title: `Report ${m.name}` }) },
     ]);
   }
@@ -1252,14 +1302,58 @@ export async function render(root, { params }) {
   /* ── End / leave ── */
   function showEnded(r) {
     if (ended) return; ended = true;
+    mod.clear();
     recorder?.close({ sheet: true });
     stage?.disconnect(); battleCtl?.destroy();
     mount(overlay, h('div.room-ended', h('div.col.gap', { style: { alignItems: 'center' } },
       r && r.engine && r.engine !== 'livekit' ? null : avatar({ displayName: r?.hostName || 'Legend', avatar: r?.hostAvatar }, 'xl', { ring: true }),
       h('h2.display', 'This live has ended'),
       r?.endedBy === 'admin' ? h('p.muted', { 'data-ended-by-admin': '1' }, 'It was ended by the LEGENDS team.') : null,
+      r?.endedBy === 'moderator' ? endedByModerator(r) : null,
       r && r.engine !== 'livekit' && r.status === 'live' ? h('a.btn', { href: L.roomHref(r) }, 'Open in classic player') : null,
       h('div.row.gap', h('button.btn', { onclick: () => navigate('/live-feed') }, 'Live Feed'), r ? h('button.btn.btn-primary', { onclick: () => navigate(`/legend/${hostUid}`) }, 'View Legend File') : null))));
+  }
+  /* A moderator the host trusts with it ended the live (emergency shutdown): the host sees who, when
+     and why, from the history; everyone else only that the moderators did. */
+  function endedByModerator(r) {
+    const box = h('div', { 'data-ended-by-moderator': '1' }, h('p.muted', isHost ? 'A moderator you trust with the emergency shutdown ended it.' : mod.M.endedByMe ? `You ended it. ${r.hostName} was told when and why.` : 'It was ended by the moderators of this live.'));
+    if (!isHost) return box;
+    const paint = e => mount(box,
+      e ? h('div.notice.info', { style: { textAlign: 'left' } }, h('div', h('b', { 'data-ended-who': '1' }, `${e.by?.name || 'A moderator'}${e.by?.username ? ` (@${e.by.username})` : ''}`), ` ended your live on ${new Date(e.atMs).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.`,
+        h('div', { 'data-ended-why': '1' }, `Reason: ${e.reason || '—'}`), h('div.small', 'Everyone was disconnected. Your gifts, finished battles and statistics are kept, and you can go live again.')))
+        : h('p.muted', 'A moderator you trust with the emergency shutdown ended it. Your gifts, finished battles and statistics are kept.'),
+      h('button.btn.btn-sm', { style: { marginTop: '10px' }, 'data-mod-history-open': '1', onclick: () => openTeamSheet(me, { tab: 'history' }) }, raw(icon('history', 16)), 'Moderation history'));
+    paint(null);
+    if (r.endedLog) logEntry(hostUid, r.endedLog).then(e => { if (!e) return; paint(e); toast(`${e.by?.name || 'A moderator'} ended your live. Reason: ${e.reason || '—'}`, { ms: 9000 }); }).catch(e => console.warn('[moderators] who ended it', e.code || e.message));
+    return box;
+  }
+  /* ── Removed or blocked by the moderators ── everything of this live stops on this phone; only its
+     document is still followed, so someone who is let back in can return. The phones that send
+     video refuse this one as well (media.js policy.isRefused). */
+  function showOut(o) {
+    out = o; ended = true;
+    mod.clear();
+    for (const f of cleanups.splice(0)) if (f !== stopRoom) { try { f(); } catch {} }
+    cleanups.push(stopRoom);
+    stage?.disconnect(); stage = null; battleCtl?.destroy(); battleCtl = null; linkCtl?.destroy(); linkCtl = null;
+    participants = []; syncAudio();
+    inviteBanner?.remove(); unlockBtn?.remove(); closeAllSheets();
+    wrap.classList.add('is-out');
+    paintOut();
+  }
+  function stillOut(r) {
+    const mine = r?.removed[me], back = out.block && !mine && r?.status === 'live';
+    if (!!back === !!out.back) return;
+    out = { ...out, back }; paintOut();
+  }
+  function paintOut() {
+    const name = room?.hostName || 'this Legend', { block, back, reason } = out;
+    mount(overlay, h('div.room-ended', { 'data-removed': back ? 'back' : block ? 'block' : 'remove' }, h('div.col.gap', { style: { alignItems: 'center', maxWidth: '420px' } },
+      h(`span.out-ico${back ? '.ok' : ''}`, raw(icon(back ? 'check' : block ? 'block' : 'logout', 34))),
+      h('h2.display', back ? 'You can come back in' : block ? 'You\'re blocked from this live' : 'You were removed from this live'),
+      h('p.muted', back ? `The moderators of ${name}'s live let you back in.` : block ? `You can't come back to this live. ${name}'s next lives are open to you again.` : 'The moderators of this live removed you. You can come back later if you follow the rules.'),
+      reason && !back ? h('p.small', { 'data-reason': '1' }, `Reason: ${reason}`) : null,
+      h('div.row.gap', h('button.btn', { onclick: () => navigate('/live-feed') }, 'Live Feed'), back ? h('button.btn.btn-primary', { 'data-come-back': '1', onclick: () => navigate(`/live/${hostUid}`) }, 'Watch the live') : null))));
   }
   async function endLive() {
     if (!(await confirmSheet({ title: 'End your live?', message: 'Everyone on stage and watching will be disconnected.', confirm: 'End live', danger: true }))) return;
@@ -1281,6 +1375,7 @@ export async function render(root, { params }) {
     recorder?.close({ sheet: true });
     if (isHost && room?.status === 'live' && !ended) { if (room.battleId) endCurrentBattle().catch(() => {}); L.endRoom(hostUid); }
     cleanups.forEach(f => { try { f(); } catch {} });
+    mod.destroy();
     dfSheet?.close();
     battleCtl?.destroy(); linkCtl?.destroy(); cancelSentLink();
     if (role === 'guest') L.leaveSeat(hostUid).catch(() => {});
