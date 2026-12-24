@@ -4,7 +4,23 @@
   "description": "",
   "main": "album.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node legends/tests/run.mjs quick",
+    "check": "node legends/tests/run.mjs static",
+    "test:static": "node legends/tests/run.mjs static",
+    "test:unit": "node legends/tests/run.mjs unit",
+    "test:rules": "node legends/tests/run.mjs rules --start",
+    "test:api": "node legends/tests/run.mjs api --start",
+    "test:integration": "node legends/tests/run.mjs integration --start",
+    "test:e2e": "node legends/tests/run.mjs e2e --start",
+    "test:worker": "node legends/tests/run.mjs worker --start",
+    "test:all": "node legends/tests/run.mjs all --start",
+    "test:list": "node legends/tests/run.mjs --list",
+    "build": "node legends/tools/preload.mjs && node legends/tools/worker-bundle.mjs",
+    "build:worker": "node legends/tools/worker-bundle.mjs",
+    "version:check": "node legends/tools/version.mjs --check",
+    "dev:emulators": "firebase emulators:start --project shadow-nexus-wave --config firebase.test.json",
+    "dev:worker": "node legends/tests/worker-dev.mjs",
+    "dev:serve": "python3 -m http.server 5173 --bind 127.0.0.1"
   },
   "repository": {
     "type": "git",

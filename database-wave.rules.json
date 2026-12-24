@@ -87,12 +87,25 @@
     },
 
     // ── Viewer + host presence ────────────────────────────────────────
-    // Any authenticated user may update their own presence node.
+    // Rooms are keyed by the host's uid (LEGENDS liveRooms/{hostUid}, and
+    // the classic live-room.html). Each viewer writes only their own entry:
+    // livePresence/{hostUid}/{uid} (LEGENDS, which counts the entries as
+    // the room's viewers) and livePresence/{hostUid}/viewers/{uid}
+    // (live-room.html). Only the host writes the room as a whole: its
+    // keep-alive (live-room.html "host") and clearing it at the end.
     // Reading the full room presence requires auth.
     "livePresence": {
       "$roomId": {
         ".read":  "auth != null",
-        ".write": "auth != null"
+        ".write": "auth != null && auth.uid == $roomId",
+        "viewers": {
+          "$uid": {
+            ".write": "auth != null && auth.uid == $uid"
+          }
+        },
+        "$uid": {
+          ".write": "auth != null && auth.uid == $uid"
+        }
       }
     },
 

@@ -2,14 +2,16 @@
  * snw-config.js — Shadow Nexus Wave Global Configuration
  *
  * Single source of truth for:
- *   - Application version (must match sw.js CACHE_VERSION and GitHub Actions)
+ *   - Application version (sw.js CACHE_VERSION must be 'snw-v' + this version; set both with
+ *     `node legends/tools/version.mjs --set <version>`, and `npm run check` verifies them)
  *   - Cloudflare Worker URL (all pages must use WAVE_WORKER_URL from here)
  *   - Firebase project config (public web config, NOT private service account)
  *
  * Import (ES module pages):
  *   import { WAVE_WORKER_URL, SHADOW_WAVE_VERSION, WAVE_FIREBASE_CONFIG } from './snw-config.js';
  *
- * Access globally (non-module pages that load this via <script src="snw-config.js">):
+ * Once a module has imported it, these are also set globally (the file is an ES module: a
+ * classic <script src> can't load it):
  *   window.WAVE_WORKER_URL
  *   window.SHADOW_WAVE_VERSION
  *   window.WAVE_FIREBASE_CONFIG
@@ -22,8 +24,9 @@
  */
 
 // ── Application version ────────────────────────────────────────────────────────
-// Must match sw.js CACHE_VERSION (snw-v{version}) and GitHub Actions deploy checks.
-export const SHADOW_WAVE_VERSION = '2026.12.20-legends';
+// sw.js CACHE_VERSION must be 'snw-v' + this version (legends/tools/version.mjs sets and checks
+// both). A new version makes installed devices refresh their cached files.
+export const SHADOW_WAVE_VERSION = '2026.12.23-stabilize';
 
 // ── Cloudflare Worker URL ──────────────────────────────────────────────────────
 // Wave-only worker (shadow-nexus-wave). DO NOT use yellow-term-11e6 (Social worker).

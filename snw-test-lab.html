@@ -929,16 +929,16 @@ async function loadTestFeed() {
       const isOwn = data.authorId === ($('postAsAccount').value);
       const tsStr = data.ts ? new Date(data.ts).toLocaleTimeString() : '';
       item.innerHTML = `
-        <div class="tlab-post-avatar">${data.authorEmoji || '👤'}</div>
+        <div class="tlab-post-avatar">${escHtml(data.authorEmoji || '👤')}</div>
         <div class="tlab-post-body">
           <div class="tlab-post-author">
-            ${data.authorName || data.authorId}
+            ${escHtml(data.authorName || data.authorId)}
             <span class="test-badge">TEST</span>
             <span class="tlab-post-time">${tsStr}</span>
           </div>
           <div class="tlab-post-text">${escHtml(data.text)}</div>
         </div>
-        ${isOwn ? `<button class="tlab-post-del" data-id="${d.id}" title="Delete this test post">🗑</button>` : ''}
+        ${isOwn ? `<button class="tlab-post-del" data-id="${escHtml(d.id)}" title="Delete this test post">🗑</button>` : ''}
       `;
       if (isOwn) {
         item.querySelector('.tlab-post-del').addEventListener('click', async () => {
@@ -965,6 +965,7 @@ async function deleteTestPost(postId, authorId) {
   }
 }
 
+// Escapes text and attribute values put into innerHTML (any signed-in user can write a test post).
 function escHtml(str) {
   return String(str)
     .replace(/&/g,'&amp;')

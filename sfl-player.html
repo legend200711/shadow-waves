@@ -640,7 +640,7 @@ function renderVideo(data) {
   $('videoTitle').textContent = data.title || 'Untitled';
   $('videoViews').textContent = `${fmtNum(data.views||0)} views`;
   $('videoDate').textContent  = data.createdAt ? timeAgo(data.createdAt) : '';
-  if(data.category) $('videoCatBadge').innerHTML = `<span style="background:var(--sfl-bg-active);border:1px solid var(--sfl-border-hot);border-radius:var(--sfl-r-full);padding:2px 10px;font-size:11px;color:var(--sfl-blue);">${data.category}</span>`;
+  if(data.category) $('videoCatBadge').innerHTML = `<span style="background:var(--sfl-bg-active);border:1px solid var(--sfl-border-hot);border-radius:var(--sfl-r-full);padding:2px 10px;font-size:11px;color:var(--sfl-blue);">${escHtml(data.category)}</span>`;
 
   // Like count
   $('likeCount').textContent = fmtNum(data.likes||0);
@@ -848,12 +848,12 @@ function buildComment(id, data) {
   const div = document.createElement('div');
   div.className = 'comment-item';
   const avatar = data.authorAvatar
-    ? `<img src="${data.authorAvatar}" class="sfl-avatar sfl-avatar-sm" alt="" loading="lazy">`
+    ? `<img src="${escHtml(data.authorAvatar)}" class="sfl-avatar sfl-avatar-sm" alt="" loading="lazy">`
     : `<div class="sfl-avatar sfl-avatar-sm" style="display:flex;align-items:center;justify-content:center;font-size:12px;">👤</div>`;
   div.innerHTML = `
     ${avatar}
     <div class="comment-content">
-      <div class="comment-author">${data.authorName||'Wave User'}</div>
+      <div class="comment-author">${escHtml(data.authorName||'Wave User')}</div>
       <div class="comment-text">${escHtml(data.text||'')}</div>
       <div class="comment-meta">${timeAgo(data.createdAt)}</div>
     </div>
@@ -861,8 +861,9 @@ function buildComment(id, data) {
   return div;
 }
 
+// Escapes text and attribute values put into innerHTML (other users' names, titles, pictures).
 function escHtml(str) {
-  return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+  return String(str ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
     .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
 
@@ -922,13 +923,13 @@ async function loadRelated(category, creatorId) {
       a.className = 'related-card';
       a.innerHTML = `
         <div class="related-thumb">
-          ${data.thumbnailUrl ? `<img src="${data.thumbnailUrl}" alt="" loading="lazy">` : `<div class="related-thumb-placeholder">🎬</div>`}
+          ${data.thumbnailUrl ? `<img src="${escHtml(data.thumbnailUrl)}" alt="" loading="lazy">` : `<div class="related-thumb-placeholder">🎬</div>`}
           ${dur ? `<div class="related-dur">${dur}</div>` : ''}
         </div>
         <div class="related-info">
-          <div class="related-title">${data.title||'Untitled'}</div>
-          <div class="related-creator">${data.creatorName||''}</div>
-          <div class="related-stats">${fmtNum(data.views||0)} views</div>
+          <div class="related-title">${escHtml(data.title||'Untitled')}</div>
+          <div class="related-creator">${escHtml(data.creatorName||'')}</div>
+          <div class="related-stats">${escHtml(fmtNum(data.views||0))} views</div>
         </div>
       `;
       container.appendChild(a);

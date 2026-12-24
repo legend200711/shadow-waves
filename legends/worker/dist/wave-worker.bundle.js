@@ -1,5 +1,6 @@
-// GENERATED single-file build of wave-worker.js + legends/worker/legends-api.js + legends/worker/media-api.js + legends/worker/admin-api.js + legends/shared/gift-catalog.js + legends/shared/admin-roles.js.
-// For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild from the sources.
+// GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/worker/media-api.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/worker/legends-api.js.
+// For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild with `npm run build:worker`.
+// esbuild 0.28.2 · sources sha256 e066dacb969f6332077ed07c7c85447183854125e6cdc02869f3f4aed2acc690
 
 // legends/shared/gift-catalog.js
 var GIFTS = [

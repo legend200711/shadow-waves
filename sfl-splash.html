@@ -157,7 +157,13 @@ body::before {
 
   /* Redirect after the loading bar animation (1.4 s) + short pause */
   setTimeout(function () {
-    const next = params.get('next') || 'sfl-home.html';
+    /* ?next= comes from the link, so follow it only to a page of this site
+       (never "javascript:…", which would run as the signed-in user, or another site) */
+    let next = 'sfl-home.html';
+    try {
+      const u = new URL(params.get('next') || next, location.href);
+      if (u.origin === location.origin && /^https?:$/.test(u.protocol)) next = u.href;
+    } catch (e) { /* not an address: go home */ }
     window.location.replace(next);
   }, 1800);
 })();
