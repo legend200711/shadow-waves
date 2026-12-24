@@ -9,7 +9,8 @@ import { initAuth, needsOnboarding } from './services/auth.js';
 import { watchMyGraph } from './services/social.js';
 import { watchUnreadCount } from './services/notifications.js';
 import { watchUnreadMessages } from './services/messages.js';
-import { EMULATOR } from './core/config.js';
+import { EMULATOR, PUSH } from './core/config.js';
+import { watchTaps, firstPage, iconNumber, pushMemory } from './core/push-open.js';
 import { toast } from './ui/toast.js';
 import { restrictionOf } from '../shared/admin-roles.js';
 import { startPlatform, platform } from './services/platform.js';
@@ -113,7 +114,7 @@ document.addEventListener('legends:route', e => {
   const opts = { bare: ['/auth', '/auth/:mode', '/onboarding', '/go-live', '/live/:hostUid', '/restricted', '/maintenance'].includes(r) || adminRoute, immersive: r === '/home' || r === '/moments' };
   topbar.classList.toggle('hidden', opts.bare);
   nav.classList.toggle('hidden', ['/auth', '/auth/:mode', '/onboarding', '/restricted', '/maintenance'].includes(r) || adminRoute);
-  annRoute = !opts.bare;
+  annRoute = !opts.bare; stripRoute = ['/home', '/live-feed', '/messages'].includes(r);
   document.body.dataset.bare = opts.bare ? '1' : '0';
   paintAnnouncements();
   app.dataset.immersive = opts.immersive ? '1' : '0';
@@ -136,12 +137,12 @@ store.subscribe(s => {
   stopBadges?.(); stopGraph?.(); stopBadges = stopGraph = null;
   watchRealtime(!!uid);
   if (store.get().authReady) setSignedInHint(!!uid);
-  if (!uid) { stopCheckIns(); stopPresence(); dropAdminSession(); return; }
+  if (!uid) { stopCheckIns(); stopPresence(); dropAdminSession(); iconNumber(0); return; }
   // Online presence and the daily check-in (activity counts, the admin role, announcements).
   startPresence(uid);
   startCheckIns();
   stopGraph = watchMyGraph(uid);
-  const a = watchUnreadCount(uid, n => { store.set({ unread: { ...store.get().unread, notifications: n } }); setBadge('notifBadge', n); });
+  const a = watchUnreadCount(uid, n => { store.set({ unread: { ...store.get().unread, notifications: n } }); setBadge('notifBadge', n); iconNumber(n); });
   const b = watchUnreadMessages(uid, n => { store.set({ unread: { ...store.get().unread, messages: n } }); setBadge('msgBadge', n); });
   stopBadges = () => { a(); b(); };
 });
@@ -172,6 +173,21 @@ store.subscribe(s => {
   });
 });
 
+/* ── Notifications on this phone or computer (ui/push-ui.js): after the first screen, for the Legend who
+   is signed in. Signed out, a browser that still got somebody's notifications stops getting them. ── */
+let pushFor = null, stopPush = null, pushStrip = null;
+if (PUSH) store.subscribe(s => {
+  if (!s.authReady) return;
+  const uid = s.user && s.profile?.usernameLower ? s.user.uid : null; // not before the Legend name is claimed
+  if (uid === pushFor) return;
+  pushFor = uid; stopPush?.(); stopPush = null;
+  afterFirstScreen(() => {
+    if (pushFor !== uid) return;
+    if (uid) import('./ui/push-ui.js').then(m => { if (pushFor === uid) stopPush = m.startPush({ strip: el => { pushStrip = el; paintAnnouncements(); } }); }).catch(e => console.warn('[push]', e.message));
+    else if (!store.get().user && pushMemory().here) import('./services/push.js').then(P => P.syncPush()).catch(() => {});
+  });
+});
+
 /* ── Admin button: only for accounts the Worker names as admins (the Worker checks every request) ── */
 let adminBtn = null;
 store.subscribe(s => {
@@ -182,15 +198,16 @@ store.subscribe(s => {
 });
 
 /* ── Platform announcements (from the check-in), shown until dismissed ── */
-let annRoute = false;
+let annRoute = false, stripRoute = false;
 const ANN_HIDDEN = 'legends.annDismissed', ANN_SEEN = 'legends.annSeen';
 const readSet = k => { try { return new Set(JSON.parse(localStorage.getItem(k) || '[]')); } catch { return new Set(); } };
 const writeSet = (k, set) => { try { localStorage.setItem(k, JSON.stringify([...set].slice(-100))); } catch {} };
 function paintAnnouncements() {
   const hidden = readSet(ANN_HIDDEN);
   const list = (store.get().announcements || []).filter(a => a && a.id && !hidden.has(a.id)).slice(0, 2);
-  annBar.classList.toggle('hidden', !annRoute || !list.length);
-  if (!annRoute || !list.length) { annBar.replaceChildren(); return; }
+  const strip = pushStrip && stripRoute && list.length < 2 ? [pushStrip] : []; // the offer to turn notifications on
+  annBar.classList.toggle('hidden', !annRoute || !(list.length + strip.length));
+  if (!annRoute || !(list.length + strip.length)) { annBar.replaceChildren(); return; }
   const seen = readSet(ANN_SEEN);
   annBar.replaceChildren(...list.map(a => {
     if (!seen.has(a.id)) { seen.add(a.id); markAnnouncementSeen(a.id); }
@@ -201,7 +218,7 @@ function paintAnnouncements() {
       h('div.ann-t', h('b', a.title), a.body ? h('p', a.body) : null,
         link ? h('a.ann-link', link.startsWith('#/') ? { href: link } : { href: link, target: '_blank', rel: 'noopener noreferrer' }, 'Open') : null),
       h('button.icon-btn.ann-x', { 'aria-label': 'Dismiss announcement', onclick: () => { hidden.add(a.id); writeSet(ANN_HIDDEN, hidden); paintAnnouncements(); } }, raw(icon('close', 16))));
-  }));
+  }), ...strip);
   writeSet(ANN_SEEN, seen);
 }
 let lastAnn = null;
@@ -209,6 +226,7 @@ store.subscribe(s => { if (s.announcements !== lastAnn) { lastAnn = s.announceme
 
 /* ── Boot: wait for the first auth answer, then route ── */
 view.append(h('div.loader', { style: { minHeight: '70vh' } }, h('div.spinner')));
+watchTaps(); // before the router listens: a tapped notification opens its page
 initAuth();
 let started = false, lastAuthKey = null;
 // What the route guard last decided on: restricted account | maintenance mode (see gateCheck).
@@ -217,7 +235,7 @@ const gateNow = () => `${accountBlocked()}|${maintenanceFor()}`;
 store.subscribe(s => {
   if (!s.authReady) return;
   const key = `${s.user?.uid || ''}|${needsOnboarding()}`;
-  if (!started) { started = true; lastAuthKey = key; gateKey = gateNow(); setSignedInHint(!!s.user); startRouter(); return; }
+  if (!started) { started = true; lastAuthKey = key; gateKey = gateNow(); setSignedInHint(!!s.user); firstPage(); startRouter(); return; }
   if (key !== lastAuthKey) {
     lastAuthKey = key;
     gateKey = gateNow();
@@ -251,7 +269,8 @@ mountNetStatus();
 
 /* ── PWA service worker (existing sw.js). Registered once the first screen is up and the browser
    is idle: installing it downloads the offline copy of the app, which shouldn't compete with
-   the first screen on a slow connection. ── */
-if ('serviceWorker' in navigator && !EMULATOR && location.protocol === 'https:') {
+   the first screen on a slow connection. It also shows the notifications (PUSH: not in emulator runs
+   that don't ask for them). ── */
+if ('serviceWorker' in navigator && PUSH && (EMULATOR || location.protocol === 'https:')) {
   afterFirstScreen(() => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 }

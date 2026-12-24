@@ -30,10 +30,10 @@ const SCREENS = process.env.SIZES ? process.env.SIZES.split(',').map(s => s.spli
 /** In the page: what is wrong with the results card (empty = nothing), once the screen has settled. */
 const cardProblems = async () => {
   const R = e => e.getBoundingClientRect(), shown = e => e.checkVisibility?.() && R(e).width > 0 && R(e).height > 0, out = [];
-  const card = document.querySelector('[data-stage-results], [data-duel-results]');
-  if (!card) return ['no results on the screen'];
-  const places = () => JSON.stringify([innerWidth, ...[card, ...document.querySelectorAll('.room-tools, .room-bar, .room-top, .layout-tray, .stage .tile-live')].map(e => { const r = R(e); return [r.left, r.top, r.width, r.height]; })]);
+  let card = null; // the one on the screen: it is drawn anew when more is known about the rounds
+  const places = () => { card = document.querySelector('[data-stage-results], [data-duel-results]'); return JSON.stringify([innerWidth, ...[card, ...document.querySelectorAll('.room-tools, .room-bar, .room-top, .layout-tray, .stage .tile-live')].map(e => { const r = e && R(e); return r && [r.left, r.top, r.width, r.height]; })]); };
   for (let last = '', same = 0, t = performance.now(); same < 5 && performance.now() - t < 2500;) { await new Promise(r => requestAnimationFrame(r)); const now = places(); same = now === last ? same + 1 : 0; last = now; }
+  if (!card) return ['no results on the screen'];
   const c = R(card), name = e => (e.getAttribute('aria-label') || e.placeholder || e.textContent || e.className).replace(/\s+/g, ' ').trim().slice(0, 28);
   const over = (a, b) => a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
   /** A tap there, at its middle and near its corners, reaches it. */

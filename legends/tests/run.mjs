@@ -5,7 +5,7 @@
  *
  * Groups (default: quick):
  *   static   syntax, imports, JSON, version, pre-cache and Worker bundle checks (Node only)
- *   unit     suites with no servers: verify-id-token (Node), webm-engine, sw-update and legacy-xss (Chromium)
+ *   unit     suites with no servers: verify-id-token and web-push (Node), webm-engine, sw-update and legacy-xss (Chromium)
  *   rules    Firestore and Realtime Database rules, against the Firebase emulators
  *   api      the Worker's API, against the emulators and the local Worker
  *   e2e      the app in Chromium, against the emulators, the local Worker and a static server
@@ -20,10 +20,10 @@
  * --list   shows every suite, its group and what it needs, and runs nothing.
  *
  * A suite whose tools are missing (Playwright with Chromium, the firebase@12.18.0 npm package,
- * esbuild, workerd, ffmpeg, Java and the Firebase CLI for the emulators) is BLOCKED: it is never
- * counted as passed. Tools are looked up in ./node_modules, TOOLS_DIR/node_modules and NODE_PATH;
- * the repository installs no test dependencies itself. Everything runs locally: the emulators and
- * the local Worker, never production.
+ * esbuild, workerd, ffmpeg, dbus-daemon and python3-dbus for real notifications, Java and the
+ * Firebase CLI for the emulators) is BLOCKED: it is never counted as passed. Tools are looked up in
+ * ./node_modules, TOOLS_DIR/node_modules and NODE_PATH; the repository installs no test
+ * dependencies itself. Everything runs locally: the emulators and the local Worker, never production.
  *
  * Logs: legends/tests/output/logs/<suite>.log. Exit code: 0 all passed, 1 a suite failed,
  * 2 nothing failed but a suite was blocked.
@@ -56,8 +56,8 @@ const groups = [...new Set(wanted.flatMap(g => ALIAS[g] || [g]))];
 
 // ── Suites ───────────────────────────────────────────────────────────────────
 // Files in legends/tests that are not suites: shared helpers, dev scripts, this runner.
-const HELPERS = new Set(['harness.cjs', 'stage-check.cjs', 'live-mods-kit.cjs', 'smoke-auth.cjs', 'worker-dev.mjs', 'r2-memory.mjs', 'run.mjs', 'syntax-check.mjs']);
-const UNIT = new Set(['verify-id-token.cjs', 'webm-engine.cjs', 'sw-update.cjs', 'legacy-xss.cjs']);
+const HELPERS = new Set(['harness.cjs', 'stage-check.cjs', 'live-mods-kit.cjs', 'push-kit.cjs', 'push-browser.cjs', 'smoke-auth.cjs', 'worker-dev.mjs', 'r2-memory.mjs', 'run.mjs', 'syntax-check.mjs']);
+const UNIT = new Set(['verify-id-token.cjs', 'web-push.cjs', 'webm-engine.cjs', 'sw-update.cjs', 'legacy-xss.cjs']);
 const groupOf = f => UNIT.has(f) ? 'unit' : f === 'worker-prod-auth.cjs' ? 'worker' : f.startsWith('api-') ? 'api'
   : f.startsWith('e2e-') ? 'e2e' : f.endsWith('-rules.cjs') ? 'rules' : null;
 const SERVERS_FOR = { unit: [], rules: ['emulators'], api: ['emulators', 'worker'], e2e: ['emulators', 'worker', 'static'], worker: ['emulators'] };
@@ -76,6 +76,7 @@ for (const f of fs.readdirSync(TESTS).filter(f => /\.(cjs|mjs)$/.test(f) && !HEL
   const tools = new Set();
   if (/require\(['"](playwright|\.\/harness\.cjs|\.\/stage-check\.cjs|\.\/live-mods-kit\.cjs)['"]\)/.test(src)) tools.add('playwright');
   if (/ffmpeg|ffprobe|stage-check\.cjs|live-mods-kit\.cjs/.test(src)) tools.add('ffmpeg');
+  if (/push-browser\.cjs/.test(src)) tools.add('notification-centre');
   if (group === 'rules' || group === 'e2e') tools.add('firebase-sdk');
   if (group === 'worker') { tools.add('esbuild'); tools.add('workerd'); }
   suites.push({ name: f.replace(/\.(c|m)?js$/, ''), file: f, group, cmd: [NODE, `legends/tests/${f}`], tools: [...tools], servers: SERVERS_FOR[group] });
@@ -105,6 +106,8 @@ const TOOL_CHECKS = {
   },
   esbuild: () => (fs.existsSync(path.join(ROOT, 'node_modules/esbuild')) || (TOOLS_DIR && fs.existsSync(path.join(TOOLS_DIR, 'node_modules/esbuild'))) ? null : 'esbuild not found in ./node_modules or TOOLS_DIR'),
   workerd: () => (process.env.WORKERD || (TOOLS_DIR && fs.existsSync(path.join(TOOLS_DIR, 'node_modules/workerd'))) ? null : 'workerd not found (npm i workerd in TOOLS_DIR, or set WORKERD)'),
+  'notification-centre': () => (!runs('dbus-daemon', ['--version']) ? 'dbus-daemon not on PATH (legends/tests/push-browser.cjs shows notifications through it)'
+    : ['python3', '/usr/bin/python3', 'python3.13', 'python3.12', 'python3.11'].some(p => runs(p, ['-c', 'import dbus.service; from gi.repository import GLib'])) ? null : 'no python3 with dbus and gi (Debian and Ubuntu: python3-dbus, python3-gi)'),
   ffmpeg: () => (runs('ffmpeg', ['-version']) && runs('ffprobe', ['-version']) ? null : 'ffmpeg / ffprobe not on PATH'),
 };
 const toolProblem = {};

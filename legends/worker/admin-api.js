@@ -85,7 +85,8 @@ async function pool(items, n, fn) {
 }
 
 /* ═══════════════ Per-isolate rate limits ═══════════════ */
-const LIMITS = { read: [240, 60e3], write: [60, 60e3], sensitive: [30, 600e3], auth: [12, 600e3], ping: [6, 60e3], appeal: [5, 3600e3] };
+const LIMITS = { read: [240, 60e3], write: [60, 60e3], sensitive: [30, 600e3], auth: [12, 600e3], ping: [6, 60e3], appeal: [5, 3600e3],
+  push: [90, 60e3], pushPair: [12, 60e3], pushSet: [40, 60e3], pushTest: [6, 60e3], pushLive: [120, 60e3] }; // phone notifications (push-api.js)
 const REAUTH_SECONDS = 12 * 3600; // without 2FA, an admin session needs a sign-in this recent
 const buckets = new Map();
 function memRate(key, cls) {
@@ -113,6 +114,7 @@ function makeDb(env, c, H, bearer) {
   }
   const db = {
     root, name,
+    notices: [], // what notice() wrote: once the request has succeeded, their phones hear about it (push-api.js)
     async get(path) {
       try { return fromDoc(await call('GET', `${root}/${path}`)); } catch (e) { if (e.status === 404) return null; throw e; }
     },
@@ -144,9 +146,20 @@ function makeDb(env, c, H, bearer) {
     async commit(writes) {
       for (const part of chunk(writes, 450)) if (part.length) await call('POST', `${root}:commit`, { writes: part });
     },
+    /**
+     * Adds 1 to a number and returns the new number, in one step: right however many do it at the same
+     * moment, and nobody has to wait. drop: fields to remove along the way.
+     */
+    async count1(path, field, { mustExist = false, drop = [] } = {}) {
+      const w = { update: { name: name(path), fields: {} }, updateMask: { fieldPaths: drop }, updateTransforms: [{ fieldPath: field, increment: H.enc(1) }], ...(mustExist ? { currentDocument: { exists: true } } : {}) };
+      const r = await call('POST', `${root}:commit`, { writes: [w] });
+      return Number(r.writeResults[0].transformResults[0].integerValue);
+    },
     /** fn(D) → { writes, result }; D(path) is the document as read in the transaction (or null). */
     async tx(paths, fn) {
+      const before = db.notices.length;
       for (let attempt = 0; attempt < 5; attempt++) {
+        db.notices.length = before; // a second try writes its notices again
         const { transaction } = await call('POST', `${root}:beginTransaction`, {});
         const rollback = () => call('POST', `${root}:rollback`, { transaction }).catch(() => {});
         let out;
@@ -273,8 +286,9 @@ async function logDenied(db, A, op, why) {
   if (deniedLog.size > 2000) deniedLog.clear();
   await db.commit([audit(db, A, 'access_denied', { details: { op, why }, ok: false })]).catch(() => {});
 }
-/** A notification in the Legend's own inbox, from the LEGENDS team. */
-function notice(db, uid, { title, body = '', kind = 'admin', link = null, extra = {}, id = null }) {
+/** A notification in the Legend's own inbox, from the LEGENDS team. Their phone gets it too (phone: false = not from here). */
+function notice(db, uid, { title, body = '', kind = 'admin', link = null, extra = {}, id = null, phone = true }) {
+  if (phone) db.notices.push({ to: uid, type: kind, n: { title: str(title, 120), text: str(body, 600), link } });
   return db.set(`notifications/${uid}/items/${id || `adm_${autoId()}`}`, {
     type: kind, fromUid: TEAM.uid, fromName: TEAM.name, fromAvatar: '', read: false,
     title: str(title, 120), text: str(body, 600), link, ...extra,
@@ -1320,13 +1334,15 @@ async function opNotifySend({ A, db, body }) {
   const bid = autoId();
   let delivered = 0; const failed = [];
   for (const part of chunk(targets, 400)) {
-    try { await db.commit(part.map(u => notice(db, u, { id: `adm_${bid}`, title, body: text, link, kind: 'admin', extra: { broadcastId: bid } }))); delivered += part.length; }
+    try { await db.commit(part.map(u => notice(db, u, { id: `adm_${bid}`, title, body: text, link, kind: 'admin', extra: { broadcastId: bid }, phone: false }))); delivered += part.length; }
     catch (e) { failed.push(...part); }
   }
   await db.commit([db.set(`adminBroadcasts/${bid}`, { title, body: text, link, audience, targetCount: targets.length, delivered, failedCount: failed.length, notFound: notFound.slice(0, 100), capped, targets: targets.slice(0, 1000), by: A.uid, byName: A.name }, { serverTime: ['createdAt'] }),
     audit(db, A, 'notify_send', { targetType: 'broadcast', targetId: bid, details: { audience, targets: targets.length, delivered, failed: failed.length, notFound: notFound.length, title } })]);
   return { ok: true, id: bid, targets: targets.length, delivered, failed: failed.length, notFound, capped };
 }
+/** The phones of everyone a notification went to: a page per call, the admin's app calls until `done` (push-api.js). */
+const opNotifyPush = ({ A, body, env, c, H, request }) => H.pushBroadcast(env, c, H, request, needId(body.id), { everyone: A.perms.includes('notify.announce') });
 async function opNotifyList({ db }) {
   const rows = await db.query({ from: 'adminBroadcasts', orderBy: [['createdAt', 'DESCENDING']], limit: 60 });
   return { broadcasts: rows.map(b => ({ id: b._id, title: b.title, body: b.body || '', link: b.link || null, audience: b.audience, targets: num(b.targetCount), delivered: num(b.delivered), failed: num(b.failedCount), notFound: b.notFound || [], capped: !!b.capped, byName: b.byName || '', createdAt: b.createdAt || null })) };
@@ -1517,6 +1533,7 @@ const OPS = {
   'announcements/save':     { fn: opAnnSave, perm: 'notify.announce' },
   'announcements/delete':   { fn: opAnnDelete, perm: 'notify.announce' },
   'notify/send':            { fn: opNotifySend, perm: 'notify.targeted' },
+  'notify/push':            { fn: opNotifyPush, perm: 'notify.targeted' },
   'notify/list':            { fn: opNotifyList, perm: 'notify.targeted' },
   'notify/status':          { fn: opNotifyStatus, perm: 'notify.targeted' },
   analytics:                { fn: opAnalytics, perm: 'analytics.view' },
@@ -1552,6 +1569,7 @@ export async function handleAdmin(request, env, c, H) {
     }
     const A = await authenticate(env, c, H, db, request, body, op, spec);
     const out = await spec.fn({ A, db, f, svc, body, form, env, c, H, request });
+    H.pushNotices(env, c, H, request, db.notices);
     return H.json(c, 200, out);
   } catch (e) {
     if (e.code && e.status) return H.json(c, e.status, { error: e.code, ...e.extra });
@@ -1677,5 +1695,5 @@ export async function handleMemberEndpoints(request, env, c, H) {
   }
 }
 
-/* The database, limits and notices are also what the live moderators' endpoints use (live-mod-api.js). */
-export { makeDb, services, fail, str, num, autoId, memRate, liveOn, needUid, notice };
+/* The database, limits and notices are also what the live moderators' endpoints (live-mod-api.js) and phone notifications (push-api.js) use. */
+export { makeDb, F as filters, services, fail, str, num, autoId, memRate, liveOn, needUid, notice };

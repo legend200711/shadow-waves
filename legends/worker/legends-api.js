@@ -8,6 +8,7 @@
  *   POST /legends/upload       multipart { file, folder, idToken } → { url, key }   (images → R2)
  *   POST /legends/ice          { idToken } → { iceServers, turn }  (STUN, + Cloudflare TURN if configured)
  *   POST /legends/media/*      live replays and clips: uploads, signed links, delete (media-api.js)
+ *   POST /legends/push/*       notifications on phones and computers: devices, choices, sending (push-api.js)
  *
  * Security model
  *   • Every call needs a Firebase ID token (verified with Google's public keys).
@@ -38,6 +39,7 @@ import { GIFTS, CREATOR_PCT } from '../shared/gift-catalog.js';
 import { handleMedia, checkMediaAccess as mediaAccess, isProtectedMediaKey } from './media-api.js';
 import { handleAdmin, handleMemberEndpoints } from './admin-api.js';
 import { handleLiveMod } from './live-mod-api.js';
+import { handlePush, pushNotices, pushBroadcast } from './push-api.js';
 import { restrictionOf } from '../shared/admin-roles.js';
 import { isBlocked } from '../shared/live-mod.js';
 
@@ -408,6 +410,8 @@ async function handleGift(request, env, c) {
     if (isLive && statRoom) writes.push(setDoc(env, c, statRoom, {}, { merge: true, inc: { giftCount: 1 } }));
     try {
       await fs(env, c, 'POST', `${root}:commit`, { writes, transaction }, bearer);
+      // Their phone hears about a gift on a post or their Legend File. In a live it is on screen already.
+      if (!isLive) pushNotices(env, c, ADMIN_HELPERS, request, [{ to: recipientUid, type: 'gift', by: D.sender, n: { fromUid: uid, giftName: base.name, ...amount, ...(context.type === 'post' ? { postId: context.id } : {}) } }]);
       return json(c, 200, { ok: true, txId: test ? testTxId : txId, test, balance: newBalance, coins: price, side });
     } catch (e) {
       if (e.fsStatus === 'ABORTED' || e.status === 409) continue; // contention → retry
@@ -490,7 +494,7 @@ async function handleIce(request, env, c) {
 /* ═══════════════ Replays & clips (media-api.js) ═══════════════ */
 const MEDIA_HELPERS = { json, verify, getAsUser, fs, dbRoot, apiBase, decFields, isEmu };
 /* ═══════════════ Admin Control Center (admin-api.js) ═══════════════ */
-const ADMIN_HELPERS = { json, verify, fs, dbRoot, apiBase, enc, encFields, decFields, isEmu, serviceToken, serviceTokenFor };
+const ADMIN_HELPERS = { json, verify, fs, dbRoot, apiBase, enc, encFields, decFields, isEmu, serviceToken, serviceTokenFor, pushNotices, pushBroadcast };
 const MEMBER_PATHS = new Set(['/legends/ping', '/legends/account/status', '/legends/appeal', '/legends/announcement/seen']);
 export { isProtectedMediaKey };
 /** For wave-worker.js's GET route: null when legends/replays|clips/… may be served, else the refusal. */
@@ -498,7 +502,7 @@ export const checkMediaAccess = (request, env, key, c) => mediaAccess(request, e
 
 /**
  * Router for /legends/* paths. Returns null when the path is not ours.
- * c = { cors, sec, projectId, verifyIdToken(idToken, projectId), signLiveKitJwt(key, secret, payload) }
+ * c = { cors, sec, projectId, verifyIdToken(idToken, projectId), signLiveKitJwt(key, secret, payload), defer(promise) }
  */
 export async function handleLegends(request, env, c) {
   const path = new URL(request.url).pathname;
@@ -514,6 +518,7 @@ export async function handleLegends(request, env, c) {
     if (path === '/legends/upload') return await handleUpload(request, env, c);
     if (path === '/legends/ice') return await handleIce(request, env, c);
     if (path.startsWith('/legends/media/')) return await handleMedia(request, env, c, MEDIA_HELPERS);
+    if (path.startsWith('/legends/push/')) return await handlePush(request, env, c, ADMIN_HELPERS);
     if (path.startsWith('/legends/admin/')) return await handleAdmin(request, env, c, ADMIN_HELPERS);
     if (MEMBER_PATHS.has(path)) return await handleMemberEndpoints(request, env, c, ADMIN_HELPERS);
   } catch (e) {

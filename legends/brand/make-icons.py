@@ -25,6 +25,9 @@ It writes:
     logo-256.webp, logo-512.webp      The whole picture, on the sign-in and other brand screens.
     emblem-64.webp, emblem-128.webp   The emblem, beside the LEGENDS wordmark in the top bar,
                                       the desktop menu and the Control Center.
+    status-96.png                     The crowned "L" as a plain white shape: what Android puts in
+                                      the status bar for a notification (sw.js). Android only uses
+                                      which parts are filled, so the picture itself would be a square.
 """
 import os
 import sys
@@ -75,6 +78,23 @@ def emblem(src):
     return src.crop((round(l * w), round(t * h), round(r * w), round(b * h)))
 
 
+# The crowned "L" of the emblem in simple shapes, on a 96 x 96 grid.
+CROWN = [(8, 21), (23, 31), (29, 11), (39, 26), (48, 2), (57, 26), (67, 11), (73, 31), (88, 21), (80, 46), (48, 40), (16, 46)]
+LETTER = [(29, 49), (52, 49), (46, 55), (46, 83), (63, 83), (71, 71), (69, 94), (29, 94), (34, 88), (34, 55)]
+
+
+def status_mark(size=96, finer=8):
+    """White on nothing; drawn larger and shrunk, so its edges are smooth."""
+    mask = Image.new('L', (size * finer, size * finer), 0)
+    d = ImageDraw.Draw(mask)
+    k = size * finer / 96
+    for shape in (CROWN, LETTER):
+        d.polygon([(x * k, y * k) for x, y in shape], fill=255)
+    out = Image.new('RGBA', (size, size), (255, 255, 255, 0))
+    out.putalpha(mask.resize((size, size), Image.LANCZOS))
+    return out
+
+
 def save_png(im, name, palette=False):
     """palette: 256 colours with dithering, which looks the same at icon size and is under half
     the bytes. sw.js downloads these icons for every visitor whenever its cache version changes."""
@@ -111,6 +131,7 @@ def main():
         save_webp(fit(src, 256), 'logo-256.webp', 84),
         save_webp(fit(mark, 128, sharpen=False), 'emblem-128.webp', 90),
         save_webp(fit(mark, 64), 'emblem-64.webp', 90),
+        save_png(status_mark(), os.path.join('legends', 'brand', 'status-96.png')),
     ]
     ico = os.path.join(ROOT, 'favicon.ico')
     # Each size shrunk from the emblem itself, not from the 48 px copy.

@@ -20,6 +20,9 @@
  *   clients.claim(). Open LEGENDS tabs keep their loaded modules; the router reloads once if a
  *   screen from the new version can't load with them (legends/js/core/router.js).
  *   User data (Firebase Auth, Firestore) is never touched — only HTTP caches.
+ *
+ * Notifications: shows what the Worker sends to this device (legends/worker/push-api.js), also while
+ * LEGENDS is closed, and opens the page a notification is about (see PUSH below).
  */
 
 'use strict';
@@ -27,7 +30,7 @@
 /* ─── Version — a new one makes every device refresh its caches. It is 'snw-v' + snw-config.js's
    SHADOW_WAVE_VERSION: set both with `node legends/tools/version.mjs --set <version>`
    (`npm run check` fails if they differ). ─── */
-const CACHE_VERSION = 'snw-v2026.12.23-stabilize';
+const CACHE_VERSION = 'snw-v2026.12.24-notifications';
 const CACHE_NAME    = `snw-shell-${CACHE_VERSION}`;
 const MEDIA_CACHE   = `snw-media-${CACHE_VERSION}`;
 
@@ -120,12 +123,13 @@ const LEGENDS_FILES = [
   'legends/js/core/fb.js',
   'legends/js/core/config.js',
   'legends/js/services/platform.js',
-  'legends/js/services/social.js',
+  'legends/js/core/push-open.js',
   'legends/js/services/notifications.js',
+  'legends/js/ui/toast.js',
+  'legends/js/services/social.js',
   'legends/js/services/users.js',
   'legends/js/core/index-fallback.js',
   'legends/js/services/messages.js',
-  'legends/js/ui/toast.js',
   'legends/shared/admin-roles.js',
   'legends/js/services/presence.js',
   'legends/js/services/admin.js',
@@ -224,6 +228,9 @@ self.addEventListener('fetch', event => {
 
   /* Only intercept GET */
   if (request.method !== 'GET') return;
+
+  /* The Firebase emulators and the local Worker of a test run (legends/js/core/config.js) */
+  if (url.hostname === '127.0.0.1' && url.origin !== self.location.origin) return;
 
   /* Video files (posts, live replays, clips) — straight to the network: players and the clip
      editor read them with Range requests, and whole videos must never land in the cache. */
@@ -394,6 +401,56 @@ self.addEventListener('message', event => {
       })
     ).catch(() => {});
   }
+});
+
+/* ════════════════════════════════════════════════
+   PUSH — notifications, also while LEGENDS is closed
+   A message is { type, title, body, path, tag, at, id?, icon?, badge?, ring?, show? }
+   (message() in legends/worker/push-api.js). For Apple devices the text is inside `notification`:
+   iOS 18.4 and later show that by themselves, and older ones hand it to us.
+   ════════════════════════════════════════════════ */
+const PUSH_NOTES = 'snw-push';          /* as in legends/js/core/push-open.js */
+const PUSH_NOTE  = '/__push/open';
+const APPLE_WEBKIT = /AppleWebKit/.test(self.navigator.userAgent) && !/Chrome|Chromium|Android/.test(self.navigator.userAgent);
+
+/* The open windows of LEGENDS itself (the classic pages can't show or open a notification) */
+const legendsWindows = () => self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+  .then(all => all.filter(c => { const p = new URL(c.url).pathname; return p === BASE || p === `${BASE}index.html`; }));
+
+self.addEventListener('push', event => {
+  let msg = null;
+  try { msg = event.data.json(); } catch (_) { /* not ours */ }
+  if (!msg || typeof msg !== 'object') msg = {};
+  const text = msg.notification || msg, count = msg.badge ?? msg.app_badge;
+  event.waitUntil((async () => {
+    if (Number.isInteger(count) && self.navigator.setAppBadge) self.navigator.setAppBadge(count).catch(() => {});
+    /* LEGENDS is open in front of them: it shows a small banner itself (ui/notice-banner.js) */
+    if (!msg.show && (await legendsWindows()).some(c => c.focused && c.visibilityState === 'visible')) return;
+    const tag = text.tag || 'legends';
+    await self.registration.showNotification(text.title || 'LEGENDS', {
+      body: text.body || 'Something new is waiting for you.',
+      tag, renotify: !!msg.ring,
+      icon: msg.icon || `${BASE}icon-192.png`,
+      badge: `${BASE}legends/brand/status-96.png`,
+      timestamp: msg.at || Date.now(),
+      dir: 'auto',
+      data: { path: msg.path || '/notifications', id: msg.id || '' },
+    });
+  })());
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const { path, id } = event.notification.data || {};
+  const tap = { path: /^\/[\w-]/.test(path || '') ? path : '/notifications', id: id || '', at: Date.now() };
+  event.waitUntil((async () => {
+    if (APPLE_WEBKIT) await caches.open(PUSH_NOTES).then(c => c.put(PUSH_NOTE, new Response(JSON.stringify(tap)))).catch(() => {});
+    const windows = await legendsWindows();
+    const open = windows.find(c => c.focused) || windows.find(c => c.visibilityState === 'visible') || windows[0];
+    if (!open) return self.clients.openWindow(`${BASE}#/push?to=${encodeURIComponent(tap.path)}&n=${tap.id}`);
+    open.postMessage({ type: 'PUSH_OPEN', ...tap });
+    return open.focus();
+  })());
 });
 
 /* ─── LRU trim helper ─── */

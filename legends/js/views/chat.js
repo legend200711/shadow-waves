@@ -5,6 +5,7 @@ import { navigate } from '../core/router.js';
 import { store } from '../core/store.js';
 import { getUser } from '../services/users.js';
 import { ensureConversation, watchMessages, sendMessage, markConversationRead, unsendMessage, canMessage, convIdFor } from '../services/messages.js';
+import { keepMessageNoticesRead } from '../services/notifications.js';
 import { uploadImage, uploadVideo, checkFile } from '../services/uploads.js';
 import { avatar, empty, loader } from '../ui/components.js';
 import { actionSheet } from '../ui/sheet.js';
@@ -94,6 +95,7 @@ export async function render(root, { params }) {
   });
   const onVis = () => { if (document.visibilityState === 'visible') markConversationRead(convId, msgs); };
   document.addEventListener('visibilitychange', onVis);
+  const stopNotices = keepMessageNoticesRead(me, otherUid); // what I'm reading here isn't news on the bell
   setTimeout(() => ta.focus(), 100);
-  return () => { unsub(); document.removeEventListener('visibilitychange', onVis); };
+  return () => { unsub(); stopNotices(); document.removeEventListener('visibilitychange', onVis); };
 }

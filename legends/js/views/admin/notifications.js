@@ -53,6 +53,15 @@ function edit(a) {
   });
 }
 
+/** It is in everybody's list now; their phones and computers are told a page at a time, here in the background. */
+async function ringPhones(id) {
+  for (let calls = 0, misses = 0; id && calls < 1000 && misses < 5; calls++) {
+    try { if ((await admin('notify/push', { id })).done) return; misses = 0; }
+    catch (e) { if (e.status === 403 || e.status === 404) return; misses++; await new Promise(r => setTimeout(r, 5000)); }
+    await new Promise(r => setTimeout(r, 300));
+  }
+}
+
 function send(can, onSent) {
   const everyone = can('notify.announce');
   const box = h('div');
@@ -73,6 +82,7 @@ function send(can, onSent) {
       if (!all && !to.length) throw Object.assign(new Error('to'), { userMessage: 'Add at least one Legend.' });
       const r = await admin('notify/send', { audience: all ? 'all' : 'users', to, title: v.title, body: v.body, link: v.link || null, confirm: all ? v.confirmAll : undefined });
       toast(`Delivered to ${n(r.delivered)} of ${n(r.targets)}.${r.notFound?.length ? ` Not found: ${r.notFound.join(', ')}` : ''}`, { type: r.failed ? 'error' : 'success', ms: 7000 });
+      ringPhones(r.id);
       return r;
     },
   }).then(r => r && onSent());

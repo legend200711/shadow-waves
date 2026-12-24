@@ -68,7 +68,7 @@ export async function sendMessage(convId, otherUid, { text = '', mediaUrl = '', 
     [`unread.${otherUid}`]: increment(1), hiddenFor: [],
   });
   await b.commit();
-  notify(otherUid, 'message', { convId, text: (t || 'Sent you media').slice(0, 100) });
+  notify(otherUid, 'message', { convId, msgId: msgRef.id, text: (t || 'Sent you media').slice(0, 100) });
 }
 
 /** Mark everything the other person sent me as read. */

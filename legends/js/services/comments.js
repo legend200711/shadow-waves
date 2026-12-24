@@ -30,10 +30,10 @@ export async function addComment(post, text, replyTo = null) {
   });
   b.update(doc(db, COL.posts, post.id), { comments: increment(1) });
   await b.commit();
-  notify(post.creatorId, 'comment', { postId: post.id, text: t.slice(0, 120), thumb: post.thumbnailUrl || '' });
+  notify(post.creatorId, 'comment', { postId: post.id, commentId: ref.id, text: t.slice(0, 120), thumb: post.thumbnailUrl || '' });
   for (const m of mentions) {
     const u = await getUserByUsername(m).catch(() => null);
-    if (u && u.uid !== post.creatorId) notify(u.uid, 'mention', { postId: post.id, text: t.slice(0, 120) });
+    if (u && u.uid !== post.creatorId) notify(u.uid, 'mention', { postId: post.id, commentId: ref.id, text: t.slice(0, 120) });
   }
 }
 

@@ -9,6 +9,7 @@ import { actionSheet, confirmSheet } from '../ui/sheet.js';
 import { timeAgo } from '../core/format.js';
 import { giftById } from '../services/gifts.js';
 import { errMsg, toast } from '../ui/toast.js';
+import { pushCard } from '../ui/push-ui.js';
 
 const TYPES = {
   flame:          { ico: 'flame', cls: 'flame', text: n => 'ignited a Flame of Shadows on your post', go: n => `/post/${n.postId}`, cat: 'flames' },
@@ -26,7 +27,7 @@ const TYPES = {
     go: n => n.postId ? `/post/${n.postId}` : n.test ? (n.hostUid ? `/live/${n.hostUid}` : `/legend/${n.fromUid}`) : '/insights?tab=gifts', cat: 'gifts' },
   // A Legend made me a moderator of their live (written by the Worker, legends/worker/live-mod-api.js).
   live_mod:       { ico: 'shield', cls: 'live', text: n => `made you a ${n.lead ? 'lead moderator' : 'moderator'} ${n.saved ? 'of their lives' : 'of their live'}`, go: n => `/live/${n.hostUid || n.fromUid}`, cat: 'live' },
-  live:           { ico: 'live', cls: 'live', text: () => 'is live now', go: n => `/live/${n.fromUid}`, cat: 'live' },
+  live:           { ico: 'live', cls: 'live', text: n => n.title ? `went live: “${n.title}”` : 'went live', go: n => `/live/${n.fromUid}`, cat: 'live' },
   // THE DAILY FLAME: my own level-up with a creator (shown under the creator), and milestones in my community.
   df_level:       { ico: 'flame', cls: 'flame', who: n => ({ name: n.creatorName, avatar: n.creatorAvatar }), text: n => `· you reached Daily Flame Level ${n.level} (${n.tier || 'Daily Flame'})`, go: n => `/legend/${n.creatorId}`, cat: 'live' },
   df_milestone:   { ico: 'flame', cls: 'flame', text: n => `reached Daily Flame Level ${n.level} (${n.tier || 'Daily Flame'}) in your community`, go: () => '/insights?tab=dailyflame', cat: 'live' },
@@ -57,10 +58,11 @@ export function render(root) {
   const uid = store.get().user.uid;
   let filter = 'all', items = [];
   const chips = h('div.chips', { style: { margin: '4px 0 10px' } });
-  const list = h('div', loader());
+  const list = h('div', loader()), phone = h('div');
+  const stopCard = pushCard(phone); // while this phone or computer doesn't get them
   root.append(h('div.page',
     pageHeader('Notifications', { back: true, actions: [h('button.icon-btn.solid', { 'aria-label': 'Manage notifications', 'data-notif-menu': '1', onclick: menu }, raw(icon('more', 20)))] }),
-    chips, list));
+    phone, chips, list));
   const unsub = watchNotifications(uid, (n, err) => {
     if (err) return mount(list, empty({ icon: 'shield', title: 'Couldn\'t load notifications', text: errMsg(err) }));
     items = n; paint();
@@ -84,9 +86,10 @@ export function render(root) {
   }
   function menu() {
     actionSheet('Notifications', [
+      { label: 'Notification settings', icon: 'settings', onClick: () => navigate('/settings?show=notifications') },
       { label: 'Mark all as read', icon: 'check', onClick: () => markAllRead(uid).then(() => toast('All caught up.')).catch(e => toast(errMsg(e), { type: 'error' })) },
       { label: 'Clear all notifications', icon: 'trash', danger: true, onClick: async () => { if (await confirmSheet({ title: 'Clear all?', message: 'This permanently removes every notification.', confirm: 'Clear', danger: true })) clearAll(uid).catch(e => toast(errMsg(e), { type: 'error' })); } },
     ]);
   }
-  return () => unsub();
+  return () => { unsub(); stopCard(); };
 }

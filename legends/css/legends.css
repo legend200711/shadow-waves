@@ -1664,3 +1664,23 @@ html[data-motion="low"] .duel-record .dr-chip, html[data-motion="low"] .duel-rec
   .room:not(.room-tall) > .room-tools:not(:empty) { display: grid; grid-auto-flow: column; grid-template-rows: repeat(4, auto); justify-items: center; gap: 8px; }
   .room-wide .layout-tray { right: 118px; }
 }
+
+/* ════════ NOTIFICATIONS ON PHONES AND COMPUTERS (ui/push-ui.js, ui/notice-banner.js) ════════ */
+#setNotifications { scroll-margin-top: calc(var(--top-h) + var(--safe-t) + 14px); } /* free of the top bar */
+.push-offer .row { margin-top: 10px; }
+.push-offer { padding-bottom: 12px; }
+[data-push-settings] .set-row > .switch input:disabled + span { opacity: .55; cursor: default; }
+.push-steps { list-style: none; margin: 14px 0; padding: 0; display: grid; gap: 10px; }
+.push-steps li { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: rgba(10, 22, 46, .6); border: 1px solid var(--line); line-height: 1.45; }
+.push-steps svg { flex: none; margin-top: 1px; color: var(--electric); }
+.sheet .push-steps + .tiny { margin-bottom: 14px; }
+/* A new notice while LEGENDS is open: a few seconds at the top, a tap opens it. */
+.nban { position: fixed; z-index: 990; top: calc(var(--safe-t) + 8px); left: 50%; width: min(94vw, 440px); display: flex; align-items: center; gap: 4px; padding: 8px 6px 8px 10px; border-radius: 16px;
+  background: rgba(9, 20, 42, .97); border: 1px solid var(--line-hi); box-shadow: var(--shadow), var(--glow-sm); opacity: 0; transform: translate(-50%, -16px); transition: opacity .25s, transform .25s var(--ease); touch-action: none; }
+.nban.in { opacity: 1; transform: translate(-50%, 0); }
+.nban-go { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.nban-t { min-width: 0; font-size: 13.5px; line-height: 1.35; }
+.nban-t b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nban-t span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--text-2); overflow-wrap: anywhere; }
+.nban-ico { flex: none; width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; background: rgba(79, 180, 255, .15); color: var(--electric); }
+@media (min-width: 960px) { .nban { left: auto; right: 20px; top: calc(var(--top-h) + 14px); transform: translateY(-16px); } .nban.in { transform: none; } }

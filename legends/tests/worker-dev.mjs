@@ -7,6 +7,10 @@
  * GET /__test/r2 lists the bucket (objects and unfinished uploads), for tests.
  * POST /__test/fresh-isolate loads the Worker again, as a new isolate: nothing kept in memory
  * (rate-limit counters, key caches) carries over from the last test suite. resetEmulators() calls it.
+ * ?pause=100: a message to a phone waits this long to see whether it is read (500 ms otherwise).
+ * GET /__test/after waits until everything the Worker does after its answers (waitUntil) is finished,
+ * then returns what it logged about notifications and how many requests it made for each call, all
+ * told: on Cloudflare's free plan a Worker may make 50.
  * Testing only — never used in production.
  */
 import http from 'node:http';
@@ -14,6 +18,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createMemoryBucket } from './r2-memory.mjs';
 
 // esbuild comes from TOOLS_DIR (the test tooling folder) when it isn't installed in the repo.
@@ -34,10 +39,16 @@ const env = {
   LIVEKIT_API_KEY: process.env.LIVEKIT_API_KEY || 'devkey',
   LIVEKIT_API_SECRET: process.env.LIVEKIT_API_SECRET || 'secret',
   LIVEKIT_URL: process.env.LIVEKIT_URL || 'ws://127.0.0.1:7880',
+  PUSH_PAUSE_MS: '500',
 };
+const counting = new AsyncLocalStorage(), realFetch = globalThis.fetch, realLog = console.log;
+globalThis.fetch = (...a) => { const c = counting.getStore(); if (c) c.n++; return realFetch(...a); };
+let after = new Set(), calls = [], pushLog = [];
+console.log = (...a) => { if (a[0] === '[push]') pushLog.push(a.slice(1).join(' ')); else realLog(...a); };
 const port = Number(process.env.PORT || 8787);
 http.createServer(async (req, res) => {
-  if (req.url === '/__test/fresh-isolate' && req.method === 'POST') {
+  if (req.url.startsWith('/__test/fresh-isolate') && req.method === 'POST') {
+    env.PUSH_PAUSE_MS = new URLSearchParams(req.url.split('?')[1]).get('pause') || '500';
     worker = (await import(`${pathToFileURL(out).href}?isolate=${++isolates}`)).default;
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ ok: true, isolate: isolates }));
@@ -48,13 +59,23 @@ http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ objects, uploads }));
   }
+  if (req.url === '/__test/after') {
+    while (after.size) await Promise.allSettled([...after]);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ log: pushLog, requests: calls.map(c => ({ path: c.path, n: c.n })) }));
+    pushLog = []; calls = [];
+    return;
+  }
   const chunks = []; for await (const c of req) chunks.push(c);
   const body = chunks.length ? Buffer.concat(chunks) : undefined;
   const request = new Request(`http://127.0.0.1:${port}${req.url}`, {
     method: req.method, headers: req.headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : body,
   });
   try {
-    const r = await worker.fetch(request, env, { waitUntil() {} });
+    const made = { path: req.url, n: 0 };
+    if (calls.push(made) > 2000) calls.shift();
+    const waitUntil = p => { after.add(p); p.finally(() => after.delete(p)); };
+    const r = await counting.run(made, () => worker.fetch(request, env, { waitUntil }));
     res.writeHead(r.status, Object.fromEntries(r.headers));
     res.end(Buffer.from(await r.arrayBuffer()));
   } catch (e) { console.error(e); res.writeHead(500); res.end(String(e)); }
