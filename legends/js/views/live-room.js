@@ -494,8 +494,10 @@ export async function render(root, { params }) {
       // A live with one camera keeps its full-screen picture and its button column.
       wrap.classList.toggle('room-wide', fit && wide); wrap.classList.toggle('room-tall', fit && !wide);
       if (!fit) {
-        for (const k of ['--chat-max', '--chat-w', '--chat-bottom', '--chat-room', '--below-top', '--below-h', '--tools-h', '--bar-h', '--dock-h']) wrap.style.removeProperty(k);
+        for (const k of ['--chat-max', '--chat-w', '--chat-bottom', '--chat-room', '--below-top', '--below-h', '--tools-h', '--bar-h', '--dock-h', '--panel-l']) wrap.style.removeProperty(k);
         wrap.style.setProperty('--tray-h', '0px'); wrap.classList.remove('room-below-ok');
+        // Battle results still open (the last guest has left): beside the button column.
+        wrap.style.setProperty('--panel-r', `${tools.childElementCount ? Math.round(R.right - tools.getBoundingClientRect().left) + 8 : 12}px`);
         return mod.place(); // the pinned message goes where the chat went
       }
       // Upright screens: the buttons are a row just above the bottom bar, off the cameras. A short
@@ -519,9 +521,10 @@ export async function render(root, { params }) {
         reserve: { top: [topBar, sbHud, duelHud], bottom: [bar, !wide && toolsOn ? tools : null, trayOn ? layoutTray : null, dockOn ? lobbyDock : null], right: [tools], chat: true },
       });
       if (!L) return mod.place();
-      // The picker's drawings are made for this screen's real free area.
+      // The picker's drawings are made for this screen's real free area (while there is one: on a small
+      // phone lying down the open picker and a long score bar can take all of it).
       const k = `${Math.round(L.box.w)}x${Math.round(L.box.h)}:${L.aspect}`;
-      if (lastBox?.k !== k) { lastBox = { k, box: L.box, aspect: L.aspect }; if (trayOn) { trayKey = ''; paintTray(); } }
+      if (lastBox?.k !== k && L.box.w > 60 && L.box.h > 60) { lastBox = { k, box: L.box, aspect: L.aspect }; if (trayOn) { trayKey = ''; paintTray(); } }
       // Upright: the chat fills the space between the stage and the buttons. Wide: its own column.
       wrap.style.setProperty('--chat-max', wide ? '62%' : `${Math.max(56, Math.round(R.height - chatBottom - L.freeTop - 8))}px`);
       if (L.chatW) wrap.style.setProperty('--chat-w', `${L.chatW}px`); else wrap.style.removeProperty('--chat-w');

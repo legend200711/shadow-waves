@@ -122,6 +122,12 @@ async function adminSet(docPath, data) {
   const r = await fetch(`${FS}/${docPath}`, { method: 'PATCH', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: toFs(data).mapValue.fields }) });
   if (!r.ok) throw new Error(await r.text());
 }
+/** Writes these fields and leaves the rest of the document as it is. */
+async function adminPatch(docPath, data) {
+  const mask = Object.keys(data).map(k => `updateMask.fieldPaths=${encodeURIComponent(k)}`).join('&');
+  const r = await fetch(`${FS}/${docPath}?${mask}`, { method: 'PATCH', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: toFs(data).mapValue.fields }) });
+  if (!r.ok) throw new Error(await r.text());
+}
 async function adminGet(docPath) {
   const r = await fetch(`${FS}/${docPath}`, { headers: { Authorization: 'Bearer owner' } });
   if (!r.ok) return null;
@@ -145,4 +151,4 @@ async function resetEmulators() {
 }
 async function uidOf(page) { return page.evaluate(async () => (await import('/legends/js/core/store.js')).store.get().user?.uid); }
 
-module.exports = { launch, newUser, appUrl, register, registerWithUid, login, go, adminSet, adminGet, adminList, adminDelete, resetEmulators, uidOf, APP_URL };
+module.exports = { launch, newUser, appUrl, register, registerWithUid, login, go, adminSet, adminPatch, adminGet, adminList, adminDelete, resetEmulators, uidOf, APP_URL };
