@@ -317,7 +317,7 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
       h('div.w-crown', raw(icon('crown', 38))),
       h('h2', draw ? 'DRAW' : 'WINNER'),
       h('div.col.gap-sm', { style: { alignItems: 'center' } },
-        h('div.row.gap-sm', winners.map(u => avatar(person(u), winners.length > 1 ? 'md' : 'lg', { ring: true }))),
+        h('div.row.gap-sm', winners.map(u => avatar(person(u), winners.length > 3 ? 'sm' : winners.length > 1 ? 'md' : 'lg', { ring: true }))),
         h('b', { 'data-winner-names': '1' }, draw ? `${winners.map(u => person(u).displayName).join(' & ')} share the top` : person(winners[0]).displayName)),
       board,
       isHost ? h('div.sb-next.gb-next', { 'data-post-battle': '1' },

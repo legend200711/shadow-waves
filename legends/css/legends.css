@@ -629,13 +629,29 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .flame-float { position: absolute; z-index: 7; right: 18px; bottom: calc(80px + var(--safe-b)); width: 34px; height: 34px; color: var(--cyan); pointer-events: none; filter: drop-shadow(0 0 8px var(--electric)); animation: floatUp 2s ease-out forwards; }
 @keyframes floatUp { 0% { transform: translate(0,0) scale(.6); opacity: 0; } 15% { opacity: 1; transform: translate(0,-20px) scale(1.1); } 100% { transform: translate(var(--dx, -20px), -260px) scale(.7); opacity: 0; } }
 .room-ended { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; background: rgba(2,4,10,.92); text-align: center; padding: 20px; }
-.audio-unlock { position: absolute; z-index: 8; top: 50%; left: 50%; transform: translate(-50%, -50%); }
+/* What asks for an answer or a tap stands above the battle results (.sb-results, 16). */
+.audio-unlock { position: absolute; z-index: 17; top: 50%; left: 50%; transform: translate(-50%, -50%); }
 .live-setup { position: fixed; inset: 0; z-index: 60; background: #000; }
 @media (min-width: 960px) { .live-setup { left: 92px; } }
 .live-setup video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
 .live-setup .ls-panel { position: absolute; left: 0; right: 0; bottom: 0; padding: 20px 16px calc(20px + var(--safe-b)); background: linear-gradient(0deg, rgba(2,4,10,.95) 60%, transparent); }
 .live-setup .ls-panel > div { max-width: 520px; margin: 0 auto; }
-.invite-banner { position: absolute; z-index: 9; left: 50%; top: calc(var(--safe-t) + 64px); transform: translateX(-50%); width: min(92%, 420px); padding: 14px; border-radius: var(--r-lg); background: rgba(10,22,46,.95); border: 1px solid var(--electric); box-shadow: var(--glow), var(--shadow); animation: pop .3s var(--ease); }
+/* A phone lying down: the title stays on the screen (the replay and the moderators side by side). */
+@media (max-height: 480px) and (min-width: 560px) {
+  .live-setup .ls-panel { padding: 10px 60px calc(12px + var(--safe-b)); }
+  .live-setup .ls-panel > div { display: grid; grid-template-columns: 5fr 4fr; column-gap: 10px; max-width: 680px; }
+  .live-setup .ls-panel > div > * { grid-column: 1 / -1; min-width: 0; }
+  .live-setup .ls-panel > div > .ls-record { grid-column: auto; margin: 0; padding: 8px 12px; }
+  .live-setup .ls-panel h2 { display: none; }
+}
+@media (max-height: 340px) and (min-width: 560px) { /* the smallest phones lying down */
+  .live-setup .chips.wrap { flex-wrap: nowrap; }
+  .live-setup .ls-record .tiny { display: none !important; } /* its own style says block */
+  .live-setup [data-live-hint] { margin-inline: -50px; }
+}
+/* Messages stand under the header here: at the bottom they would lie over the Go Live button. */
+body:has(.live-setup) .toasts { top: calc(var(--safe-t) + 62px); bottom: auto; }
+.invite-banner { position: absolute; z-index: 18; left: 50%; top: calc(var(--safe-t) + 64px); transform: translateX(-50%); width: min(92%, 420px); padding: 14px; border-radius: var(--r-lg); background: rgba(10,22,46,.95); border: 1px solid var(--electric); box-shadow: var(--glow), var(--shadow); animation: pop .3s var(--ease); }
 
 /* ── Battles ── */
 .battle-hud { position: absolute; z-index: 5; top: calc(var(--head-b, calc(var(--safe-t) + 56px)) + 2px); left: 8px; right: 8px; }
@@ -812,13 +828,21 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .tile-live.duel-side { box-shadow: inset 0 0 0 2px var(--team), 0 0 14px color-mix(in srgb, var(--team) 40%, transparent); }
 .battle-meta .vs { font-family: var(--font-display); font-weight: 900; font-size: 13px; letter-spacing: .06em; padding: 2px 8px; border-radius: 8px; color: #fff; background: linear-gradient(135deg, var(--side-a), var(--side-b)); box-shadow: 0 0 14px rgba(122,107,255,.55); }
 .sb-overlay { display: contents; }
-.sb-results { position: absolute; z-index: 16; left: var(--panel-l, 12px); right: var(--panel-r, 72px); margin-inline: auto; max-width: 420px; top: 50%; translate: 0 -50%; max-height: 80%; overflow-y: auto; padding: 14px 14px; border-radius: 18px; text-align: center;
-  background: radial-gradient(circle at 50% 0, rgba(46,125,255,.28), rgba(2,6,18,.94) 70%); border: 1px solid rgba(110,170,255,.3); box-shadow: 0 20px 60px rgba(0,0,0,.6); animation: sbIn .4s var(--ease); }
+/* The results never cover the header, the live's buttons or the bottom bar (Leave stage, End live,
+   the microphone): they sit centred in the area between them, which live-room.js measures on every
+   screen, and scroll inside when there is more to read than room. */
+.sb-results { --pad: 14px; --area-top: calc(var(--head-b, calc(var(--safe-t) + 56px)) + 6px); --area-bottom: calc(var(--bar-h, calc(64px + var(--safe-b))) + var(--tools-h, 0px) + 6px);
+  position: absolute; z-index: 16; left: var(--panel-l, 12px); right: var(--panel-r, 72px); margin-inline: auto; max-width: 420px; top: calc((100% + var(--area-top) - var(--area-bottom)) / 2); translate: 0 -50%; max-height: calc(100% - var(--area-top) - var(--area-bottom)); overflow-y: auto; padding: var(--pad) var(--pad) 0; border-radius: 18px; text-align: center;
+  background: radial-gradient(circle at 50% 0, rgba(46,125,255,.3), rgba(2,6,18,0) 70%), rgba(3,8,20,.96); border: 1px solid rgba(110,170,255,.3); box-shadow: 0 20px 60px rgba(0,0,0,.6); animation: sbIn .4s var(--ease); }
+.sb-results > :last-child { padding-bottom: var(--pad); }
+.sb-results > .col > .row { flex-wrap: wrap; justify-content: center; } /* everybody shares the top: up to six pictures */
 /* Room below the cameras: the results sit there and cover nobody. */
 .room-below-ok .sb-results { top: calc(var(--below-top) + 6px); translate: none; max-height: calc(var(--below-h) - 10px); }
+/* The host's choices stay in view at the end of the card while the rest scrolls under them. */
+.sb-results > [data-post-battle] { position: sticky; bottom: 0; z-index: 2; margin: 4px calc(-1 * var(--pad)) 0; padding: 10px var(--pad) var(--pad); background: linear-gradient(rgba(3,8,20,0), rgb(3,8,20) 10px); }
 @keyframes sbIn { from { scale: .85; opacity: 0; } }
 .sb-next { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
-.sb-next .btn { min-height: 46px; justify-content: center; font-weight: 800; }
+.sb-next .btn { min-height: 46px; padding: 0 8px; justify-content: center; font-weight: 800; }
 .sb-results .w-crown { color: var(--gold); filter: drop-shadow(0 0 20px rgba(255,200,97,.8)); animation: crown 1.6s ease-in-out infinite; }
 .sb-results h2 { font-family: var(--font-display); letter-spacing: .25em; font-size: 22px; margin: 2px 0 8px; }
 .sb-final { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; text-align: left; }
@@ -870,18 +894,18 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .duel-ask > div:first-child { min-width: 0; }
 .sb-next.one { grid-template-columns: 1fr; }
 .sb-results.no-anim { animation: none; }
-/* Host vs host results: compact, so the three choices fit on a phone without scrolling, and
-   opaque, so the chat behind doesn't show through. */
-.duel-results { padding: 12px 12px; background: radial-gradient(circle at 50% 0, rgba(46,125,255,.3), rgba(2,6,18,0) 70%), rgba(3,8,20,.96); }
+/* Host vs host results: compact, so the three choices fit on a phone without scrolling. */
+.duel-results { --pad: 12px; }
 .duel-results .dr-head { display: flex; align-items: center; justify-content: center; gap: 8px; }
 .duel-results .dr-head h2 { margin: 0; font-size: 19px; }
 .duel-results .dr-winner { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 6px; }
 .duel-results .dr-winner b { font-size: 16px; }
 .duel-results .duel-final { margin-top: 8px; }
-.duel-results .duel-again { margin-top: 10px; }
-.duel-results .duel-ask { margin-top: 10px; }
+.duel-results > [data-post-battle] { margin-top: 0; }
+.duel-results [data-post-battle] > :first-child { margin-top: 0; }
 .battle-meta [hidden] { display: none; }
 .duel-results .sb-next { margin-top: 10px; }
+@media (max-width: 359px) { .duel-results .sb-next { gap: 8px; } .duel-results .sb-next .btn { padding: 0 4px; font-size: 13px; } }
 /* A gift to a battling host pops on their box (gifts never change the score). */
 .gift-pop { position: absolute; z-index: 6; left: 50%; top: 20%; translate: -50% 0; max-width: 88%; display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 99px; font-size: 12px; font-weight: 800; color: #ffe1a0; background: rgba(0,0,0,.62); border: 1px solid rgba(255,200,97,.65); pointer-events: none; animation: giftPop 2.6s ease-out forwards; }
 .gift-pop svg { flex-shrink: 0; color: var(--gold); }
@@ -981,7 +1005,54 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .sb-next.gb-next { grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
 .sb-next.gb-next .btn { min-height: 44px; padding: 0 8px; font-size: 13px; }
 .gb-next-note { grid-column: 1 / -1; text-align: center; }
-@media (max-width: 380px) { .sb-next.gb-next { grid-template-columns: 1fr 1fr; } .sb-next.gb-next [data-rematch] { grid-column: 1 / -1; } }
+@media (max-width: 430px) { .sb-next.gb-next .btn { padding: 0 4px; gap: 5px; font-size: 12px; } }
+@media (max-width: 380px) { .sb-next.gb-next { grid-template-columns: 1fr 1fr; } .sb-next.gb-next .btn { font-size: 13px; } .sb-next.gb-next [data-rematch] { grid-column: 1 / -1; } }
+/* ... and with one camera left, when the card stands beside the button column. */
+@media (max-width: 460px) { .room:not(.room-tall, .room-wide) .sb-next.gb-next { grid-template-columns: 1fr 1fr; } .room:not(.room-tall, .room-wide) .sb-next.gb-next [data-rematch] { grid-column: 1 / -1; } }
+/* Battle results on a short screen (a phone lying down): a lower card that still tells who won at a
+   glance. The winner stands beside the title, the rematch's length beside its button. */
+@media (max-height: 480px) {
+  .sb-results { --pad: 10px; display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; justify-content: center; column-gap: 14px; }
+  .sb-results > * { flex: 0 0 100%; min-width: 0; }
+  .sb-results > :is(h2, .dr-head, .col, .dr-winner) { flex: 0 1 auto; margin: 0; }
+  .sb-results > .w-crown { display: none; }
+  .sb-results h2, .duel-results .dr-head h2 { font-size: 15px; }
+  .sb-results > .col { flex-flow: row wrap; justify-content: center; }
+  .sb-results > .col > .row { flex-wrap: nowrap; flex-shrink: 0; }
+  .sb-results > .col > .row:has(> :nth-child(2)) + b { flex: 1 1 140px; } /* a team's names beside their pictures ... */
+  .sb-results > .col > .row:has(> :nth-child(4)) + b { flex-basis: 100%; } /* ... four and more: under them */
+  .sb-results > :is(.col, .dr-winner) .av { --s: 34px; }
+  .sb-results > [data-post-battle] { flex-basis: calc(100% + 2 * var(--pad)); padding-top: 8px; }
+  .sb-final { margin-top: 8px; }
+  .sb-next, .duel-results .sb-next { gap: 8px; margin-top: 8px; }
+  .sb-next .btn, .duel-again .btn, .sb-next.gb-next .btn { min-height: 40px; }
+  .duel-again { flex-direction: row; align-items: center; }
+  .duel-again .btn { flex: 1 1 45%; width: auto; padding: 0 8px; }
+  .duel-again .seg { flex: 1 1 55%; }
+  .duel-again .seg button { height: 30px; padding: 0 2px; white-space: nowrap; }
+  .duel-ask { padding: 6px 10px; }
+  .gb-next-note { display: none; }
+}
+@media (max-height: 480px) and (max-width: 720px) {
+  .sb-next.gb-next { gap: 6px; }
+  .sb-next.gb-next .btn { padding: 0 2px; font-size: 12px; }
+  :is(.gb-next, .duel-again) .btn svg { display: none; }
+}
+@media (max-height: 340px) and (min-width: 481px) { /* the smallest phones lying down */
+  .sb-results > :is(.col, .dr-winner) .av { --s: 28px; }
+  .sb-results > .col > b, .duel-ask > div:first-child { font-size: 13px; }
+  .sb-next .btn, .duel-results .sb-next .btn, .duel-again .btn { padding: 0 4px; font-size: 13px; }
+  .sb-next.gb-next { grid-template-columns: auto auto auto; }
+  .sb-next.gb-next .btn { font-size: 11.5px; }
+  .duel-again .seg button { font-size: 12px; }
+  .duel-results .dr-head > :not(h2) { display: none; }
+  .duel-results .duel-final { gap: 6px; }
+  .duel-results .duel-final > * { padding: 3px 7px; letter-spacing: 0; }
+  .duel-ask { flex-wrap: wrap; justify-content: center; gap: 4px 10px; padding: 5px 10px; }
+  .duel-ask .btn { padding: 0 10px; font-size: 12px; }
+}
+/* A small phone whose keyboard makes the page shorter: the choices would fill the card, so they scroll with the rest. */
+@media (max-height: 340px) and (max-width: 480px) { .sb-results > [data-post-battle] { position: static; } }
 /* The host's setup panel in the Battle sheet. */
 .gb-setup { margin-bottom: 6px; }
 .gb-setup .gb-opt { align-items: center; margin: 8px 0; }
@@ -1480,7 +1551,7 @@ html[data-motion="low"] .duel-record .dr-chip, html[data-motion="low"] .duel-rec
 .room.is-out > :is(.stage, .room-top, .room-chat, .room-tools, .room-bar, .room-pin) { visibility: hidden; }
 
 /* What the moderators tell someone, and an emergency from the team. */
-.mod-card { position: absolute; z-index: 12; left: 50%; top: calc(var(--safe-t) + 64px); transform: translateX(-50%); width: min(92%, 420px); padding: 14px; border-radius: var(--r-lg); background: rgba(10,22,46,.97); border: 1px solid rgba(255, 200, 97, .7); box-shadow: 0 0 26px rgba(255, 200, 97, .22), var(--shadow); animation: pop .3s var(--ease); display: flex; flex-direction: column; gap: 10px; }
+.mod-card { position: absolute; z-index: 19; left: 50%; top: calc(var(--safe-t) + 64px); transform: translateX(-50%); width: min(92%, 420px); padding: 14px; border-radius: var(--r-lg); background: rgba(10,22,46,.97); border: 1px solid rgba(255, 200, 97, .7); box-shadow: 0 0 26px rgba(255, 200, 97, .22), var(--shadow); animation: pop .3s var(--ease); display: flex; flex-direction: column; gap: 10px; }
 .mod-card > .row > svg { color: var(--gold); flex-shrink: 0; }
 .mod-card .mod-reason { margin-top: 5px; color: #ffe2a8; word-break: break-word; }
 .mod-card.emergency { border-color: var(--danger); box-shadow: 0 0 30px rgba(255, 79, 110, .4), var(--shadow); }

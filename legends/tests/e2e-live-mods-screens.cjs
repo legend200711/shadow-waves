@@ -179,6 +179,7 @@ const liveProblems = () => {
     await K.shot(vic, `134-mods-${width}x${height}-viewer`);
     // Before going live: the row on the Go Live page, and the window behind it
     await H.go(dana.page, '/home'); await H.go(dana.page, '/go-live'); await dana.page.waitForSelector('[data-mod-team]'); await wait(300);
+    await until(() => dana.page.evaluate(() => document.querySelector('[data-start-live]').style.pointerEvents !== 'none'), 3000); // it takes taps a moment after the page opens
     const row = await dana.page.evaluate(() => {
       const e = document.querySelector('[data-mod-team]'), start = document.querySelector('[data-start-live]'), out = [], R = x => x.getBoundingClientRect();
       if (document.documentElement.scrollWidth > innerWidth) out.push('the page scrolls sideways');

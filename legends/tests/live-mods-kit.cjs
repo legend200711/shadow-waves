@@ -49,7 +49,6 @@ async function kit() {
   async function startLive(host, title, { record = false } = {}) {
     await H.go(host.page, '/go-live');
     await host.page.fill('#liveTitle', title);
-    await until(() => host.page.evaluate(() => !!document.querySelector('.live-setup video')?.srcObject), 20000); // the button works once the preview is on
     if (!record) await host.page.evaluate(() => { const sw = document.querySelector('[data-record-row] input'); if (sw?.checked) sw.click(); });
     await host.page.click('[data-start-live]');
     await host.page.waitForFunction(uid => location.hash === `#/live/${uid}`, host.uid, { timeout: 20000 });
