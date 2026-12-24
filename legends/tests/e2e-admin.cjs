@@ -421,7 +421,7 @@ const noSideScroll = page => page.evaluate(() => document.documentElement.scroll
   let wide = true;
   for (const [label, w, hgt] of sizes) {
     await owner.page.setViewportSize({ width: w, height: hgt });
-    for (const s of ['overview', 'users', 'wallets', 'gifts', 'live', 'battles', 'moderation', 'notifications', 'analytics', 'settings', 'audit', 'security']) {
+    for (const s of ['overview', 'users', 'wallets', 'revenue', 'gifts', 'live', 'battles', 'moderation', 'notifications', 'analytics', 'settings', 'audit', 'security']) {
       await H.go(owner.page, `/admin/${s}`);
       await owner.page.waitForSelector(`[data-admin-section="${s}"]`, { timeout: 15000 });
       await owner.page.waitForFunction(() => !document.querySelector('[data-admin-section] .adm-loading'), null, { timeout: 15000 }).catch(() => {});

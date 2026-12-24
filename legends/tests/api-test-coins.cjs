@@ -156,7 +156,7 @@ const nextTx = () => `tc-${String(++txN).padStart(6, '0')}-${Math.random().toStr
   ok(r.status === 200 && r.body.test === false && r.body.balance === 400 && r.body.txId.startsWith(`lg_${V.uid}_`), `a normal viewer's gift is paid (${JSON.stringify(r.body)})`);
   ok((await adminGet(`wallets/${V.uid}`)).shadowCoins === 400, 'their wallet is debited 100');
   const earn = await adminGet(`creatorEarnings/${H.uid}`);
-  ok(!!earn && earn.lifetimeCoins === 90 && earn.availableCoins === 90 && earn.platformCoins === 10, 'the host earns 90 coins (90%) from the paid gift only');
+  ok(!!earn && earn.lifetimeCoins === 80 && earn.availableCoins === 80 && earn.platformCoins === 20, 'the host earns 80 coins (80%) from the paid gift only');
   ok((await adminGet(`users/${H.uid}`)).giftCoinsReceived === 100, 'giftCoinsReceived counts the paid gift only');
   const real = await adminList('giftTransactions');
   ok(real.length === 1 && real[0].senderId === V.uid && real[0].coinAmount === 100 && real[0].status === 'completed', 'exactly one real gift transaction: the paid one');

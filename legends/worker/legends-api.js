@@ -3,6 +3,7 @@
  *
  *   POST /livekit-token        { idToken, roomName, canPublish }   → { token, url }
  *   POST /legends/gift         { idToken, giftId, recipientUid, context, clientTxId } → { ok, txId, balance }
+ *   POST /legends/earnings     { idToken } → my earnings: personal gifts, guest boxes, commissions (revenue-api.js)
  *   POST /legends/live/moderate{ idToken, action: 'mute'|'remove', targetUid } → { ok }
  *   POST /legends/live/mod/*   the live's moderators: team, actions, private channel, shutdown (live-mod-api.js)
  *   POST /legends/upload       multipart { file, folder, idToken } → { url, key }   (images → R2)
@@ -16,7 +17,8 @@
  *     host of `legends_{uid}` or to a guest seated in liveRooms/{host}.seats (read
  *     through Firestore REST *as the caller*, so security rules still apply).
  *   • Gifts run as one Firestore transaction with the Wave service account:
- *     price re-read from the catalog, wallet debited, creator credited, immutable
+ *     price re-read from the catalog, wallet debited, the coins shared between the recipient,
+ *     the host of a guest box and LEGENDS (shared/revenue.js, revenue-api.js), immutable
  *     transaction recorded, post/room counters updated. Idempotent per
  *     (sender, clientTxId). A gift never changes a battle's score: battle points come
  *     only from viewers' taps (written by the app, bounded by the security rules).
@@ -35,7 +37,8 @@
  * talk to the Firestore emulator and accept the Auth emulator's unsigned tokens.
  * Never set LEGENDS_EMULATOR on a deployed Worker.
  */
-import { GIFTS, CREATOR_PCT } from '../shared/gift-catalog.js';
+import { GIFTS } from '../shared/gift-catalog.js';
+import { giftWrites } from './revenue-api.js';
 import { handleMedia, checkMediaAccess as mediaAccess, isProtectedMediaKey } from './media-api.js';
 import { handleAdmin, handleMemberEndpoints } from './admin-api.js';
 import { handleLiveMod } from './live-mod-api.js';
@@ -283,16 +286,22 @@ async function handleGift(request, env, c) {
     sender: `users/${uid}`, recipient: `users/${recipientUid}`,
     blockA: `waveBlocks/${recipientUid}_${uid}`, blockB: `waveBlocks/${uid}_${recipientUid}`,
     settings: 'platformSettings/gifts',
+    earnR: `creatorEarnings/${recipientUid}`,
     ent: `testEntitlements/${uid}`, testTx: `testGiftTransactions/${uid}/gifts/${testTxId}`,
   };
   if (context.type === 'post') paths.post = `videos/${context.id}`;
   if (context.type === 'live' || context.type === 'battle') paths.room = `liveRooms/${context.id}`;
+  // The live's host: earns 20% of a gift to a guest's box.
+  if (paths.room && recipientUid !== context.id) paths.earnH = `creatorEarnings/${context.id}`;
   if (context.type === 'battle') paths.battle = `battles/${context.battleId}`;
   // A battle gift to the other side's host counts in that host's live stats.
   if (context.type === 'battle' && recipientUid !== context.id) paths.recipientRoom = `liveRooms/${recipientUid}`;
 
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const { transaction } = await fs(env, c, 'POST', `${root}:beginTransaction`, {}, bearer);
+  let retryOf = null; // the attempt that collided: Firestore gives its successor priority
+  for (let attempt = 0; attempt < 8; attempt++) {
+    if (attempt) await new Promise(r => setTimeout(r, Math.min(1500, 60 * 2 ** attempt) * Math.random())); // many gifts at once: don't collide again
+    const { transaction } = await fs(env, c, 'POST', `${root}:beginTransaction`, retryOf ? { options: { readWrite: { retryTransaction: retryOf } } } : {}, bearer);
+    retryOf = transaction;
     const got = await fs(env, c, 'POST', `${root}:batchGet`, { documents: Object.values(paths).map(p => `${root}/${p}`), transaction }, bearer);
     const byName = new Map(got.filter(x => x.found).map(x => [x.found.name, decFields(x.found.fields)]));
     const D = Object.fromEntries(Object.entries(paths).map(([k, p]) => [k, byName.get(`${root}/${p}`) || null]));
@@ -309,7 +318,7 @@ async function handleGift(request, env, c) {
     const base = builtIn ? { ...builtIn, name: catName || builtIn.name } : { id: giftId, name: catName || giftId, coins: Math.floor(D.cat.coins), tier: D.cat.tier || 1 };
     // A suspended or banned Legend can't send gifts (the Admin Control Center sets users/{uid}.moderation).
     if (restrictionOf(D.sender).blocked) return fail(403, 'account_restricted');
-    const price = typeof D.cat?.coins === 'number' && D.cat.coins > 0 ? Math.floor(D.cat.coins) : base.coins;
+    const price = typeof D.cat?.coins === 'number' && D.cat.coins > 0 ? Math.max(1, Math.floor(D.cat.coins)) : base.coins;
     if (!D.recipient) return fail(404, 'recipient_not_found');
     if (D.blockA || D.blockB) return fail(403, 'blocked');
     if (isBlocked(D.room, uid)) return fail(403, 'blocked'); // from this live, by its host or their moderators (live-mod-api.js)
@@ -367,15 +376,30 @@ async function handleGift(request, env, c) {
         note: 'TEST gift: no coins were spent and the recipient received no coins or earnings.',
       }, { mustNotExist: true, serverTime: ['createdAt'] }));
     } else {
-      const creatorCoins = Math.floor(price * CREATOR_PCT / 100), platformCoins = price - creatorCoins;
+      // Which box the gift went to decides the split, from the live as read in this transaction: the
+      // host's own (also each host of a duel, whose box is their own live), a guest's, or none (post, profile).
+      const duel = context.type === 'battle' && !stage;
+      const roomId = duel ? recipientUid : context.id, room = duel && recipientUid !== context.id ? D.recipientRoom : D.room;
+      const hostUid = duel ? recipientUid : isLive ? room.hostId || context.id : null;
+      const box = !isLive ? 'direct' : recipientUid === hostUid ? 'host' : 'guest';
+      let earnH = D.earnH;
+      if (box === 'guest' && hostUid !== context.id) { // an older room kept under another id
+        const path = `${root}/creatorEarnings/${hostUid}`;
+        const x = (await fs(env, c, 'POST', `${root}:batchGet`, { documents: [path], transaction }, bearer)).find(y => y.found);
+        earnH = x ? decFields(x.found.fields) : null;
+      }
+      const share = giftWrites((path, data, opts) => setDoc(env, c, path, data, opts), {
+        txId, box, price, uid, senderName, recipientUid, recipientName, hostUid, hostName: box === 'host' ? recipientName : room?.hostName || '',
+        roomId, liveTitle: room?.title || '', liveStartedAt: room?.startedAt || null, slot: room?.seats?.[recipientUid]?.slot,
+        giftId, giftName: base.name, battleId: context.battleId || null,
+      }, D.earnR, earnH);
       newBalance = balance - price;
       writes.push(
         setDoc(env, c, paths.wallet, { uid, shadowCoins: newBalance }, { merge: true, inc: { totalSpent: price }, serverTime: ['lastGiftAt'] }),
-        setDoc(env, c, `creatorEarnings/${recipientUid}`, { uid: recipientUid }, { merge: true,
-          inc: { pendingCoins: creatorCoins, availableCoins: creatorCoins, lifetimeCoins: creatorCoins, platformCoins }, serverTime: ['lastGiftAt'] }),
+        ...share.writes,
         setDoc(env, c, paths.tx, {
           txId, senderId: uid, senderName, senderAvatar, recipientId: recipientUid, creatorId: recipientUid, recipientName,
-          giftId, giftName: base.name, coinAmount: price, creatorCoins, platformCoins, creatorPct: CREATOR_PCT, platformPct: 100 - CREATOR_PCT,
+          giftId, giftName: base.name, coinAmount: price, ...share.tx,
           contentType: context.type, contentId: context.id, postId: context.type === 'post' ? context.id : null,
           battleId: context.battleId || null, side, isLive,
           source: 'legends', status: 'completed',
@@ -495,7 +519,7 @@ async function handleIce(request, env, c) {
 const MEDIA_HELPERS = { json, verify, getAsUser, fs, dbRoot, apiBase, decFields, isEmu };
 /* ═══════════════ Admin Control Center (admin-api.js) ═══════════════ */
 const ADMIN_HELPERS = { json, verify, fs, dbRoot, apiBase, enc, encFields, decFields, isEmu, serviceToken, serviceTokenFor, pushNotices, pushBroadcast };
-const MEMBER_PATHS = new Set(['/legends/ping', '/legends/account/status', '/legends/appeal', '/legends/announcement/seen']);
+const MEMBER_PATHS = new Set(['/legends/ping', '/legends/account/status', '/legends/appeal', '/legends/announcement/seen', '/legends/earnings']);
 export { isProtectedMediaKey };
 /** For wave-worker.js's GET route: null when legends/replays|clips/… may be served, else the refusal. */
 export const checkMediaAccess = (request, env, key, c) => mediaAccess(request, env, key, c, MEDIA_HELPERS);

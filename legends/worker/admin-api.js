@@ -23,6 +23,7 @@
  * Battles are scored by viewers' taps only: no operation here writes battle points or scores.
  */
 import { GIFTS } from '../shared/gift-catalog.js';
+import { revenueOps, myEarnings } from './revenue-api.js';
 import {
   ROLES, ASSIGNABLE_ROLES, ROLE_PERMISSIONS, RANK, permissionsFor, isGrantable, WALLET_LIMITS, restrictionOf,
 } from '../shared/admin-roles.js';
@@ -132,10 +133,10 @@ function makeDb(env, c, H, bearer) {
       return res.filter(r => r.document).map(r => fromDoc(r.document));
     },
     /** Aggregations over one collection: aggs { alias: ['count'] | ['sum', field] }. */
-    async agg(from, where, aggs, parent) {
+    async agg(from, where, aggs, parent, transaction) {
       const sq = { from: [{ collectionId: from }] };
       if (where) sq.where = where;
-      const res = await call('POST', `${parent ? `${root}/${parent}` : root}:runAggregationQuery`, { structuredAggregationQuery: {
+      const res = await call('POST', `${parent ? `${root}/${parent}` : root}:runAggregationQuery`, { ...(transaction ? { transaction } : {}), structuredAggregationQuery: {
         structuredQuery: sq,
         aggregations: Object.entries(aggs).map(([alias, [kind, field]]) => (kind === 'sum' ? { alias, sum: { field: { fieldPath: field } } } : { alias, count: {} })),
       } });
@@ -143,6 +144,11 @@ function makeDb(env, c, H, bearer) {
       return Object.fromEntries(Object.keys(aggs).map(k => [k, f[k] ? Number(f[k].integerValue ?? f[k].doubleValue ?? 0) : 0]));
     },
     count: (from, where, parent) => db.agg(from, where, { n: ['count'] }, parent).then(r => r.n),
+    /** fn(transaction) with everything it reads as of one moment. */
+    async snapshot(fn) {
+      const { transaction } = await call('POST', `${root}:beginTransaction`, { options: { readOnly: {} } });
+      try { return await fn(transaction); } finally { await call('POST', `${root}:rollback`, { transaction }).catch(() => {}); }
+    },
     async commit(writes) {
       for (const part of chunk(writes, 450)) if (part.length) await call('POST', `${root}:commit`, { writes: part });
     },
@@ -813,7 +819,7 @@ async function opRolesRemove({ A, db, body, f }) {
 /* ═══════════════ Coins and wallets ═══════════════ */
 const txRow = x => ({
   id: x._id, at: x.createdAt || null, senderId: x.senderId, senderName: x.senderName || '', recipientId: x.recipientId, recipientName: x.recipientName || '',
-  giftId: x.giftId, giftName: x.giftName, coins: num(x.coinAmount), creatorCoins: num(x.creatorCoins), platformCoins: num(x.platformCoins),
+  giftId: x.giftId, giftName: x.giftName, coins: num(x.coinAmount), creatorCoins: num(x.creatorCoins), platformCoins: num(x.platformCoins), hostCoins: num(x.hostCoins), box: x.box || null,
   context: x.contentType, contextId: x.contentId, battleId: x.battleId || null, side: x.side || null, status: x.status || 'completed',
 });
 const adjRow = x => ({ id: x._id, uid: x.uid, name: x.name || '', username: x.username || '', type: x.type, amount: num(x.amount), before: x.before ?? null, after: x.after ?? null, reason: x.reason, userMessage: x.userMessage || '', status: x.status, by: x.by, byName: x.byName || '', byRole: x.byRole || '', at: x.createdAt || null, decidedBy: x.decidedByName || null, decidedAt: x.decidedAt || null, decisionNote: x.decisionNote || '' });
@@ -1510,6 +1516,8 @@ const OPS = {
   'wallets/adjust':         { fn: opWalletAdjust, perm: 'wallets.view' }, // + wallets.promo / wallets.correct, checked inside
   'wallets/pending':        { fn: opWalletPending, perm: 'wallets.view' },
   'wallets/decide':         { fn: opWalletDecide, perm: 'wallets.approve' },
+  // Creator revenue sharing: totals, per-live breakdowns, refunds and chargebacks (revenue-api.js)
+  ...revenueOps({ fail, needId, needReason, confirmWord, rateWrite, audit, notice, WALLET_LIMITS }),
   'gifts/list':             { fn: opGiftsList, perm: 'gifts.manage' },
   'gifts/save':             { fn: opGiftSave, perm: 'gifts.manage' },
   'gifts/delete':           { fn: opGiftDelete, perm: 'gifts.manage' },
@@ -1681,9 +1689,17 @@ async function handleSeen(request, env, c, H, db) {
   return H.json(c, 200, { ok: true });
 }
 /** /legends/ping, /legends/account/status, /legends/appeal, /legends/announcement/seen (null when not one of them). */
+/** My creator and guest earnings (revenue-api.js). */
+async function handleEarnings(request, env, c, H, db, f) {
+  const body = await request.json().catch(() => null) || {};
+  const claims = await H.verify(env, c, body.idToken);
+  if (!claims) return H.json(c, 401, { error: 'unauthenticated' });
+  memRate(claims.sub, 'read');
+  return H.json(c, 200, await myEarnings({ db, f, uid: claims.sub, body, fail }));
+}
 export async function handleMemberEndpoints(request, env, c, H) {
   const path = new URL(request.url).pathname;
-  const fn = { '/legends/ping': handlePing, '/legends/account/status': handleAccountStatus, '/legends/appeal': handleAppeal, '/legends/announcement/seen': handleSeen }[path];
+  const fn = { '/legends/ping': handlePing, '/legends/account/status': handleAccountStatus, '/legends/appeal': handleAppeal, '/legends/announcement/seen': handleSeen, '/legends/earnings': handleEarnings }[path];
   if (!fn) return null;
   let bearer;
   try { bearer = await H.serviceToken(env); } catch { return H.json(c, 500, { error: 'not_configured' }); }

@@ -25,7 +25,7 @@ const post = (p, b) => fetch(W + p, { method: 'POST', headers: { 'Content-Type':
   ok((await adminGet('videos/p1')).giftCoins === 50, 'post giftCoins +50');
   ok((await adminGet(`users/${b.uid}`)).giftCoinsReceived === 50, 'recipient giftCoinsReceived +50');
   const earn = await adminGet(`creatorEarnings/${b.uid}`);
-  ok(earn && earn.lifetimeCoins === 45 && earn.platformCoins === 5, 'creator earnings 90/10');
+  ok(earn && earn.lifetimeCoins === 45 && earn.platformCoins === 5, 'a gift on a post: creator earnings 90/10');
   const txd = await adminGet(`giftTransactions/lg_${a.uid}_${tx}`);
   ok(txd && txd.coinAmount === 50 && txd.recipientName === 'Bex', 'transaction recorded');
   const notes = await adminList(`notifications/${b.uid}/items`);
@@ -65,8 +65,8 @@ const post = (p, b) => fetch(W + p, { method: 'POST', headers: { 'Content-Type':
   ok(bt.scoreB === 3 && bt.scoreA === 0, `a gift in a duel doesn't change the score (${bt.scoreA}–${bt.scoreB}, was 0–3)`);
   ok(r.body.balance === 30 && (await adminGet(`wallets/${a.uid}`)).shadowCoins === 30, `the duel gift is still paid: 25 coins (balance ${r.body.balance})`);
   const btx = await adminGet(`giftTransactions/lg_${a.uid}_test-tx-0010`);
-  ok(btx && btx.coinAmount === 25 && btx.creatorCoins === 22 && btx.battleId === 'bt1' && btx.side === 'B' && btx.recipientId === b.uid && btx.status === 'completed', 'the duel gift transaction is recorded (25 coins, 22 to the creator, battle and side kept)');
-  ok((await adminGet(`users/${b.uid}`)).giftCoinsReceived === 75 && (await adminGet(`creatorEarnings/${b.uid}`)).lifetimeCoins === 67, 'the recipient is credited as before (+25 received, +22 earnings)');
+  ok(btx && btx.coinAmount === 25 && btx.creatorCoins === 20 && btx.platformCoins === 5 && btx.box === 'host' && btx.battleId === 'bt1' && btx.side === 'B' && btx.recipientId === b.uid && btx.status === 'completed', 'the duel gift transaction is recorded (25 coins, 20 to the host, 5 to LEGENDS, battle and side kept)');
+  ok((await adminGet(`users/${b.uid}`)).giftCoinsReceived === 75 && (await adminGet(`creatorEarnings/${b.uid}`)).lifetimeCoins === 65, 'the recipient is credited (+25 received, +20 earnings: 80% of a gift to their own live)');
   ok((await adminList(`liveRooms/${b.uid}/liveMessages`)).some(l => l.type === 'gift' && l.side === 'B') && (await adminList(`liveRooms/${c.uid}/liveMessages`)).some(l => l.type === 'gift' && l.side === 'B'), 'gift line in both battle rooms');
   ok((await adminList(`notifications/${b.uid}/items`)).some(n => n.type === 'gift' && n.battleId === 'bt1'), 'the recipient is notified of the battle gift');
   // Stage battle (people on one live's stage): the gift is paid, shown and recorded, never scored.
