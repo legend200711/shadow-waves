@@ -49,10 +49,12 @@ export async function render(root) {
   const modRow = h('button.ls-record.ls-mods', { type: 'button', 'data-mod-team': '1', onclick: () => openTeamSheet(store.get().user.uid) }, raw(icon('shield', 18)),
     h('span.grow', h('span.small', { style: { fontWeight: 700, display: 'block' } }, 'Moderators'), h('span.tiny.muted', { style: { display: 'block' } }, 'Trusted people who help in every live of yours.')), raw(icon('back', 15, 'mod-chev')));
   // The revenue split, before anyone earns.
-  const splitRow = h('button.ls-record.ls-mods', { type: 'button', 'data-split-info': '1', onclick: openSplitSheet }, raw(icon('gift', 18)),
+  const splitRow = h('button.ls-record.ls-mods.ls-split', { type: 'button', 'data-split-info': '1', onclick: openSplitSheet }, raw(icon('gift', 18)),
     h('span.grow', h('span.small', { style: { fontWeight: 700, display: 'block' } }, 'Your gifts: 80% you / 20% LEGENDS'), h('span.tiny.muted', { style: { display: 'block' } }, 'Guest boxes: 80% guest / 20% you / 0% LEGENDS')), raw(icon('back', 15, 'mod-chev')));
+  // A phone lying down has no room for that row: the same button, on one line at the top.
+  const splitTop = h('button.pill.pill-dark.ls-split-top', { type: 'button', 'data-split-top': '1', onclick: openSplitSheet }, 'Gifts 80% you / 20% LEGENDS · Guest boxes 80% guest / 20% you');
   root.append(h('div.live-setup', video,
-    h('div.room-top', h('button.round-btn', { 'aria-label': 'Close', onclick: () => navigate('/create') }, raw(icon('close', 20))), h('div.grow'), h('span.pill.pill-dark', 'PREVIEW')),
+    h('div.room-top', h('button.round-btn', { 'aria-label': 'Close', onclick: () => navigate('/create') }, raw(icon('close', 20))), splitTop, h('div.grow'), h('span.pill.pill-dark', 'PREVIEW')),
     h('div.ls-panel', h('div', h('h2.display', { style: { fontSize: '18px', marginBottom: '10px' } }, 'Go Live'), title, chips, recordRow, modRow, splitRow, status, h('div', { style: { height: '10px' } }), goBtn, hint))));
 
   /** The browser's own answer (allowed, refused, no camera): the preview, or what to do without it. */
