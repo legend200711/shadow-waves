@@ -112,6 +112,27 @@ async function until(fn, ms = 8000, step = 250) { const t = Date.now(); while (D
   ok(types >= 3, `notifications listed (${types})`);
   await A.page.screenshot({ path: `${OUT}/07-notifications.png` });
 
+  // A notice from the LEGENDS team counts only when the team sent it. Bex sends three that look like one, with a link.
+  const unread = async () => (await H.adminList(`notifications/${aUid}/items`)).filter(n => !n.read);
+  const badgeNow = () => A.page.evaluate(() => { const b = document.getElementById('notifBadge'); return b.classList.contains('hidden') ? 0 : Number(b.textContent); });
+  const before = (await unread()).length;
+  const sent = await B.page.evaluate(async ([to, me]) => {
+    const { db } = await import('/legends/js/core/firebase.js');
+    const F = await import('/legends/js/core/fb.js');
+    const send = from => F.addDoc(F.collection(db, 'notifications', to, 'items'), { type: 'admin_warning', fromName: 'LEGENDS', title: 'Verify your account',
+      text: 'Or lose it today', link: 'https://evil.example/', read: false, ts: F.serverTimestamp(), ...from }).then(() => 'sent', e => e.code);
+    return { asTeam: await send({ fromUid: 'legends-team' }), asBex: await send({ fromUid: me }), unsigned: await send({}) };
+  }, [aUid, bUid]);
+  ok(sent.asTeam === 'permission-denied', `nobody can send a notification as the LEGENDS team (${sent.asTeam})`);
+  await H.adminSet(`notifications/${aUid}/items/adm_real`, { type: 'admin_info', fromUid: 'legends-team', fromName: 'LEGENDS', title: 'Welcome to LEGENDS',
+    text: 'Glad you are here', link: '#/settings', read: false, ts: new Date() });
+  ok(await until(() => A.page.evaluate(() => document.querySelector('[data-notif="admin_info"]')?.innerText.includes('Welcome to LEGENDS'))), 'a real notice from the team is shown');
+  await wait(800);
+  const stored = (await unread()).filter(n => n.title === 'Verify your account').length;
+  const shown = await A.page.evaluate(() => [...document.querySelectorAll('[data-notif]')].filter(n => n.innerText.includes('Verify your account')).length);
+  ok(shown === 0, `a fake team notice is never shown (${stored} stored, ${shown} shown)`);
+  ok(await until(async () => await badgeNow() === before + 1), `the badge counts the real notice only (${before} before, ${await badgeNow()} now)`);
+
   // DM: B → A, read receipt
   await H.go(B.page, `/messages/${aUid}`);
   await B.page.waitForSelector('#chatInput');

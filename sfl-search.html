@@ -322,7 +322,7 @@ async function loadLiveCreators() {
           <div class="sfl-live-thumb">
             <div class="sfl-live-thumb-placeholder">📡</div>
             <div class="sfl-live-badge">LIVE</div>
-            <div class="sfl-live-viewers">👁 ${fmtNum(data.viewerCount||0)}</div>
+            <div class="sfl-live-viewers">👁 ${esc(fmtNum(data.viewerCount||0))}</div>
           </div>
           <div class="sfl-live-info">
             <div class="sfl-live-info-row">
@@ -389,7 +389,7 @@ async function loadCreators() {
       a.innerHTML = `
         ${avatarEl}
         <div class="creator-pill-name">${esc(snxGetNameFromData(data))}</div>
-        <div class="creator-pill-subs">${fmtNum(data.followerCount||0)}</div>
+        <div class="creator-pill-subs">${esc(fmtNum(data.followerCount||0))}</div>
       `;
       row.appendChild(a);
     });
@@ -422,7 +422,7 @@ function buildVideoCard(id, data) {
         <div class="sfl-video-title">${esc(data.title||'Untitled')}</div>
         <div class="sfl-video-creator-name sfl-truncate">${esc(data.creatorName || data.creatorDisplayName || 'Wave User')}</div>
         <div class="sfl-video-stats">
-          <span>${fmtNum(data.views||0)} views</span>
+          <span>${esc(fmtNum(data.views||0))} views</span>
           <span>${timeAgo(data.createdAt)}</span>
         </div>
       </div>
@@ -454,7 +454,7 @@ function buildPersonCard(uid, data) {
       <div class="srch-person-info">
         <div class="srch-person-name">${esc(snxGetNameFromData(data))}</div>
         ${data.username ? `<div class="srch-person-handle">@${esc(data.username)}</div>` : ''}
-        ${data.followerCount ? `<div class="srch-person-subs">${fmtNum(data.followerCount)} followers</div>` : ''}
+        ${data.followerCount ? `<div class="srch-person-subs">${esc(fmtNum(data.followerCount))} followers</div>` : ''}
       </div>
     </a>
     <div class="srch-person-btn">${btnHTML}</div>
@@ -769,7 +769,7 @@ async function runSearch(rawQuery, filter) {
               <div class="sfl-live-thumb">
                 <div class="sfl-live-thumb-placeholder">📡</div>
                 <div class="sfl-live-badge">LIVE</div>
-                <div class="sfl-live-viewers">👁 ${fmtNum(ld.viewerCount||0)}</div>
+                <div class="sfl-live-viewers">👁 ${esc(fmtNum(ld.viewerCount||0))}</div>
               </div>
               <div class="sfl-live-info">
                 <div class="sfl-live-info-row">

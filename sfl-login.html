@@ -326,7 +326,15 @@ const R2_WORKER_URL = 'https://shadow-nexus-wave.nthntjrn.workers.dev';
 
 const $ = id => document.getElementById(id);
 const params   = new URLSearchParams(location.search);
-const redirect = params.get('next') || 'sfl-home.html';
+/* ?next= comes from the link, so follow it only to a page of this site
+   (never "javascript:…", which would run as the signed-in user, or another site) */
+const redirect = (() => {
+  try {
+    const u = new URL(params.get('next') || 'sfl-home.html', location.href);
+    if (u.origin === location.origin && /^https?:$/.test(u.protocol)) return u.href;
+  } catch (e) { /* not an address */ }
+  return 'sfl-home.html';
+})();
 
 /* ── Avatar file state ── */
 let _avatarFile = null;
