@@ -178,6 +178,8 @@ async function until(fn, ms = 8000, step = 250) { const t = Date.now(); while (D
   await A.page.fill('#epBio', 'Night runner. Shadow chaser.');
   await A.page.click('[data-save-profile]');
   ok(await until(async () => (await H.adminGet(`users/${aUid}`)).bio === 'Night runner. Shadow chaser.'), 'bio saved');
+  // Once the save is answered the app opens the Legend File by itself; the next page only after that.
+  ok(await until(() => A.page.evaluate(u => location.hash === `#/legend/${u}`, aUid)), 'saving opens the Legend File');
 
   // search
   await H.go(A.page, '/search');
