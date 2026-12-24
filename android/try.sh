@@ -18,15 +18,23 @@ timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r
 sleep 15
 adb root > /dev/null; sleep 3; adb wait-for-device
 adb shell "echo 'chrome --disable-fre --no-first-run --disable-digital-asset-link-verification-for-url=$SITE' > /data/local/tmp/chrome-command-line; chmod 644 /data/local/tmp/chrome-command-line"
-adb shell settings put global debug_app com.android.chrome
+adb shell am set-debug-app --persistent com.android.chrome
+adb shell am force-stop com.android.chrome
 echo "Chrome $(adb shell dumpsys package com.android.chrome | grep -m1 -o 'versionName=[0-9.]*')"
 adb install -r "$1"
 adb logcat -c
 adb shell monkey -p $APP -c android.intent.category.LAUNCHER 1 > /dev/null
-sleep 45
+look() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true; adb shell cat /sdcard/ui.xml > shots/ui.xml || true; }
+# A phone where Chrome was never opened shows Chrome's own welcome first: go through it, as a person would.
+sleep 25; look
+for i in 1 2 3 4; do
+  at=$(grep -oP 'text="(Use without an account|Accept & continue|Accept &amp; continue|No thanks|No, thanks|Got it|Continue)"[^>]*bounds="\K[^"]+' shots/ui.xml | head -1 || true)
+  [ -n "$at" ] || break
+  read -r a b c d <<< "$(tr -cs '0-9' ' ' <<< "$at")"
+  echo "Chrome's welcome: step $i"; adb shell input tap $(((a + c) / 2)) $(((b + d) / 2)); sleep 6; look
+done
+sleep 25; look
 adb exec-out screencap -p > shots/open.png
-adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
-adb shell cat /sdcard/ui.xml > shots/ui.xml || true
 top=$(adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity' || true)
 echo "On top: $top"
 echo "Texts: $(grep -oP '(text|content-desc)="\K[^"]+' shots/ui.xml | head -40 | tr '\n' '|')"
