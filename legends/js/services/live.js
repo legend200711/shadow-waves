@@ -23,6 +23,10 @@ import { serverNow } from '../core/clock.js';
 export const roomNameFor = hostUid => `legends_${hostUid}`;
 const roomRef = hostUid => doc(db, COL.liveRooms, hostUid);
 
+/* A seat always has a slot. One without is all that is left when the host changes a co-host's seat
+   (below) at the very moment they leave it: it must never put them back on stage, camera on. */
+const seatsOf = seats => Object.fromEntries(Object.entries(seats || {}).filter(([, s]) => Number.isInteger(s?.slot)));
+
 export function normalizeRoom(id, d = {}) {
   return {
     id, hostId: d.hostId || id,
@@ -34,7 +38,7 @@ export function normalizeRoom(id, d = {}) {
     viewers: Math.max(0, d.viewers || d.viewerCount || 0),
     flames: Math.max(0, d.flames || d.likes || 0),
     giftCount: Math.max(0, d.giftCount || 0), // gifts received this live (written by the Worker)
-    seats: d.seats || {},
+    seats: seatsOf(d.seats),
     mutedUids: d.mutedUids || [],
     battleId: d.battleId || null,
     battleKind: d.battleId ? (d.battleKind || 'duel') : null, // 'stage' (people on this stage) | 'duel' (another live)
@@ -249,7 +253,7 @@ export function watchMyInvite(hostUid, uid, cb) {
 export async function seatGuest(hostUid, guest, room) {
   const slot = freeSlot(room.seats);
   if (slot == null) throw Object.assign(new Error('full'), { userMessage: 'All 6 positions are filled.' });
-  await updateDoc(roomRef(hostUid), { [`seats.${guest.uid}`]: { name: guest.name, avatar: guest.avatar || '', slot, joinedAt: Date.now(), forceMuted: false } });
+  await updateDoc(roomRef(hostUid), { [`seats.${guest.uid}`]: { name: guest.name, avatar: guest.avatar || '', slot, joinedAt: Date.now(), forceMuted: false, forceCamOff: false } });
   await deleteDoc(doc(db, COL.liveRooms, hostUid, 'invites', guest.uid)).catch(() => {});
   await systemLine(hostUid, `${guest.name} joined the stage`);
 }
@@ -308,5 +312,7 @@ function framingOf(f) {
 }
 export const unseatGuest = (hostUid, uid) => updateDoc(roomRef(hostUid), { [`seats.${uid}`]: deleteField() });
 export const setGuestForceMute = (hostUid, uid, v) => updateDoc(roomRef(hostUid), { [`seats.${uid}.forceMuted`]: v });
+/** The host turns a co-host's camera off, or allows it again (then the co-host turns it on themselves). */
+export const setGuestCamOff = (hostUid, uid, off) => updateDoc(roomRef(hostUid), { [`seats.${uid}.forceCamOff`]: !!off });
 /** A guest leaves the stage voluntarily. */
 export const leaveSeat = (hostUid) => updateDoc(roomRef(hostUid), { [`seats.${store.get().user.uid}`]: deleteField() });

@@ -263,6 +263,10 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .list-item .meta { flex: 1; min-width: 0; }
 .list-item .name { font-weight: 700; display: flex; align-items: center; gap: 6px; }
 .list-item .sub { color: var(--muted); font-size: 13px; }
+/* The Stage sheet's co-hosts: on a narrow screen their buttons go under the name. */
+.guest-row { flex-wrap: wrap; row-gap: 8px; }
+.guest-row .meta { flex: 1 1 180px; }
+.guest-row > .row { margin-left: auto; }
 
 /* ── Empty / loading / error ── */
 .empty { text-align: center; padding: 48px 20px; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 10px; }
@@ -620,6 +624,8 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .round-btn.lit { color: var(--cyan); }
 .round-btn.gold { background: linear-gradient(135deg, #ffd97a, #ff9f3d); color: #1a0e00; border: 0; }
 .round-btn .badge { top: -4px; right: -4px; }
+/* My microphone / camera while the host has it switched off: locked. */
+.room-bar [data-mic]:disabled, .room-bar [data-cam]:disabled { opacity: .5; cursor: default; }
 .flame-float { position: absolute; z-index: 7; right: 18px; bottom: calc(80px + var(--safe-b)); width: 34px; height: 34px; color: var(--cyan); pointer-events: none; filter: drop-shadow(0 0 8px var(--electric)); animation: floatUp 2s ease-out forwards; }
 @keyframes floatUp { 0% { transform: translate(0,0) scale(.6); opacity: 0; } 15% { opacity: 1; transform: translate(0,-20px) scale(1.1); } 100% { transform: translate(var(--dx, -20px), -260px) scale(.7); opacity: 0; } }
 .room-ended { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; background: rgba(2,4,10,.92); text-align: center; padding: 20px; }

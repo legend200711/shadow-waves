@@ -10,6 +10,9 @@ import { navigate } from '../core/router.js';
 import { store } from '../core/store.js';
 import { APP } from '../core/config.js';
 import * as L from '../services/live.js';
+// By name: an app that was open during the update still holds an older live.js without it, and then
+// reloads itself once (core/router.js) instead of missing this.
+import { setGuestCamOff } from '../services/live.js';
 import * as B from '../services/battles.js';
 import { LiveStage, LiveUnavailableError, MAX_VIDEO_VIEWERS } from '../services/media.js';
 import { avatar, followButton, empty, userRow } from '../ui/components.js';
@@ -120,7 +123,7 @@ export async function render(root, { params }) {
     mount(giftsChip, raw(icon('gift', 12)), fmtNum(r.giftCount || 0));
     const nextRole = isHost ? 'host' : r.seats[me] ? 'guest' : 'viewer';
     if (nextRole !== role) switchRole(nextRole, role);
-    if (role === 'guest') applyForceMute(!!r.seats[me]?.forceMuted);
+    if (role === 'guest') applyHostControls(r.seats[me]);
     wrap.dataset.liveMode = L.liveMode(r);
     if ((r.link?.uid || null) !== (linkCtl?.partner.uid || null)) syncLink(r.link);
     if ((r.battleId || null) !== (battleCtl?.id || null)) syncBattle(r.battleId, r.battleKind);
@@ -250,7 +253,7 @@ export async function render(root, { params }) {
 
   /* ── Role switching (viewer ↔ guest) and the video connection ── */
   async function switchRole(next, prev) {
-    role = next;
+    role = next; hostOff = {};
     if (prev === 'guest' && next === 'viewer') toast('You left the stage.');
     if (next === 'guest') toast('You\'re on stage!', { type: 'success' });
     await connect(next !== 'viewer');
@@ -269,10 +272,12 @@ export async function render(root, { params }) {
           if (s === 'full') videoNote = `This live is full — video is limited to ${MAX_VIDEO_VIEWERS} viewers. You can still chat.`;
           paintStage();
         },
-        // Only the host and seated co-hosts may send video; a force-muted co-host isn't heard.
+        // Only the host and seated co-hosts may send video; a force-muted co-host isn't heard,
+        // and one whose camera the host turned off isn't seen.
         policy: {
           isPublisher: uid => uid === hostUid || !!room?.seats?.[uid],
           isMuted: uid => !!room?.seats?.[uid]?.forceMuted,
+          isCamOff: uid => !!room?.seats?.[uid]?.forceCamOff,
         },
       });
       await stage.connect(L.roomNameFor(hostUid), { publish });
@@ -287,8 +292,17 @@ export async function render(root, { params }) {
     paintStage(); paintBar();
   }
 
-  function applyForceMute(on) {
-    if (on && stage?.micOn) { stage.setMic(false); toast('The host muted your microphone.'); }
+  /* What the host switched off on my seat: my microphone (forceMuted), my camera (forceCamOff).
+     This phone follows at once. Allowed again, it stays off until I turn it on: nobody else can
+     switch on my camera or my microphone. */
+  let hostOff = {};
+  function applyHostControls(seat) {
+    const now = { mic: !!seat?.forceMuted, cam: !!seat?.forceCamOff };
+    if (now.mic && stage?.micOn) stage.setMic(false);
+    if (now.cam && stage?.camOn) stage.setCam(false);
+    if (now.mic !== !!hostOff.mic) toast(now.mic ? 'The host muted your microphone.' : 'You can turn your microphone on again.', { ms: 4500 });
+    if (now.cam !== !!hostOff.cam) toast(now.cam ? 'The host turned off your camera.' : 'You can turn your camera on again.', { ms: 4500 });
+    hostOff = now;
   }
 
   /* ── Stage rendering: 1–6 cameras, placed by ui/stage-layout.js ── */
@@ -407,13 +421,14 @@ export async function render(root, { params }) {
      off faces. data-rec: what the host's live replay recording draws (media/stage-recorder.js). */
   function cameraBox(person, p, { sb, duel, big }) {
     const talking = meter.talking.has(person.uid);
+    const seat = room.seats[person.uid]; // a co-host's: what the host switched off
     const role = person.opponent ? 'opponent' : person.host ? 'host' : person.linked ? 'linked' : 'cohost';
     const tile = h(`div.tile-live${talking ? '.speaking' : ''}`, { 'data-seat': person.uid, 'data-slot': String(person.host ? 0 : person.slot), 'data-role': role, 'data-rec': 'bg', 'data-rec-fill': '#000' });
     if (p?.video) attachVideo(tile, p.video, p.isLocal);
     else {
       const av = avatar({ displayName: person.name, avatar: person.avatar }, big ? 'xl' : 'lg', { ring: true });
       Object.assign((av.querySelector('.av') || av).dataset, { rec: '', recFill: '#1a3a6e' });
-      const note = p ? (p.camOn ? 'Loading video…' : 'Camera off')
+      const note = p ? (p.camOn ? 'Loading video…' : seat?.forceCamOff && p.isLocal ? 'Turned off by the host' : 'Camera off')
         : person.uid === hostUid && room.awayAt > 0 && !isHost ? 'Reconnecting…'
         : videoNote && person.uid === hostUid ? videoNote
         : person.opponent ? duel?.note || 'Connecting…'
@@ -426,11 +441,11 @@ export async function render(root, { params }) {
     else if (role === 'linked') tile.append(h('span.tl-tag.tl-slot.tl-linked', { 'data-role-tag': 'linked', 'data-rec': '', 'data-rec-fill': '#c74a9a' }, 'CO-HOST LIVE'));
     else if (role === 'cohost') tile.append(h('span.tl-tag', { 'data-role-tag': 'cohost', 'data-rec': '', 'data-rec-fill': 'rgba(0,0,0,.5)' }, 'CO-HOST'));
     // Microphone (on / lit while talking / off / muted by the host), camera, connection.
-    const forced = !!room.seats[person.uid]?.forceMuted;
+    const forced = !!seat?.forceMuted;
     const mic = !p ? null : p.micOn
       ? h(`span.tl-mic${talking ? '.talking' : ''}`, { 'data-mic-state': 'on', title: 'Microphone on' }, raw(icon('mic', 12)))
       : h('span.tl-mic.off', { 'data-mic-state': forced ? 'muted' : 'off', title: forced ? 'Muted by the host' : 'Microphone off' }, raw(icon('micOff', 12)));
-    const cam = p && !p.camOn ? h('span.tl-cam.off', { 'data-cam-state': 'off', title: 'Camera off' }, raw(icon('camOff', 12))) : null;
+    const cam = p && !p.camOn ? h('span.tl-cam.off', { 'data-cam-state': seat?.forceCamOff ? 'blocked' : 'off', title: seat?.forceCamOff ? 'Camera turned off by the host' : 'Camera off' }, raw(icon('camOff', 12))) : null;
     const q = !p ? 'wait' : p.isLocal || p.quality === 'good' ? 'good' : p.quality === 'poor' || p.quality === 'lost' ? p.quality : 'wait';
     const net = h(`i.q-dot.${q}`, { 'data-net': q, title: { good: 'Connected', poor: 'Weak connection', lost: 'Connection lost', wait: 'Connecting…' }[q] });
     const photo = avatar({ displayName: person.name, avatar: person.avatar }, 'xs');
@@ -530,7 +545,7 @@ export async function render(root, { params }) {
         h(`button.round-btn${stage?.micOn ? '' : '.off'}`, { 'aria-label': 'Toggle microphone', 'data-mic': '1', disabled: role === 'guest' && room.seats[me]?.forceMuted, onclick: async () => {
           try { await stage?.setMic(!stage.micOn); } catch (e) { toast(errMsg(e), { type: 'error' }); } paintBar();
         } }, raw(icon(stage?.micOn ? 'mic' : 'micOff', 20))),
-        h(`button.round-btn${stage?.camOn ? '' : '.off'}`, { 'aria-label': 'Toggle camera', 'data-cam': '1', onclick: async () => {
+        h(`button.round-btn${stage?.camOn ? '' : '.off'}`, { 'aria-label': 'Toggle camera', 'data-cam': '1', disabled: role === 'guest' && room.seats[me]?.forceCamOff, onclick: async () => {
           try { await stage?.setCam(!stage.camOn); } catch (e) { toast(errMsg(e), { type: 'error' }); } paintBar();
         } }, raw(icon(stage?.camOn ? 'cam' : 'camOff', 20))));
       rail.push(h('button.round-btn', { 'aria-label': 'Flip camera', onclick: () => stage?.flipCamera().catch(() => {}) }, raw(icon('flip', 20))));
@@ -613,16 +628,17 @@ export async function render(root, { params }) {
       const sent = invites.filter(i => i.kind === 'invite' && i.status === 'pending');
       const viewers = presence.filter(p => p.uid !== me && !room.seats[p.uid]);
       const guests = Object.entries(room.seats).map(([uid, g]) => ({ uid, ...g })).sort((a, b) => a.slot - b.slot);
-      const next = JSON.stringify([guests.map(g => [g.uid, !!g.forceMuted]), invites.map(i => [i.uid, i.kind, i.status]), viewers.map(v => v.uid)]);
+      const next = JSON.stringify([guests.map(g => [g.uid, !!g.forceMuted, !!g.forceCamOff]), invites.map(i => [i.uid, i.kind, i.status]), viewers.map(v => v.uid)]);
       if (next === sig) return;
       sig = next;
       mount(dynamic, 
         h('div.notice.info', `${seated + 1} of ${APP.maxSeats} positions filled.`),
         guests.length ? h('div.section', h('div.label', 'On stage')) : null,
-        ...guests.map(g => h('div.list-item', { 'data-guest': g.uid }, avatar(g, 'sm'),
-          h('div.meta', h('div.name', g.name), h('div.sub', `Position ${g.slot + 1}${g.forceMuted ? ' · muted by you' : ''}`)),
+        ...guests.map(g => h('div.list-item.guest-row', { 'data-guest': g.uid }, avatar(g, 'sm'),
+          h('div.meta', h('div.name', g.name), h('div.sub', `Position ${g.slot + 1}${g.forceMuted ? ' · muted by you' : ''}${g.forceCamOff ? ' · camera off by you' : ''}`)),
           h('div.row.gap-sm',
             h('button.btn.btn-xs', { 'data-guest-mute': g.uid, onclick: e => { e.target.disabled = true; toggleGuestMute({ uid: g.uid, name: g.name }); } }, g.forceMuted ? 'Unmute' : 'Mute'),
+            h('button.btn.btn-xs', { 'data-guest-cam': g.uid, onclick: async e => { const b = e.target; b.disabled = true; if (!await guestCamera(g, !g.forceCamOff)) b.disabled = false; } }, g.forceCamOff ? 'Allow camera' : 'Turn off camera'),
             h('button.btn.btn-xs.btn-danger', { 'data-guest-remove': g.uid, onclick: e => { e.target.disabled = true; removeGuest({ uid: g.uid, name: g.name }); } }, 'Remove')))),
         requests.length ? h('div.section', h('div.label', 'Requests to join')) : null,
         ...requests.map(r => h('div.list-item', { 'data-request': r.uid }, avatar(r, 'sm'), h('div.meta', h('div.name', r.name)),
@@ -650,10 +666,26 @@ export async function render(root, { params }) {
   }
 
   /* ── Host: manage a seated guest ── */
+  // They may have left while the menu was open: changing a seat that is gone would put them back on it.
+  function stillSeated(person) {
+    if (room.seats[person.uid]) return true;
+    toast(`${person.name} is no longer on stage.`);
+    return false;
+  }
   async function toggleGuestMute(person) {
-    const muted = !!room.seats[person.uid]?.forceMuted;
+    if (!stillSeated(person)) return;
+    const muted = !!room.seats[person.uid].forceMuted;
     try { await L.setGuestForceMute(hostUid, person.uid, !muted); } catch (e) { return toast(errMsg(e), { type: 'error' }); }
     // Every viewer's phone also stops playing a force-muted co-host (media.js policy.isMuted).
+  }
+  /* Turn a co-host's camera off, or allow it again. True once it is done. */
+  async function guestCamera(person, off) {
+    if (!stillSeated(person)) return false;
+    // Every phone also stops showing a co-host whose camera is turned off (media.js policy.isCamOff).
+    try { await setGuestCamOff(hostUid, person.uid, off); } catch (e) { toast(errMsg(e), { type: 'error' }); return false; }
+    // Allowed: their box still says "Camera off", since only they can turn it on.
+    if (!off) toast(`${person.name} can turn their camera on again.`);
+    return true;
   }
   async function removeGuest(person) {
     try { await L.unseatGuest(hostUid, person.uid); } catch (e) { return toast(errMsg(e), { type: 'error' }); }
@@ -661,10 +693,11 @@ export async function render(root, { params }) {
     L.systemLine(hostUid, `${person.name} was removed from the stage`);
   }
   function manageGuest(person) {
-    const muted = room.seats[person.uid]?.forceMuted;
+    const muted = room.seats[person.uid]?.forceMuted, camOff = !!room.seats[person.uid]?.forceCamOff;
     const battling = !!battleCtl?.active;
     actionSheet(person.name, [
       { label: muted ? 'Allow microphone' : 'Mute microphone', icon: muted ? 'mic' : 'micOff', onClick: () => toggleGuestMute(person) },
+      { label: camOff ? 'Allow camera' : 'Turn off camera', icon: camOff ? 'cam' : 'camOff', onClick: () => guestCamera(person, !camOff) },
       // Their picture in its box: the picker's Framing row opens on them.
       { label: 'Adjust framing', icon: 'cam', onClick: () => { trayOpen = true; framingFor = person.uid; trayKey = ''; paintTray(); paintStage(); paintBar(); } },
       !battling && { label: 'Spotlight on stage', icon: 'sparkle', onClick: () => L.setLayout(hostUid, 'spotlight', person.uid).then(() => toast(`${person.name} is in the spotlight.`)).catch(e => toast(errMsg(e), { type: 'error' })) },

@@ -9,8 +9,10 @@
  *   legendsMesh/{host}/peers/{uid}         presence, removed automatically on disconnect
  *   legendsMesh/{host}/signals/{to}/{id}   messages for one user, deleted once read
  * Who may send video is enforced by each receiver: media is only accepted from the host
- * or a co-host seated in the Firestore room doc (`policy.isPublisher`), and a force-muted
- * co-host's audio is not played (`policy.isMuted`).
+ * or a co-host seated in the Firestore room doc (`policy.isPublisher`), a force-muted
+ * co-host's audio is not played (`policy.isMuted`), and a co-host whose camera the host turned
+ * off is not shown (`policy.isCamOff`). The co-host's own phone obeys too, also after a reload:
+ * it sends neither until the host allows it again and the co-host turns it on themselves.
  *
  * Capacity: each publisher uploads one copy per viewer, so video is limited to
  * MAX_VIDEO_VIEWERS viewers (first come, first served); later viewers can still chat.
@@ -99,13 +101,13 @@ const newSession = () => Math.random().toString(36).slice(2, 10) + Date.now().to
  * onUpdate(participants[]) fires whenever tracks / mute / connection state change.
  * participant: { identity, isLocal, video, audio, micOn, camOn, quality, speaking, publishing }
  * onState(s): 'connected' | 'audio-blocked' | 'full' | 'disconnected'
- * policy: { isPublisher(uid), isMuted(uid) } — defaults to "only the host publishes".
+ * policy: { isPublisher(uid), isMuted(uid), isCamOff(uid) } — defaults to "only the host publishes".
  */
 export class LiveStage {
   constructor({ onUpdate, onState, policy } = {}) {
     this.onUpdate = onUpdate || (() => {});
     this.onState = onState || (() => {});
-    this.policy = { isPublisher: uid => uid === this.host, isMuted: () => false, ...(policy || {}) };
+    this.policy = { isPublisher: uid => uid === this.host, isMuted: () => false, isCamOff: () => false, ...(policy || {}) };
     this.facing = 'user'; this.publishing = false; this.active = false; this.full = false;
     this.peers = new Map();   // uid → presence { session, publish, cam, mic, ts }
     this.conns = new Map();   // uid → connection state
@@ -135,7 +137,12 @@ export class LiveStage {
         throw Object.assign(e, { userMessage: 'Camera/microphone permission is needed to go on stage.' });
       }
     }
-    this.publishing = publish; this.camState = !!this.local.video; this.micState = !!this.local.audio;
+    this.publishing = publish;
+    // What the host switched off on this co-host's seat stays off from the first moment.
+    this.camState = !!this.local.video && !this.policy.isCamOff(me);
+    this.micState = !!this.local.audio && !this.policy.isMuted(me);
+    if (this.local.video) this.local.video.enabled = this.camState;
+    if (this.local.audio) this.local.audio.enabled = this.micState;
     const base = `legendsMesh/${this.host}`;
     this.meRef = dbRef(rtdb, `${base}/peers/${me}`);
     try {
@@ -453,8 +460,7 @@ export class LiveStage {
     for (const [uid, c] of this.conns) {
       if (!this.isPub(uid)) continue; // media only from the host / seated co-hosts
       const p = this.peers.get(uid), st = c.pc.connectionState;
-      const muted = !!this.policy.isMuted(uid);
-      const camOn = p.cam !== false, micOn = p.mic !== false && !muted;
+      const camOn = p.cam !== false && !this.policy.isCamOff(uid), micOn = p.mic !== false && !this.policy.isMuted(uid);
       const vt = camOn ? this.receivedTrack(c, 'video') : null, at = micOn ? this.receivedTrack(c, 'audio') : null;
       out.push({
         identity: uid, isLocal: false,
@@ -470,12 +476,12 @@ export class LiveStage {
   emit() { this.onUpdate(this.participants()); }
 
   async setMic(on) {
-    if (!this.local.audio) return;
+    if (!this.local.audio || (on && this.policy.isMuted(this.me))) return;
     this.local.audio.enabled = !!on; this.micState = !!on;
     this.pushPresence(); this.emit();
   }
   async setCam(on) {
-    if (!this.local.video) return;
+    if (!this.local.video || (on && this.policy.isCamOff(this.me))) return;
     this.local.video.enabled = !!on; this.camState = !!on;
     this.pushPresence(); this.emit();
   }
