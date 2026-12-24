@@ -162,6 +162,12 @@ const NOTIF_ICONS = {
   friendRequest: '🤝',
 };
 
+// Escapes text and attribute values put into innerHTML: notifications are written by
+// other users, so their names, messages and pictures can hold anything.
+function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
 function buildNotif(id, data) {
   const icon = NOTIF_ICONS[data.type] || '🔔';
   const isUnread = !data.read;
@@ -170,8 +176,10 @@ function buildNotif(id, data) {
   // Determine navigation link
   let href = '#';
   if (data.type === 'follow') {
-    // Use fromProfile if provided, otherwise construct from fromUid
-    href = data.fromProfile || (data.fromUid ? `sfl-profile.html?uid=${data.fromUid}` : '#');
+    // Use fromProfile if provided, otherwise construct from fromUid. The sender writes
+    // fromProfile, so only a profile link is followed (never javascript: or another site).
+    const profile = typeof data.fromProfile === 'string' && /^sfl-profile\.html\?uid=[\w-]+$/.test(data.fromProfile) ? data.fromProfile : '';
+    href = profile || (data.fromUid ? `sfl-profile.html?uid=${encodeURIComponent(data.fromUid)}` : '#');
   } else if (data.type === 'like' || data.type === 'comment') {
     href = data.videoId ? `sfl-player.html?v=${data.videoId}` : '#';
   } else if (data.type === 'live') {
@@ -184,11 +192,11 @@ function buildNotif(id, data) {
 
   // Build avatar or icon
   const avatarHTML = data.fromAvatar
-    ? `<img src="${data.fromAvatar}" style="width:40px;height:40px;border-radius:50%;object-fit:cover;flex-shrink:0;border:1px solid var(--sfl-border);" alt="" onerror="this.outerHTML='<div class=notif-icon>${icon}</div>'">`
+    ? `<img src="${esc(data.fromAvatar)}" style="width:40px;height:40px;border-radius:50%;object-fit:cover;flex-shrink:0;border:1px solid var(--sfl-border);" alt="" onerror="this.outerHTML='<div class=notif-icon>${icon}</div>'">`
     : `<div class="notif-icon">${icon}</div>`;
 
   const textHTML = data.message
-    ? data.message.replace(/^(\S+)/, '<strong>$1</strong>')
+    ? esc(data.message).replace(/^(\S+)/, '<strong>$1</strong>')
     : buildNotifText(data);
 
   a.innerHTML = `
@@ -204,7 +212,7 @@ function buildNotif(id, data) {
 }
 
 function buildNotifText(data) {
-  const from = data.fromName ? `<strong>${data.fromName}</strong>` : '<strong>Wave User</strong>';
+  const from = data.fromName ? `<strong>${esc(data.fromName)}</strong>` : '<strong>Wave User</strong>';
   switch(data.type) {
     case 'follow':        return `${from} started following you`;
     case 'like':          return `${from} liked your video`;
@@ -214,7 +222,7 @@ function buildNotifText(data) {
     case 'video':         return `${from} uploaded a new video`;
     case 'message':       return `${from} sent you a message`;
     case 'friendRequest': return `${from} sent you a friend request`;
-    default:              return data.text || 'New notification';
+    default:              return esc(data.text || 'New notification');
   }
 }
 

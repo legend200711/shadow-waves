@@ -338,7 +338,7 @@ function _buildCard(room, rid) {
   card.innerHTML = `
     <div class="hub-card-thumb">
       <div class="hub-card-live-badge"><span class="hub-card-live-dot"></span>LIVE</div>
-      <div class="hub-card-viewer-pill">👁 <span class="hub-card-viewer-count">${viewers}</span></div>
+      <div class="hub-card-viewer-pill">👁 <span class="hub-card-viewer-count">${_esc(viewers)}</span></div>
     </div>
     <div class="hub-card-info">
       ${avatarHtml}

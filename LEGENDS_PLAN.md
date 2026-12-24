@@ -596,6 +596,27 @@ SPKI key, which once made every signed-in call answer 401.)
 
 Everything below runs locally against emulators. No production data is touched.
 
+**From npm** (`legends/tests/run.mjs` runs the suites one after another and reports each as PASSED, FAILED or BLOCKED; a suite whose tools or servers are missing is BLOCKED with the reason, never counted as passed; logs go to `legends/tests/output/logs/`):
+
+| Command | What runs |
+|---|---|
+| `npm test` | `static` + `unit`: no servers needed |
+| `npm run check` / `test:static` | syntax of every JS file and inline script, imports resolve, JSON and rules files parse, `sw.js` pre-cache list and manifest icons exist, `version.mjs --check`, `preload.mjs --check`, `worker-bundle.mjs --check` (Node only) |
+| `npm run test:unit` | `verify-id-token.cjs` (Node), `webm-engine.cjs`, `sw-update.cjs` and `legacy-xss.cjs` (Chromium, ffmpeg) |
+| `npm run test:rules` | `*-rules.cjs` against the emulators |
+| `npm run test:e2e` | `e2e-*.cjs` against the emulators, the local Worker and a static server |
+| `npm run test:integration` | `rules` + `api-*.cjs` + `worker-prod-auth.cjs` |
+| `npm run test:all` | every group |
+| `npm run test:list` | every suite, its group and what it needs |
+
+`test:rules`, `test:e2e`, `test:integration`, `test:worker` and `test:all` pass `--start`: the runner starts the emulators, the Worker (:8787) and the static server (:5173) when they aren't already running, and stops only what it started. The tools aren't dependencies of the repository: put them in `./node_modules`, in `NODE_PATH` (Playwright) or in `TOOLS_DIR` (firebase-tools, `firebase@12.18.0`, `esbuild`, `workerd`); Java runs the emulators, ffmpeg the media suites. `npm run build` regenerates `legends/js/preload.js` and the Worker bundle; `npm run dev:emulators`, `dev:worker` and `dev:serve` start the servers by hand.
+
+* `legends/tests/sw-update.cjs`: a new deploy reaches devices. A local server answers like GitHub Pages (`Cache-Control: max-age=600`) and serves the real `sw.js` and two deploys; after the update the new service worker caches the new files (not the browser's cached copies), the page gets them, and they still load offline.
+* `legends/tests/legacy-xss.cjs`: the classic pages (`sfl-home`, `wave-classic`, `sfl-player`, `sfl-profile`, `sfl-notifications`, `snw-test-lab`, `live-hub`) show other users' documents as text. Each page runs with a stand-in for the Firebase SDK (nothing leaves the machine) serving titles, names, pictures, counters, comments, follower ids and notification links that hold HTML and `javascript:` payloads; none may run or become markup, and they must still show as plain text. `XSS_ROOT=<dir>` runs it against another copy of the site (the copy before the fix fails 22 checks).
+* `legends/tests/presence-rules.cjs`: live viewer presence (`livePresence/`) in the Realtime Database rules: each viewer writes only their own entry; only the host writes, fills or clears the room; the classic `live-room.html` layout keeps working.
+* `legends/tools/version.mjs`: `snw-config.js` `SHADOW_WAVE_VERSION` and `sw.js` `CACHE_VERSION` (`'snw-v' + version`) are set together with `--set <version>` and checked with `--check`.
+* `legends/tools/worker-bundle.mjs`: builds `legends/worker/dist/wave-worker.bundle.js` (for pasting into the Cloudflare dashboard) and records the sources' SHA-256 in its header; `--check` fails when a source changed after the bundle was built, and rebuilds it byte for byte when the same esbuild version is available.
+
 | Piece | How it runs in tests |
 |---|---|
 | Firebase | `firebase emulators:start --project shadow-nexus-wave --config firebase.test.json` (auth 9099, firestore 8080, database 9000, storage 9199) using the real rules files |

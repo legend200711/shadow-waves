@@ -430,6 +430,12 @@ const toast = (msg, dur=3000) => {
   t._tid = setTimeout(() => t.classList.remove('visible'), dur);
 };
 
+// Escapes text and attribute values put into innerHTML: titles, names, pictures
+// and counters come from other users' documents.
+function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
 function timeAgo(ts) {
   if (!ts) return '';
   const d = ts.toDate ? ts.toDate() : new Date(ts);
@@ -469,14 +475,14 @@ function spawnParticles() {
    ══════════════════════════════ */
 function buildVideoCard(id, data) {
   const thumb = data.thumbnailUrl
-    ? `<img src="${data.thumbnailUrl}" alt="${data.title || 'Video'}" loading="lazy">`
+    ? `<img src="${esc(data.thumbnailUrl)}" alt="${esc(data.title || 'Video')}" loading="lazy">`
     : `<div class="sfl-video-thumb-placeholder">🎬</div>`;
-  const dur = data.duration ? `<div class="sfl-video-duration">${fmtDuration(data.duration)}</div>` : '';
-  const views  = data.views  != null ? `${fmtNum(data.views)} views` : '';
-  const likes  = data.likes  != null ? `❤ ${fmtNum(data.likes)}` : '';
+  const dur = data.duration ? `<div class="sfl-video-duration">${esc(fmtDuration(data.duration))}</div>` : '';
+  const views  = data.views  != null ? `${esc(fmtNum(data.views))} views` : '';
+  const likes  = data.likes  != null ? `❤ ${esc(fmtNum(data.likes))}` : '';
   const upload = data.createdAt ? timeAgo(data.createdAt) : '';
   const avatar = data.creatorAvatar
-    ? `<img src="${data.creatorAvatar}" class="sfl-video-creator-avatar sfl-avatar sfl-avatar-sm" alt="" loading="lazy">`
+    ? `<img src="${esc(data.creatorAvatar)}" class="sfl-video-creator-avatar sfl-avatar sfl-avatar-sm" alt="" loading="lazy">`
     : `<div class="sfl-video-creator-avatar sfl-avatar sfl-avatar-sm" style="font-size:14px;display:flex;align-items:center;justify-content:center;">👤</div>`;
 
   const a = document.createElement('a');
@@ -494,8 +500,8 @@ function buildVideoCard(id, data) {
     <div class="sfl-video-info">
       ${avatar}
       <div class="sfl-video-meta">
-        <div class="sfl-video-title">${data.title || 'Untitled'}</div>
-        <div class="sfl-video-creator-name sfl-truncate">${data.creatorName || data.creatorDisplayName || 'Wave User'}</div>
+        <div class="sfl-video-title">${esc(data.title || 'Untitled')}</div>
+        <div class="sfl-video-creator-name sfl-truncate">${esc(data.creatorName || data.creatorDisplayName || 'Wave User')}</div>
         <div class="sfl-video-stats">
           ${views ? `<span>${views}</span>` : ''}
           ${likes ? `<span>${likes}</span>` : ''}
@@ -512,7 +518,7 @@ function buildVideoCard(id, data) {
    ══════════════════════════════ */
 function buildLiveCard(roomId, room) {
   const avatar = room.hostAvatar
-    ? `<img src="${room.hostAvatar}" class="sfl-live-avatar" alt="" loading="lazy">`
+    ? `<img src="${esc(room.hostAvatar)}" class="sfl-live-avatar" alt="" loading="lazy">`
     : `<div class="sfl-live-avatar" style="display:flex;align-items:center;justify-content:center;font-size:12px;">👤</div>`;
   const viewers = room.viewerCount != null ? fmtNum(room.viewerCount) : '0';
   const a = document.createElement('a');
@@ -523,15 +529,15 @@ function buildLiveCard(roomId, room) {
     <div class="sfl-live-thumb">
       <div class="sfl-live-thumb-placeholder">📡</div>
       <div class="sfl-live-badge">LIVE</div>
-      <div class="sfl-live-viewers">👁 ${viewers}</div>
+      <div class="sfl-live-viewers">👁 ${esc(viewers)}</div>
     </div>
     <div class="sfl-live-info">
       <div class="sfl-live-info-row">
         ${avatar}
-        <span class="sfl-live-creator sfl-truncate">${snxGetNameFromData({ displayName: room.hostName, username: room.hostUsername || room.username })}</span>
+        <span class="sfl-live-creator sfl-truncate">${esc(snxGetNameFromData({ displayName: room.hostName, username: room.hostUsername || room.username }))}</span>
       </div>
-      <div class="sfl-live-title">${room.title || 'Live stream'}</div>
-      ${room.category ? `<div class="sfl-live-category">${room.category}</div>` : ''}
+      <div class="sfl-live-title">${esc(room.title || 'Live stream')}</div>
+      ${room.category ? `<div class="sfl-live-category">${esc(room.category)}</div>` : ''}
     </div>
   `;
   return a;
@@ -683,7 +689,7 @@ onAuthStateChanged(auth, async user => {
     if (_userData?.avatar) {
       document.querySelectorAll('#sidebarProfileBtn .sfl-nav-icon').forEach(el => {
         el.style.cssText = `width:22px;height:22px;border-radius:50%;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;`;
-        el.innerHTML = `<img src="${_userData.avatar}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;" alt="">`;
+        el.innerHTML = `<img src="${esc(_userData.avatar)}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;" alt="">`;
       });
     }
   }

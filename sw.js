@@ -16,15 +16,18 @@
  * worker only after its first screen is up, so pre-caching never competes with it.
  *
  * Update flow:
- *   New SW installs → skipWaiting() immediately → clients.claim().
- *   The app page listens for `controllerchange` and reloads transparently.
+ *   New SW installs (our files fetched past the HTTP cache) → skipWaiting() immediately →
+ *   clients.claim(). Open LEGENDS tabs keep their loaded modules; the router reloads once if a
+ *   screen from the new version can't load with them (legends/js/core/router.js).
  *   User data (Firebase Auth, Firestore) is never touched — only HTTP caches.
  */
 
 'use strict';
 
-/* ─── Version — bump this string to force a full cache refresh ─── */
-const CACHE_VERSION = 'snw-v2026.12.23-guest-layouts';
+/* ─── Version — a new one makes every device refresh its caches. It is 'snw-v' + snw-config.js's
+   SHADOW_WAVE_VERSION: set both with `node legends/tools/version.mjs --set <version>`
+   (`npm run check` fails if they differ). ─── */
+const CACHE_VERSION = 'snw-v2026.12.23-stabilize';
 const CACHE_NAME    = `snw-shell-${CACHE_VERSION}`;
 const MEDIA_CACHE   = `snw-media-${CACHE_VERSION}`;
 
@@ -169,7 +172,12 @@ self.addEventListener('install', event => {
       .then(cache =>
         Promise.allSettled(
           PRECACHE_URLS.map(url =>
-            cache.add(url).catch(err =>
+            /* Our own files bypass the browser's HTTP cache ('reload'): the host lets browsers
+               reuse files for 10 minutes (max-age=600), and a device that opened the site just
+               before a deploy would otherwise cache the OLD copies under the new version, where
+               cache-first files (snw-config.js, firebase-config-wave.js, ...) would stay until the
+               next version. The versioned Firebase SDK files never change: the HTTP cache is fine. */
+            cache.add(url.startsWith('http') ? url : new Request(url, { cache: 'reload' })).catch(err =>
               console.warn(`[SFL SW] Pre-cache skipped: ${url}`, err.message)
             )
           )
@@ -286,12 +294,15 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  /* Same-origin assets — cache-first, network fallback */
+  /* Same-origin assets — cache-first, network fallback.
+     A file not cached yet under this version is revalidated with the server ('no-cache': a small
+     304 when unchanged) rather than taken from the HTTP cache, which may still hold the copy
+     from before a deploy (see install). */
   if (url.origin === self.location.origin) {
     event.respondWith(
       caches.match(request).then(cached => {
         if (cached) return cached;
-        return fetch(request).then(response => {
+        return fetch(request, { cache: 'no-cache' }).then(response => {
           if (response && response.status === 200) {
             const copy = response.clone();
             caches.open(CACHE_NAME).then(c => c.put(request, copy)).catch(() => {});

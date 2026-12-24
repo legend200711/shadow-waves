@@ -452,6 +452,11 @@ function fmtNum(n) {
   if (n >= 1e3) return (n/1e3).toFixed(1).replace(/\.0$/,'') + 'K';
   return String(n || 0);
 }
+// Escapes text and attribute values put into innerHTML: names, titles, pictures
+// and counters come from other users' documents.
+function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
 function timeAgo(ts) {
   if (!ts) return '';
   const d = ts.toDate ? ts.toDate() : new Date(ts);
@@ -788,13 +793,13 @@ async function openFollowModal(type) {
       row.dataset.uid = uid;
 
       const avatarHTML = u.avatar
-        ? `<img class="follow-person-avatar" src="${u.avatar}" alt="" loading="lazy" onerror="this.parentNode.innerHTML='<div class=\\'follow-person-avatar-placeholder\\'>👤</div>'">`
+        ? `<img class="follow-person-avatar" src="${esc(u.avatar)}" alt="" loading="lazy" onerror="this.parentNode.innerHTML='<div class=\\'follow-person-avatar-placeholder\\'>👤</div>'">`
         : `<div class="follow-person-avatar-placeholder">👤</div>`;
 
       const followBtnHTML = isMe
         ? ''
         : `<button class="sfl-btn sfl-btn-sm ${isFollowing ? 'is-following sfl-btn-outline' : 'sfl-btn-primary'} modal-follow-btn"
-             data-uid="${uid}" data-following="${isFollowing}"
+             data-uid="${esc(uid)}" data-following="${isFollowing}"
              style="min-width:80px;">
              ${isFollowing ? '✓ Following' : 'Follow'}
            </button>`;
@@ -802,8 +807,8 @@ async function openFollowModal(type) {
       row.innerHTML = `
         ${avatarHTML}
         <div class="follow-person-info">
-          <div class="follow-person-name">${snxGetDisplayName(u, null)}</div>
-          <div class="follow-person-handle">${u.username ? `@${u.username}` : ''}</div>
+          <div class="follow-person-name">${esc(snxGetDisplayName(u, null))}</div>
+          <div class="follow-person-handle">${u.username ? `@${esc(u.username)}` : ''}</div>
         </div>
         <div class="follow-person-btn">${followBtnHTML}</div>
       `;
@@ -908,11 +913,11 @@ function buildCard(id, data, showDelete = false) {
   a.href  = `sfl-player.html?v=${id}`;
   a.className = 'sfl-video-card sfl-fade-up';
   const thumb = data.thumbnailUrl
-    ? `<img src="${data.thumbnailUrl}" alt="${data.title || 'Video'}" loading="lazy">`
+    ? `<img src="${esc(data.thumbnailUrl)}" alt="${esc(data.title || 'Video')}" loading="lazy">`
     : `<div class="sfl-video-thumb-placeholder">🎬</div>`;
   const dur = data.duration ? `<div class="sfl-video-duration">${fmtTime(data.duration)}</div>` : '';
   const delBtn = showDelete
-    ? `<button class="sfl-card-delete-btn" data-vid="${id}" aria-label="Delete video">🗑 DELETE</button>`
+    ? `<button class="sfl-card-delete-btn" data-vid="${esc(id)}" aria-label="Delete video">🗑 DELETE</button>`
     : '';
   a.innerHTML = `
     ${delBtn}
@@ -922,9 +927,9 @@ function buildCard(id, data, showDelete = false) {
       ${dur}
     </div>
     <div class="sfl-video-meta" style="padding:10px 12px 12px;">
-      <div class="sfl-video-title">${data.title || 'Untitled'}</div>
+      <div class="sfl-video-title">${esc(data.title || 'Untitled')}</div>
       <div class="sfl-video-stats">
-        <span>${fmtNum(data.views || 0)} views</span>
+        <span>${esc(fmtNum(data.views || 0))} views</span>
         <span>${timeAgo(data.createdAt)}</span>
       </div>
     </div>
