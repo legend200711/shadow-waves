@@ -32,7 +32,7 @@ Android asks once to allow installing from the browser. Play Protect may warn ab
 | `.github/workflows/android.yml` | Builds it; on `main`, signs and publishes it |
 | `android/try.sh` | On other branches: opens the app in an emulator and checks the screen |
 | `.well-known/assetlinks.json` | On the website: says which app, with which key, belongs to it. Without it the app shows an address bar |
-| `_config.yml` | Makes GitHub Pages publish that file (it skips names that start with a dot) |
+| `_config.yml` | Makes GitHub Pages publish that file (it skips names that start with a dot), and keeps `android/` and this guide off the website |
 
 Links to `/` open in the app where it is installed; `paypal-return.html` always stays in the browser that
 started the payment.

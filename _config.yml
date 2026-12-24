@@ -1,3 +1,5 @@
 # GitHub Pages leaves out names that start with a dot. This one tells Android that the LEGENDS app
 # belongs to this site (LEGENDS_ANDROID.md); without it the app shows an address bar.
 include: [".well-known"]
+# The app's source and guide are not part of the website. (The rest is what GitHub leaves out by itself.)
+exclude: [android, LEGENDS_ANDROID.md, CNAME, Gemfile, Gemfile.lock, node_modules, vendor]
