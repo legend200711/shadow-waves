@@ -24,6 +24,11 @@ if (EMULATOR && params.get('worker')) sessionStorage.setItem('legends.worker', p
 export const R2_UPLOADS = !EMULATOR || params.has('r2') || sessionStorage.getItem('legends.r2') === '1';
 if (EMULATOR && params.has('r2')) sessionStorage.setItem('legends.r2', '1');
 
+/** Notifications on this phone or computer (services/push.js) and the service worker that shows them.
+ *  Emulator runs do without both unless ?push is given. */
+export const PUSH = !EMULATOR || params.has('push') || sessionStorage.getItem('legends.push') === '1';
+if (EMULATOR && params.has('push')) sessionStorage.setItem('legends.push', '1');
+
 /** Firestore collection names. Posts live in the pre-existing `videos` collection
  *  so content uploaded through the classic Wave pages appears in Legends too. */
 export const COL = {

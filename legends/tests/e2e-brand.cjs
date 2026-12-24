@@ -105,7 +105,7 @@ const local = src => path.join(ROOT, src.replace(/^\//, '').replace(/\?.*$/, '')
     const n = Date.now() % 100000;
     await H.register(page, { name: 'Brand Phone', username: `brandp${n}`, email: `brandp${n}@legends.test` });
     await H.go(page, '#/settings');
-    await page.waitForFunction(() => document.querySelector('.topbar .logo-mark')?.complete, null, { timeout: 10000 });
+    await page.waitForFunction(() => { const i = document.querySelector('.topbar .logo-mark'); return i?.complete && i.getBoundingClientRect().width > 0; }, null, { timeout: 10000 }).catch(() => {});
     const top = await page.evaluate(mark('.topbar .logo-mark'));
     ok(top && top.loaded && top.shown && top.w === 30 && top.h === 30, `phone top bar shows the emblem, 30x30 (${JSON.stringify(top)})`);
     ok(top && top.word === 'LEGENDS', 'beside the LEGENDS wordmark');

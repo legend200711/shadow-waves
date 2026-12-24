@@ -10,10 +10,11 @@ import { pageHeader, toggle, userRow, loader, empty } from '../ui/components.js'
 import { openSheet, confirmSheet } from '../ui/sheet.js';
 import { toast, errMsg } from '../ui/toast.js';
 import { replaySettingsRows } from '../ui/replay-ui.js';
+import { pushSettings } from '../ui/push-ui.js';
 import { restrictionOf } from '../../shared/admin-roles.js';
 import { adaptive, CHOICES, MODE_LABELS, QUALITY_LABELS } from '../core/adaptive.js';
 
-export async function render(root) {
+export async function render(root, { query }) {
   const p = store.get().profile, user = store.get().user;
   const priv = await getPrivateAccount(user.uid).catch(() => ({}));
   const row = (ic, title, sub, right, onclick) => h('div.set-row', { onclick, role: onclick ? 'button' : null },
@@ -44,6 +45,7 @@ export async function render(root) {
   };
   paintPerf();
   const offPerf = adaptive.subscribe(paintPerf);
+  const push = pushSettings();
 
   const isPasswordUser = user.providerData.some(x => x.providerId === 'password');
   root.append(h('div.page',
@@ -56,6 +58,8 @@ export async function render(root) {
       row('shield', 'Send password reset email', user.email, null, async () => {
         try { await resetPassword(user.email); toast('Reset email sent.'); } catch (x) { toast(errMsg(x), { type: 'error' }); }
       })),
+    h('div.label', { id: 'setNotifications' }, 'Notifications'),
+    push.el,
     h('div.label', 'Privacy'),
     h('div.set-group',
       row('lock', 'Private Legend File', 'New posts are shared with your Legends (followers) only, and only they see your post grid and lists', toggle(!!p.isPrivate, async v => {
@@ -89,7 +93,8 @@ export async function render(root) {
         if (await confirmSheet({ title: 'Sign out of LEGENDS?', message: 'You\'ll need your email and password (or Google) to sign back in.', confirm: 'Sign out' })) await logout();
       })),
     h('p.tiny.muted', { style: { textAlign: 'center' } }, 'LEGENDS · built on the Shadow Nexus Wave platform')));
-  return offPerf; // the router calls it on leaving Settings
+  if (query.get('show') === 'notifications') document.getElementById('setNotifications').scrollIntoView();
+  return () => { offPerf(); push.stop(); }; // the router calls it on leaving Settings
 
   function passwordSheet() {
     const cur = h('input.input', { type: 'password', autocomplete: 'current-password' });

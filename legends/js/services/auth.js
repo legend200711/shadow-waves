@@ -16,6 +16,7 @@ import {
 import { COL } from '../core/config.js';
 import { store } from '../core/store.js';
 import { featureOn, requireFeature } from './platform.js';
+import { pushMemory } from '../core/push-open.js';
 
 export const USERNAME_RE = /^[a-z0-9_.]{3,24}$/;
 export function normalizeUsername(u = '') { return u.trim().replace(/^@/, '').toLowerCase(); }
@@ -113,12 +114,12 @@ export async function register({ email, password, displayName, username }) {
 
 export const login = (email, password) => signInWithEmailAndPassword(auth, email.trim(), password);
 export const loginWithGoogle = () => signInWithPopup(auth, new GoogleAuthProvider());
-/** Sign out: mark this Legend offline and end any admin session first (both need the sign-in). */
+/** Sign out: mark this Legend offline, stop their notifications in this browser and end any admin session first (all need the sign-in). */
 export async function logout() {
   try {
-    const [P, A] = await Promise.all([import('./presence.js'), import('./admin.js')]);
+    const [P, A, N] = await Promise.all([import('./presence.js'), import('./admin.js'), pushMemory().here ? import('./push.js').catch(() => null) : null]);
     A.dropAdminSession();
-    await Promise.race([P.stopPresence(), new Promise(r => setTimeout(r, 1500))]);
+    await Promise.race([Promise.all([P.stopPresence(), N?.signOutHere()]), new Promise(r => setTimeout(r, 1500))]);
   } catch {}
   return signOut(auth);
 }

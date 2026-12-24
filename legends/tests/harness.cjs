@@ -21,7 +21,10 @@ async function launch({ headless = true } = {}) {
 }
 
 async function newUser(browser, { viewport = { width: 390, height: 844 }, name = 'u' } = {}) {
-  const ctx = await browser.newContext({ viewport, permissions: ['camera', 'microphone', 'clipboard-read', 'clipboard-write'] });
+  return prepare(await browser.newContext({ viewport, permissions: ['camera', 'microphone', 'clipboard-read', 'clipboard-write'] }), name);
+}
+/** Serves the Firebase SDK to a browser context and opens its first page. */
+async function prepare(ctx, name) {
   await ctx.route('https://www.gstatic.com/firebasejs/12.18.0/**', route => {
     const file = path.join(FIREBASE_DIR, path.basename(new URL(route.request().url()).pathname));
     if (!fs.existsSync(file)) return route.fulfill({ status: 404, body: 'missing ' + file });
@@ -151,4 +154,4 @@ async function resetEmulators() {
 }
 async function uidOf(page) { return page.evaluate(async () => (await import('/legends/js/core/store.js')).store.get().user?.uid); }
 
-module.exports = { launch, newUser, appUrl, register, registerWithUid, login, go, adminSet, adminPatch, adminGet, adminList, adminDelete, resetEmulators, uidOf, APP_URL };
+module.exports = { launch, newUser, prepare, appUrl, register, registerWithUid, login, go, adminSet, adminPatch, adminGet, adminList, adminDelete, resetEmulators, uidOf, APP_URL };

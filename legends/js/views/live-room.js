@@ -46,7 +46,7 @@ export async function render(root, { params }) {
   const me = store.get().user.uid;
   const isHost = hostUid === me;
   const cleanups = [];
-  let room = null, role = null, stage = null, connecting = false, participants = [], videoNote = '', ended = false;
+  let toldT = 0, room = null, role = null, stage = null, connecting = false, participants = [], videoNote = '', ended = false;
   let out = null; // { block, reason, back }: the moderators removed me from this live
   let lastFlames = null, presence = [], battleCtl = null, myInvite = null, invites = [], incomingBattles = [], battleInvites = [];
   // Host: the page is closing (pagehide) / the away mark is being cleared after a reload.
@@ -131,6 +131,7 @@ export async function render(root, { params }) {
     mount(giftsChip, raw(icon('gift', 12)), fmtNum(r.giftCount || 0));
     const nextRole = isHost ? 'host' : r.seats[me] ? 'guest' : 'viewer';
     if (nextRole !== role) switchRole(nextRole, role);
+    if (isHost && !toldT) toldT = setTimeout(tellMyLegends, 5000);
     if (role === 'guest') applyHostControls(r.seats[me]);
     wrap.dataset.liveMode = L.liveMode(r);
     if ((r.link?.uid || null) !== (linkCtl?.partner.uid || null)) syncLink(r.link);
@@ -155,6 +156,12 @@ export async function render(root, { params }) {
   });
   cleanups.push(stopRoom);
 
+  /* ── "X is live", to everyone who follows me ── a moment after the start, so nobody is called to a live
+     that was ended at once. The Worker keeps who has heard it: a reload carries on where it was. */
+  cleanups.push(() => { clearTimeout(toldT); toldT = -1; });
+  function tellMyLegends() {
+    import('../services/push.js').then(P => P.tellFollowers(() => toldT !== -1 && !ended && room?.status === 'live')).catch(e => console.warn('[live] telling followers', e.message));
+  }
   /* ── Host heartbeat: rooms without one for 3 min are treated as ended ── */
   if (isHost) {
     L.heartbeat(hostUid);
@@ -263,7 +270,7 @@ export async function render(root, { params }) {
 
   /* ── Role switching (viewer ↔ guest) and the video connection ── */
   async function switchRole(next, prev) {
-    role = next; hostOff = {};
+    role = wrap.dataset.myRole = next; hostOff = {}; // on the page too: a tapped notification must not end this (core/push-open.js)
     if (prev === 'guest' && next === 'viewer') toast('You left the stage.');
     if (next === 'guest') toast('You\'re on stage!', { type: 'success' });
     await connect(next !== 'viewer');
@@ -1304,7 +1311,7 @@ export async function render(root, { params }) {
 
   /* ── End / leave ── */
   function showEnded(r) {
-    if (ended) return; ended = true;
+    if (ended) return; ended = true; wrap.dataset.myRole = '';
     mod.clear();
     recorder?.close({ sheet: true });
     stage?.disconnect(); battleCtl?.destroy();
@@ -1334,7 +1341,7 @@ export async function render(root, { params }) {
      document is still followed, so someone who is let back in can return. The phones that send
      video refuse this one as well (media.js policy.isRefused). */
   function showOut(o) {
-    out = o; ended = true;
+    out = o; ended = true; wrap.dataset.myRole = '';
     mod.clear();
     for (const f of cleanups.splice(0)) if (f !== stopRoom) { try { f(); } catch {} }
     cleanups.push(stopRoom);

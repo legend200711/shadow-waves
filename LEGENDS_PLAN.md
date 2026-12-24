@@ -39,14 +39,17 @@ legends/
   js/app.js                bootstrap, nav, auth gate, route table
   js/core/                 config, firebase, router, store, dom helpers, format;
                            adaptive.js (device, connection, performance modes),
-                           storage.js (Firebase Storage, loaded when uploading)
+                           storage.js (Firebase Storage, loaded when uploading),
+                           push-open.js (the page a tapped notification is about)
   js/services/             data access only (no DOM): auth, users, posts, flames,
                            comments, social, messages, notifications, live,
                            battles, gifts, reports, search, uploads,
-                           connection (offline / reconnecting)
+                           connection (offline / reconnecting),
+                           push (notifications on this device)
   js/ui/                   icons, toast, sheet/modal, flame, gift panel + FX,
                            shared components (avatar, post tile, empty/loading),
-                           net-status (the connection pill)
+                           net-status (the connection pill), push-ui and
+                           notice-banner (notifications)
   js/views/                one module per screen; each exports render(ctx)
                            returning a cleanup function
   js/views/admin.js        Admin Control Center shell: entry, 2FA, section menu
@@ -55,6 +58,7 @@ legends/
                            confirmed actions, charts
   shared/admin-roles.js    admin roles and permissions (the Worker enforces them)
   shared/live-mod.js       live moderators: permissions, limits (the Worker enforces them)
+  shared/push-kinds.js     kinds of notifications: their words, pages and limits
   tests/                   Playwright E2E against Firebase emulators,
                            and the real Worker code run in Node
   tools/preload.mjs        writes index.html's module preloading and sw.js's
@@ -62,6 +66,8 @@ legends/
   worker/legends-api.js    Legends Worker routes (imported by wave-worker.js)
   worker/admin-api.js      Admin Control Center API (mounted by legends-api.js)
   worker/live-mod-api.js   live moderators API (mounted by legends-api.js)
+  worker/push-api.js       notifications on phones and computers (mounted by legends-api.js)
+  worker/web-push.js       the Web Push standard: keys, encryption, sending
 ```
 
 Routing uses hash routes (`#/home`, `#/legend/:uid`, `#/live/:hostUid` …). They
@@ -138,7 +144,8 @@ the limitations. In short:
 | `follows/{a}_{b}` | a follows b | a |
 | `waveBlocks/{a}_{b}` | a blocked b | a |
 | `waveDMs/{a_b}` + `/msgs` | conversations and messages, read status, media | participants |
-| `notifications/{uid}/items` | flame, follow, message, comment, mention, live_invite, battle_invite, gift, live_mod | any user (as `fromUid`); owner reads |
+| `notifications/{uid}/items` | flame, follow, message, comment, mention, live_invite, battle_invite, gift, live_mod, live (somebody I follow went live) | any user (as `fromUid`); owner reads. `live` by the Worker |
+| `serverKeys`, `pushDevices`, `pushPrefs`, `pushLives` | notifications on phones and computers: the server's key, each browser's address, what each Legend wants to hear about, which lives were announced (`LEGENDS_NOTIFICATIONS.md`) | the Worker only. No app access at all |
 | `liveRooms/{hostUid}` | live room: engine `livekit` (historical marker for in-app rooms; video is phone-to-phone), title, category, seats{} (each guest's name, avatar and slot, and what the host switched off: forceMuted, forceCamOff), mutedUids, the moderators' badges and what they decided in this live (mods, mutes, removed, pinned), battleId, battleLobby (a Host vs Guests battle's invitations while they're out), guestLayout (the host's Host vs Guests layout), guestSpot (who the host put in that layout's big or crowned box, Featured competitor or Champion vs Challenger, and the battle it was picked in), viewers, flames, giftCount (gifts received this live) | host; viewers/flames counters; giftCount, and the moderators' actions, by the Worker |
 | `liveRooms/{hostUid}/liveMessages` | live chat | signed-in, not muted in this live or blocked from it |
 | `liveRooms/{hostUid}/invites/{uid}` | co-host invites and requests (moderators the host lets see them can read them) | host / invitee |
@@ -574,6 +581,7 @@ current announcements. The online counts come from the app's Realtime Database p
 | Battle records and win streaks | Deploy the site first, then publish the updated `firestore-wave.rules` (adds `battleStats/{uid}`, and finishing a duel must count it in both hosts' records). The new app finishes duels under the old rules too; the old app can't under the new ones. Until then duels finish as before without records (the app falls back), the counters don't appear and the Battles tab shows the figures worked out from the latest battles. Once published, an app version from before this change can't finish a duel on its own: the other host's phone, if newer, does, and a host's newer phone finishes leftover ones; installed apps update with the new cache version. No new indexes |
 | THE DAILY FLAME | Publish the updated `firestore-wave.rules` (Firebase console → Firestore → Rules). Until then the app says the Daily Flame isn't set up yet instead of pretending to work. Optional: `siteSettings/dailyFlame` (section 6). No Worker change, no new indexes |
 | Live moderators | Publish the updated `firestore-wave.rules` first (they also work with the app that is live), then deploy the site and the Worker (merging to `main` does both). No index, no secret, no Realtime Database or Storage change |
+| Notifications on phones and computers | Deploy the site and the Worker (merging to `main` does both). No rules, no index, no secret, no setting: the Worker makes its own key at the first use (`LEGENDS_NOTIFICATIONS.md`) |
 | Admin Control Center | 1. Publish the updated `firestore-wave.rules` and redeploy the Worker (section 9). 2. Nothing to create for the owner: the Worker and the rules name the owner account by its UID (`OWNER_UID`, `legendsOwnerUid()`). Once the Worker is deployed, the owner's app shows the Admin button on the next reload. An `adminRoles` record with role `owner`, if one exists, does nothing and can be deleted. 3. Optional, in Google Cloud IAM for the Worker's service account (`WAVE_SA_CLIENT_EMAIL`): Firebase Authentication Admin (turning off a banned account's sign-in, searching by email) and Firebase Realtime Database Viewer (online counts). Without them those parts say they are unavailable, and bans still apply through the rules. No new indexes: every admin query uses single-field indexes |
 | Classic live calls | Publish the updated `database-wave.rules.json` (Firebase console → Realtime Database → Rules). The host runs their room; viewers and guests reach only their own part of it. No page, Worker, Firestore or index change, and the paths LEGENDS lives use (`legendsMesh`, `livePresence`, `presence`) keep their rules. Going back means publishing the previous version of the file |
 | Rules | `firebase deploy --only firestore:rules,storage,database --project shadow-nexus-wave` |
@@ -610,14 +618,14 @@ Everything below runs locally against emulators. No production data is touched.
 |---|---|
 | `npm test` | `static` + `unit`: no servers needed |
 | `npm run check` / `test:static` | syntax of every JS file and inline script, imports resolve, JSON and rules files parse, `sw.js` pre-cache list and manifest icons exist, `version.mjs --check`, `preload.mjs --check`, `worker-bundle.mjs --check` (Node only) |
-| `npm run test:unit` | `verify-id-token.cjs` (Node), `webm-engine.cjs`, `sw-update.cjs` and `legacy-xss.cjs` (Chromium, ffmpeg) |
+| `npm run test:unit` | `verify-id-token.cjs` and `web-push.cjs` (Node), `webm-engine.cjs`, `sw-update.cjs` and `legacy-xss.cjs` (Chromium, ffmpeg) |
 | `npm run test:rules` | `*-rules.cjs` against the emulators |
 | `npm run test:e2e` | `e2e-*.cjs` against the emulators, the local Worker and a static server |
 | `npm run test:integration` | `rules` + `api-*.cjs` + `worker-prod-auth.cjs` |
 | `npm run test:all` | every group |
 | `npm run test:list` | every suite, its group and what it needs |
 
-`test:rules`, `test:e2e`, `test:integration`, `test:worker` and `test:all` pass `--start`: the runner starts the emulators, the Worker (:8787) and the static server (:5173) when they aren't already running, and stops only what it started. The tools aren't dependencies of the repository: put them in `./node_modules`, in `NODE_PATH` (Playwright) or in `TOOLS_DIR` (firebase-tools, `firebase@12.18.0`, `esbuild`, `workerd`); Java runs the emulators, ffmpeg the media suites. `npm run build` regenerates `legends/js/preload.js` and the Worker bundle; `npm run dev:emulators`, `dev:worker` and `dev:serve` start the servers by hand.
+`test:rules`, `test:e2e`, `test:integration`, `test:worker` and `test:all` pass `--start`: the runner starts the emulators, the Worker (:8787) and the static server (:5173) when they aren't already running, and stops only what it started. The tools aren't dependencies of the repository: put them in `./node_modules`, in `NODE_PATH` (Playwright) or in `TOOLS_DIR` (firebase-tools, `firebase@12.18.0`, `esbuild`, `workerd`); Java runs the emulators, ffmpeg the media suites; the `e2e-push` suites need `python3` with `dbus` and `gi`, and `dbus-daemon` (Linux). `npm run build` regenerates `legends/js/preload.js` and the Worker bundle; `npm run dev:emulators`, `dev:worker` and `dev:serve` start the servers by hand.
 
 * `legends/tests/sw-update.cjs`: a new deploy reaches devices. A local server answers like GitHub Pages (`Cache-Control: max-age=600`) and serves the real `sw.js` and two deploys; after the update the new service worker caches the new files (not the browser's cached copies), the page gets them, and they still load offline.
 * `legends/tests/legacy-xss.cjs`: the classic pages (`sfl-home`, `wave-classic`, `sfl-player`, `sfl-profile`, `sfl-search`, `sfl-notifications`, `snw-test-lab`, `live-hub`, `founder-panel`) show other users' documents as text. Each page runs with a stand-in for the Firebase SDK (nothing leaves the machine) serving titles, names, pictures, counters, comments, document ids and links that hold HTML, script and `javascript:` payloads; none may run or become markup, and they must still show as plain text. On `founder-panel`, every button that carries a name, title or id is pressed and must act on exactly that document. `sfl-login` and `sfl-splash` must follow `?next=` only to a page of this site. `XSS_ROOT=<dir>` runs it against another copy of the site (the original pages fail 59 of the 106 checks).
@@ -717,11 +725,12 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
   * crash recovery;
   * a failed save retried from the chip.
 * `legends/tests/verify-id-token.cjs`: the Worker's ID token check on its own, in Node, with locally signed tokens (13 checks; no emulator)
-* `legends/tests/worker-prod-auth.cjs`: the Worker as deployed: production mode, inside workerd, with RS256-signed ID tokens and a local stand-in for Google's keys and OAuth (42 checks, about 2 minutes). It covers:
+* `legends/tests/worker-prod-auth.cjs`: the Worker as deployed: production mode, inside workerd, with RS256-signed ID tokens and a local stand-in for Google's keys and OAuth (52 checks, about 2 minutes). It covers:
   * a correctly signed token sending TEST and paid gifts, getting ICE servers, uploading through both photo routes and deleting its own file;
   * forged, tampered, expired, future, wrong-project, wrong-issuer, unknown-key, unsigned, HS256, anonymous and uid-less tokens refused with 401, with nothing written;
   * Google's key set fetched once and cached, with junk key ids unable to force refetches;
-  * key rotation (new key accepted, retired key refused) and Google's key endpoint briefly failing.
+  * key rotation (new key accepted, retired key refused) and Google's key endpoint briefly failing;
+  * notifications on phones: sent to the push services' real addresses (answered by a stand-in), readable only by the browser they are for, in Apple's form for iPhones; the test services' addresses are refused.
 * `legends/tests/e2e-index-fallback.cjs`: the app on a database without the composite indexes LEGENDS added (19 checks). A test-only wrapper around the Firestore SDK refuses those queries the way production does. Messages, followers/following, gift history, battle history, the topic feed, #tag search, weekly flames and the live feed still load the right data in the right order, and no other screen depends on a missing index.
 * `legends/tests/e2e-social.cjs`: register, text/photo/video posts, feed autoplay, flames, Daily Flame, comments, follow, notifications (a notice that only looks like it comes from the LEGENDS team is neither shown nor counted), DMs with read receipts, privacy enforcement, followers-only posts, profile edit, search, gifting, responsive screenshots
 * `legends/tests/e2e-live.cjs`: 7 browsers, phone-to-phone video: go live, viewers, signaling rules, rogue-publisher rejection, viewer capacity, chat, flames, gifts, 6-person stage (request + invites), moderation (force-mute stops audio on other phones), layout changes, a duel scored by taps only (1 point a tap, a burst of 30 counts 30; a gift is paid, animated, shown and recorded but adds nothing; taps in the last second still count; co-hosts stay on screen and on stage), winner by taps, history, end live
@@ -730,6 +739,15 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
 * `legends/tests/e2e-guest-camera.cjs`: the host turns a guest's camera off and allows it again, from the ⋯ menu and the Stage sheet (its rows checked on two phone sizes and a desktop): the picture goes on every phone and in the recording, the guest's phone sends only black, the voice and the connections stay; the guest can't undo it (button, reload, database, a modified app); allowing it turns nobody's camera on; a battle goes on; a guest who leaves while the host's menu is open isn't put back on stage; a muted mic stays off on the guest's own phone after a reload; an app that was open while a new version arrived reloads itself when it opens a live
 * `legends/tests/e2e-go-live.cjs`: the Go Live button while the camera is still starting (49 checks): the tap counts and starts one live, with the title and choices as they are by then; the camera refused; leaving the page while it waits; an account that can't go live, and lives paused in the meantime; a start the database refuses; the camera already on; the moderators' window open meanwhile; a double tap on the button that opens the page; ten screens from 320 × 568 to 1366 × 768, upright and lying down, where everything is on the screen and nothing moves with the tap.
 * `legends/tests/e2e-battle-results.cjs`: the battle results on every screen (69 checks): 13 kinds of results (1, 2 and 3 a side, a free-for-all, Host vs Guests, host vs host with its rounds and a rematch asked for, draws) for the host, a guest and a viewer on 17 screens from 320 × 568 to 1920 × 1080, upright, lying down and with the keyboard open: no button of the live covered, nothing out of the card, the winner and the host's choices in view, the rest reachable by scrolling. Then with the buttons themselves on a small phone with six on stage: Leave stage, End live, the microphone, an invitation, a moderators' notice and the sound button while the results show, and the last guest leaving.
+* Notifications on phones and computers (`LEGENDS_NOTIFICATIONS.md`, section 8). A stand-in for the push services (`push-kit.cjs`) checks and decrypts every message; the `e2e-push` suites run in a Chromium that really shows notifications and is really tapped (`push-browser.cjs`, `notification-centre.py`):
+  * `legends/tests/web-push.cjs`: encryption and signatures against the examples in the standards, addresses, answers of the push services (38 checks, Node only);
+  * `legends/tests/api-push.cjs`: the server: every kind of notice, true and untrue, choices, limits, devices, lives with many followers, notices to everyone, the database rules (138 checks);
+  * `legends/tests/e2e-push.cjs`: LEGENDS closed, behind another tab and in front, the banner, blocked people, hosting (40 checks);
+  * `legends/tests/e2e-push-iphone.cjs`: iPhones in Safari and on the Home Screen, older and newer ones (29 checks);
+  * `legends/tests/e2e-push-settings.cjs`: offering, refusing, blocking, choices, off and on, what can go wrong (43 checks);
+  * `legends/tests/e2e-push-devices.cjs`: several devices, signing out, two people on one phone (27 checks);
+  * `legends/tests/e2e-push-kinds.cjs`: every kind, from what people do to the page a tap opens (26 checks);
+  * `legends/tests/e2e-push-screens.cjs`: the new screens on four sizes (13 checks).
 * Live moderators (`LEGENDS_LIVE_MODERATORS.md`, section 7):
   * `legends/tests/api-live-mods.cjs`: every server action, with and without the permission it needs (182 checks);
   * `legends/tests/live-mod-rules.cjs`: who can read what, that no app can write any of it, and chat, flames and stage requests of muted and blocked people (31 checks);
@@ -804,7 +822,7 @@ Suites (set `NODE_PATH` to a folder with `playwright`, `TOOLS_DIR` to one with t
 
 ## 12. Known limitations
 
-* Notifications are in-app (real-time badges and list); device push notifications are not wired up.
+* Notifications on phones and computers: see "Limits" in `LEGENDS_NOTIFICATIONS.md` (on an iPhone only from the Home Screen; not tried on real phones or in Safari; a push service may deliver late).
 * Host vs Guests: see "Remaining issues" in `LEGENDS_GUEST_BATTLES.md` (the rules must be published first; a guest whose phone closes stays in the battle until the host takes them out; small boxes on the host's own phone while the layout tray is open with six battling; in Host in the middle the host's box covers the inner edge of each competitor's shoulders, as in the design).
 * Live moderators: see "Remaining issues" in `LEGENDS_LIVE_MODERATORS.md` (who is watching can be read by any signed-in app, as before; a block is for one account; moderators need the server, the host can still mute and delete without it).
 * Host vs Host records count the battles finished from this update on, once the updated rules are published. Older battles stay in Recent battles, and the Battles tab says they aren't counted. The list, the most battled opponents and the stage battle record come from a host's latest 100 battles.

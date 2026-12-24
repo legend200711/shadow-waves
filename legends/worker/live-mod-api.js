@@ -95,6 +95,7 @@ async function act({ db, uid, body }, spec, fn) {
   /** The same tap, sent again because its answer got lost: it is done already. */
   const isDone = entry => { if (entry && entry.by?.uid !== uid) throw fail(409, 'conflict'); return !!entry; };
   for (let attempt = 0; ; attempt++) {
+    db.notices.length = 0;
     try {
       let pre = null;
       if (spec.pre) {
@@ -220,6 +221,7 @@ async function opTeamAdd(c) {
     if (active.some(m => m._id === t)) throw fail(409, 'already_moderator');
     if (active.length >= MAX_MODS) throw fail(409, 'team_full', { max: MAX_MODS });
     const who = { uid: t, name: nameOf(u), username: handleOf(u) };
+    db.notices.push({ to: t, type: 'live_mod', by: { displayName: ctx.me.name, username: ctx.me.username, avatar: ctx.avatar }, n: { fromUid: host, hostUid: host, lead: role === 'lead', saved } });
     const data = { mods: { [t]: role } }, mask = [at('mods', t)];
     if (live && mutedUntil(room, t, ctx.now)) { // trusted now, so not muted any more
       data.mutedUids = (room.mutedUids || []).filter(x => x !== t); mask.push('mutedUids', at('mutes', t));
@@ -657,7 +659,9 @@ export async function handleLiveMod(request, env, c, H) {
     memRate(`${counter}:${claims.sub}`, limit);
     let bearer;
     try { bearer = await H.serviceToken(env); } catch { throw fail(500, 'not_configured'); }
-    return H.json(c, 200, await OPS[op]({ db: makeDb(env, c, H, bearer), svc: services(env, c, H), uid: claims.sub, body }));
+    const db = makeDb(env, c, H, bearer), out = await OPS[op]({ db, svc: services(env, c, H), uid: claims.sub, body });
+    H.pushNotices(env, c, H, request, db.notices); // to the phone of a new moderator, or of a host whose live was ended
+    return H.json(c, 200, out);
   } catch (e) {
     if (e.code && e.status) return H.json(c, e.status, { error: e.code, ...e.extra });
     console.error('[legends/live/mod]', op, e.message, e.detail || '');

@@ -11,7 +11,9 @@
  *     tokens are refused with 401, and nothing is written for them;
  *   - Google's key set is fetched once and cached, and junk key ids can't force refetches;
  *   - key rotation: a new key is picked up and a retired key stops working;
- *   - if Google is briefly unreachable, keys already trusted keep working.
+ *   - if Google is briefly unreachable, keys already trusted keep working;
+ *   - phone notifications go out as deployed: the push services' real addresses (answered by the
+ *     stand-in here), signed and encrypted by Cloudflare's own crypto, and to no other address.
  *
  * Needs the Firestore emulator (8080), workerd (`npm i workerd` in TOOLS_DIR) and esbuild.
  * BUNDLE=<file> tests a built bundle (e.g. legends/worker/dist/wave-worker.bundle.js) instead of
@@ -24,6 +26,7 @@ const path = require('path');
 const { spawn, execFileSync } = require('child_process');
 const { generateKeyPairSync, sign: rsaSign, randomUUID } = require('crypto');
 const { adminSet, adminGet, adminList, resetEmulators } = require('./harness.cjs');
+const { subscription, receive, appleShows } = require('./push-kit.cjs');
 
 const P = 'shadow-nexus-wave';
 const REPO = path.resolve(__dirname, '../..');
@@ -53,7 +56,8 @@ const freePort = () => new Promise((res, rej) => { const s = net.createServer();
 const GOOGLE_MOCK = `
 import init from './init.json';
 let jwks = init.jwks, maxAge = init.maxAge, down = false;
-const state = { jwks: 0, x509: 0, token: 0, badAssertion: 0, firestore: 0, other: [] };
+const state = { jwks: 0, x509: 0, token: 0, badAssertion: 0, firestore: 0, push: [], other: [] };
+const PUSH = ['fcm.googleapis.com', 'web.push.apple.com', 'updates.push.services.mozilla.com', 'wns2-par02p.notify.windows.com'];
 const fromB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
 export default {
   async fetch(req, env) {
@@ -99,6 +103,11 @@ export default {
         method: req.method, headers: { 'content-type': 'application/json', authorization: 'Bearer owner' },
         body: ['GET', 'HEAD'].includes(req.method) ? undefined : await req.arrayBuffer(),
       });
+    }
+    if (PUSH.includes(u.hostname)) {
+      const bytes = new Uint8Array(await req.arrayBuffer());
+      state.push.push({ url: req.url, method: req.method, headers: Object.fromEntries(req.headers), body: btoa(String.fromCharCode(...bytes)) });
+      return new Response(null, { status: u.pathname.includes('/gone/') ? 410 : 201 });
     }
     state.other.push(u.hostname + u.pathname);
     return new Response('not reachable in this test', { status: 502 });
@@ -271,6 +280,40 @@ const googleWorker :Workerd.Worker = (
   ok(st.x509 === 0, 'the certificate list (unusable by Web Crypto) is not used');
   ok(st.token === 1 && st.badAssertion === 0, `the service-account sign-in worked and was cached (token calls ${st.token}, bad ${st.badAssertion})`);
   ok(st.other.length === 0, `no other outside hosts were called (${st.other.join(', ') || 'none'})`);
+
+  /* ── Phone notifications, as deployed ── */
+  const push = (idToken, op, body = {}) => json(`/legends/push/${op}`, { idToken, ...body });
+  const tH = token(A, userClaims(H, 'Hana Host'));
+  const asked = await push(tH, 'status'), key = asked.body.key;
+  ok(asked.status === 200 && Buffer.from(key || '', 'base64url').length === 65, `Cloudflare's crypto makes the server's key pair (${asked.status})`);
+  ok((await push(bad['a token signed with the wrong key'], 'status')).status === 401 && (await push(bad['an unsigned token (alg none)'], 'send', { to: H, id: 'x' })).status === 401, 'notifications refuse forged tokens');
+  const inside = await Promise.all(['http://127.0.0.1:8080/x', 'http://localhost/x', 'https://127.0.0.1/x', 'https://example.com/x'].map(e => push(tH, 'device', { sub: subscription(e).sub, name: 'x' })));
+  ok(inside.every(r => r.status === 400 && r.body.error === 'bad_endpoint'), `the test services' addresses, and any that isn't a push service, are refused (${inside.map(r => r.status)})`);
+  const phones = ['https://fcm.googleapis.com/fcm/send/abc:APA91', 'https://web.push.apple.com/QGt', 'https://updates.push.services.mozilla.com/wpush/v2/gAA', 'https://wns2-par02p.notify.windows.com/w/?token=BQY%3d', 'https://fcm.googleapis.com/gone/1'].map(subscription);
+  const joined = []; for (const p of phones) joined.push((await push(tH, 'device', { sub: p.sub, name: 'x' })).status);
+  ok(joined.every(s => s === 200), `devices of Google, Apple, Mozilla and Microsoft are accepted (${joined})`);
+  const msgId = randomUUID(), conv = `waveDMs/${[V, H].sort().join('_')}`, noticeId = randomUUID();
+  await adminSet(conv, { participants: [V, H], unread: { [H]: 1 } });
+  await adminSet(`${conv}/msgs/${msgId}`, { senderUid: V, receiverUid: H, text: 'Zażółć gęślą jaźń 🔥', read: false, createdAt: new Date() });
+  await adminSet(`notifications/${H}/items/${noticeId}`, { type: 'message', fromUid: V, msgId, read: false, ts: new Date() });
+  await adminSet(`liveRooms/${H}`, { hostId: H, hostName: 'Hana Host', status: 'live', engine: 'p2p', viewers: 1, flames: 0, seats: {}, startedAt: new Date(Date.now() - 60000) });
+  ok((await push(tV, 'send', { to: H, id: noticeId })).status === 200, 'a message is announced, and answered at once');
+  for (let i = 0; i < 40 && (await state()).push.length < 5; i++) await sleep(250);
+  const out = (await state()).push, opened = phones.map(p => {
+    const r = out.filter(x => x.url === p.sub.endpoint);
+    return r.length === 1 && r[0].method === 'POST' ? receive({ headers: r[0].headers, body: Buffer.from(r[0].body, 'base64'), origin: new URL(p.sub.endpoint).origin, ecdh: p.ecdh, auth: p.auth, key }) : { why: `${r.length} requests` };
+  });
+  const texts = opened.map(r => r.raw && JSON.parse(r.raw));
+  ok(opened.every(r => r.status === 201) && texts.every(t => (t.notification || t).title === 'Vic Viewer' && (t.notification || t).body === 'Zażółć gęślą jaźń 🔥' && t.path === `/messages/${V}`), `each gets one message with a valid signature for its own service, and can open it: "${texts[0]?.title}" / "${texts[0]?.body}" (${opened.map(r => r.why || 'ok')})`);
+  const apple = appleShows(opened[1].raw || '');
+  ok(apple.title === 'Vic Viewer' && apple.navigate === `https://waveshadownexussocial.online/?utm_source=pwa#/push?to=${encodeURIComponent(`/messages/${V}`)}&n=${noticeId}` && texts[1].show === 1 && !texts[0]?.show && !texts[0]?.web_push,
+    `the Apple device can show it by itself, and a tap opens the conversation on the site (${apple.why || 'ok'})`);
+  let mine = []; for (let i = 0; i < 20; i++) { mine = (await push(tH, 'status')).body.devices; if (mine.length === 4) break; await sleep(150); }
+  ok(mine.length === 4, `the browser that has turned notifications off is forgotten (${mine.length} of 5 left)`);
+  const kept = (await adminGet('serverKeys/webPush')).statements;
+  ok(Object.keys(kept).length === 4, `the four signed statements are kept for the other copies of the Worker (${Object.keys(kept).length})`);
+  st = await state();
+  ok(st.other.length === 0 && st.badAssertion === 0, `nothing else was called (${st.other.join(', ') || 'none'})`);
 
   /* ── 4. Key rotation: Google retires kid-a and signs with kid-b ── */
   await setMock({ jwks: { keys: [B.jwk] }, maxAge: 60 });

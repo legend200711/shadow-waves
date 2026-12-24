@@ -1,6 +1,6 @@
-// GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/worker/media-api.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/shared/live-mod.js + legends/worker/live-mod-api.js + legends/worker/legends-api.js.
+// GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/worker/media-api.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/shared/live-mod.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
 // For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild with `npm run build:worker`.
-// esbuild 0.28.2 · sources sha256 ebc93b0a7f00cf8f4d337e53ca281d88b2804aca38da934d3c8b60f37a40239f
+// esbuild 0.28.2 · sources sha256 bf09bba188287e0741d228fe23165288da9189b95a15e462082b82b7cd44a71e
 
 // legends/shared/gift-catalog.js
 var GIFTS = [
@@ -371,7 +371,19 @@ async function pool(items, n, fn) {
   }));
   return out;
 }
-var LIMITS = { read: [240, 6e4], write: [60, 6e4], sensitive: [30, 6e5], auth: [12, 6e5], ping: [6, 6e4], appeal: [5, 36e5] };
+var LIMITS = {
+  read: [240, 6e4],
+  write: [60, 6e4],
+  sensitive: [30, 6e5],
+  auth: [12, 6e5],
+  ping: [6, 6e4],
+  appeal: [5, 36e5],
+  push: [90, 6e4],
+  pushPair: [12, 6e4],
+  pushSet: [40, 6e4],
+  pushTest: [6, 6e4],
+  pushLive: [120, 6e4]
+};
 var REAUTH_SECONDS = 12 * 3600;
 var buckets = /* @__PURE__ */ new Map();
 function memRate(key, cls) {
@@ -405,6 +417,8 @@ function makeDb(env, c, H, bearer) {
   const db = {
     root,
     name,
+    notices: [],
+    // what notice() wrote: once the request has succeeded, their phones hear about it (push-api.js)
     async get(path) {
       try {
         return fromDoc(await call("GET", `${root}/${path}`));
@@ -444,9 +458,20 @@ function makeDb(env, c, H, bearer) {
     async commit(writes) {
       for (const part2 of chunk(writes, 450)) if (part2.length) await call("POST", `${root}:commit`, { writes: part2 });
     },
+    /**
+     * Adds 1 to a number and returns the new number, in one step: right however many do it at the same
+     * moment, and nobody has to wait. drop: fields to remove along the way.
+     */
+    async count1(path, field, { mustExist = false, drop = [] } = {}) {
+      const w = { update: { name: name(path), fields: {} }, updateMask: { fieldPaths: drop }, updateTransforms: [{ fieldPath: field, increment: H.enc(1) }], ...mustExist ? { currentDocument: { exists: true } } : {} };
+      const r = await call("POST", `${root}:commit`, { writes: [w] });
+      return Number(r.writeResults[0].transformResults[0].integerValue);
+    },
     /** fn(D) → { writes, result }; D(path) is the document as read in the transaction (or null). */
     async tx(paths, fn) {
+      const before = db.notices.length;
       for (let attempt = 0; attempt < 5; attempt++) {
+        db.notices.length = before;
         const { transaction } = await call("POST", `${root}:beginTransaction`, {});
         const rollback = () => call("POST", `${root}:rollback`, { transaction }).catch(() => {
         });
@@ -629,7 +654,8 @@ async function logDenied(db, A, op, why) {
   await db.commit([audit(db, A, "access_denied", { details: { op, why }, ok: false })]).catch(() => {
   });
 }
-function notice(db, uid, { title, body = "", kind = "admin", link: link2 = null, extra = {}, id = null }) {
+function notice(db, uid, { title, body = "", kind = "admin", link: link2 = null, extra = {}, id = null, phone = true }) {
+  if (phone) db.notices.push({ to: uid, type: kind, n: { title: str(title, 120), text: str(body, 600), link: link2 } });
   return db.set(`notifications/${uid}/items/${id || `adm_${autoId()}`}`, {
     type: kind,
     fromUid: TEAM.uid,
@@ -1090,7 +1116,7 @@ async function restrict(ctx, kind) {
   const uid = needUid(body.uid);
   notSelf(A, uid);
   const reason = needReason(body.reason);
-  const message = str(body.message, 500);
+  const message2 = str(body.message, 500);
   const days = body.days == null || body.days === "" ? null : Math.floor(Number(body.days));
   if (days != null && !(days >= 1 && days <= 3650)) throw fail(400, "bad_request", { field: "days" });
   if (kind === "live" && days == null) throw fail(400, "bad_request", { field: "days" });
@@ -1119,9 +1145,9 @@ async function restrict(ctx, kind) {
     }
     writes.push(db.set(`users/${uid}`, mod[0], { mask: mod[1] }));
     const type = kind === "ban" ? "ban" : kind === "live" ? "live_restriction" : "suspension";
-    writes.push(db.set(`moderationCases/${caseId}`, { uid, type, status: "active", reason, message, days, until, reportId, by: A.uid, byRole: A.role, byName: A.name, name: u.displayName || "", username: handleOf(u) }, { serverTime: ["at"] }));
+    writes.push(db.set(`moderationCases/${caseId}`, { uid, type, status: "active", reason, message: message2, days, until, reportId, by: A.uid, byRole: A.role, byName: A.name, name: u.displayName || "", username: handleOf(u) }, { serverTime: ["at"] }));
     const titles = { ban: "Your account has been banned", suspend: days ? `Your account is suspended for ${days} day${days === 1 ? "" : "s"}` : "Your account is suspended", live: `You can't go live for ${days} day${days === 1 ? "" : "s"}` };
-    writes.push(notice(db, uid, { title: titles[kind], body: message || "Open LEGENDS to see why and to appeal.", kind: "admin_action", extra: { caseId } }));
+    writes.push(notice(db, uid, { title: titles[kind], body: message2 || "Open LEGENDS to see why and to appeal.", kind: "admin_action", extra: { caseId } }));
     if (ending) writes.push(...endLiveWrites(db, room, uid, type, battlePath ? D(battlePath) : null, { userWrite: false }));
     if (reportId) writes.push(reportDone(db, A, reportId, type, caseId));
     writes.push(audit(db, A, `user_${kind === "live" ? "live_restrict" : kind}`, { targetType: "user", targetId: uid, targetUid: uid, reason, before: { moderation: u.moderation || null }, details: { days, caseId, endedLive: endNow && liveOn(room) } }));
@@ -1179,7 +1205,7 @@ async function opWarn({ A, db, body }) {
   const uid = needUid(body.uid);
   notSelf(A, uid);
   const reason = needReason(body.reason);
-  const message = str(body.message, 500) || reason;
+  const message2 = str(body.message, 500) || reason;
   const caseId = autoId();
   const reportId = body.reportId && ID.test(body.reportId) ? body.reportId : null;
   return db.tx([`users/${uid}`, `adminRoles/${uid}`, `adminRate/${A.uid}`], async (D) => {
@@ -1189,8 +1215,8 @@ async function opWarn({ A, db, body }) {
     return { writes: [
       rateWrite(db, A, D, "write"),
       db.set(`users/${uid}`, {}, { mask: [], inc: { "moderation.warnings": 1 } }),
-      db.set(`moderationCases/${caseId}`, { uid, type: "warning", status: "closed", reason, message, reportId, by: A.uid, byRole: A.role, byName: A.name, name: u.displayName || "", username: handleOf(u) }, { serverTime: ["at"] }),
-      notice(db, uid, { title: "A warning from the LEGENDS team", body: message, kind: "admin_warning", extra: { caseId } }),
+      db.set(`moderationCases/${caseId}`, { uid, type: "warning", status: "closed", reason, message: message2, reportId, by: A.uid, byRole: A.role, byName: A.name, name: u.displayName || "", username: handleOf(u) }, { serverTime: ["at"] }),
+      notice(db, uid, { title: "A warning from the LEGENDS team", body: message2, kind: "admin_warning", extra: { caseId } }),
       ...reportId ? [reportDone(db, A, reportId, "warning", caseId)] : [],
       audit(db, A, "user_warn", { targetType: "user", targetId: uid, targetUid: uid, reason, details: { caseId } })
     ], result: { ok: true, caseId, warnings: num(u.moderation?.warnings) + 1 } };
@@ -1851,7 +1877,7 @@ async function opNotifySend({ A, db, body }) {
   const failed = [];
   for (const part2 of chunk(targets, 400)) {
     try {
-      await db.commit(part2.map((u) => notice(db, u, { id: `adm_${bid}`, title, body: text, link: link2, kind: "admin", extra: { broadcastId: bid } })));
+      await db.commit(part2.map((u) => notice(db, u, { id: `adm_${bid}`, title, body: text, link: link2, kind: "admin", extra: { broadcastId: bid }, phone: false })));
       delivered += part2.length;
     } catch (e) {
       failed.push(...part2);
@@ -1863,6 +1889,7 @@ async function opNotifySend({ A, db, body }) {
   ]);
   return { ok: true, id: bid, targets: targets.length, delivered, failed: failed.length, notFound, capped };
 }
+var opNotifyPush = ({ A, body, env, c, H, request }) => H.pushBroadcast(env, c, H, request, needId(body.id), { everyone: A.perms.includes("notify.announce") });
 async function opNotifyList({ db }) {
   const rows = await db.query({ from: "adminBroadcasts", orderBy: [["createdAt", "DESCENDING"]], limit: 60 });
   return { broadcasts: rows.map((b) => ({ id: b._id, title: b.title, body: b.body || "", link: b.link || null, audience: b.audience, targets: num(b.targetCount), delivered: num(b.delivered), failed: num(b.failedCount), notFound: b.notFound || [], capped: !!b.capped, byName: b.byName || "", createdAt: b.createdAt || null })) };
@@ -2089,6 +2116,7 @@ var OPS = {
   "announcements/save": { fn: opAnnSave, perm: "notify.announce" },
   "announcements/delete": { fn: opAnnDelete, perm: "notify.announce" },
   "notify/send": { fn: opNotifySend, perm: "notify.targeted" },
+  "notify/push": { fn: opNotifyPush, perm: "notify.targeted" },
   "notify/list": { fn: opNotifyList, perm: "notify.targeted" },
   "notify/status": { fn: opNotifyStatus, perm: "notify.targeted" },
   analytics: { fn: opAnalytics, perm: "analytics.view" },
@@ -2132,6 +2160,7 @@ async function handleAdmin(request, env, c, H) {
     }
     const A = await authenticate(env, c, H, db, request, body, op, spec);
     const out = await spec.fn({ A, db, f, svc, body, form, env, c, H, request });
+    H.pushNotices(env, c, H, request, db.notices);
     return H.json(c, 200, out);
   } catch (e) {
     if (e.code && e.status) return H.json(c, e.status, { error: e.code, ...e.extra });
@@ -2222,8 +2251,8 @@ async function handleAppeal(request, env, c, H, db) {
   if (!claims) return H.json(c, 401, { error: "unauthenticated" });
   const uid = claims.sub;
   memRate(uid, "appeal");
-  const message = str(body.message, 1e3);
-  if (message.length < 10) return H.json(c, 400, { error: "message_too_short" });
+  const message2 = str(body.message, 1e3);
+  if (message2.length < 10) return H.json(c, 400, { error: "message_too_short" });
   const u = await db.get(`users/${uid}`);
   const r = restrictionOf(u);
   const type = body.type === "live" ? "live" : "account";
@@ -2235,7 +2264,7 @@ async function handleAppeal(request, env, c, H, db) {
       uid,
       caseId,
       type: type === "live" ? "live" : r.account.status === "banned" ? "ban" : "suspension",
-      message,
+      message: message2,
       status: "open",
       name: u.displayName || "",
       username: handleOf(u),
@@ -2377,6 +2406,7 @@ async function act({ db, uid, body }, spec, fn) {
     return !!entry;
   };
   for (let attempt = 0; ; attempt++) {
+    db.notices.length = 0;
     try {
       let pre = null;
       if (spec.pre) {
@@ -2445,11 +2475,11 @@ function saveState(ctx, T, action, patch = {}, { problem = 0, reason = "", detai
   ];
 }
 var tell = (ctx, T, kind, more = {}) => ctx.db.set(livePath(ctx.host, ctx.live, `notices/${T.who.uid}`), { id: ctx.id, kind, reason: "", level: 0, until: 0, ...more, atMs: ctx.now });
-var history = (ctx, action, { who = null, reason = "", detail = {}, reversible = false } = {}) => ctx.db.set(logPath(ctx.host, ctx.id), {
+var history = (ctx, action, { who: who2 = null, reason = "", detail = {}, reversible = false } = {}) => ctx.db.set(logPath(ctx.host, ctx.id), {
   action,
   live: ctx.live,
   by: ctx.me,
-  target: who,
+  target: who2,
   reason,
   detail,
   reversible,
@@ -2509,7 +2539,8 @@ async function opTeamAdd(c) {
     const { active, old } = teamIn(ctx);
     if (active.some((m) => m._id === t)) throw fail(409, "already_moderator");
     if (active.length >= MAX_MODS) throw fail(409, "team_full", { max: MAX_MODS });
-    const who = { uid: t, name: nameOf(u), username: handleOf2(u) };
+    const who2 = { uid: t, name: nameOf(u), username: handleOf2(u) };
+    db.notices.push({ to: t, type: "live_mod", by: { displayName: ctx.me.name, username: ctx.me.username, avatar: ctx.avatar }, n: { fromUid: host, hostUid: host, lead: role === "lead", saved } });
     const data = { mods: { [t]: role } }, mask = [at("mods", t)];
     if (live && mutedUntil(room, t, ctx.now)) {
       data.mutedUids = (room.mutedUids || []).filter((x) => x !== t);
@@ -2517,11 +2548,11 @@ async function opTeamAdd(c) {
     }
     return { writes: [
       old.filter((m) => m._id !== t).map((m) => db.del(modPath(host, m._id))),
-      db.set(modPath(host, t), { ...who, avatar: picOf(u.avatar), role, perms, emergency: false, saved, live: saved ? null : live, channel: D(teamPath(host))?.channel !== false, addedAt: ctx.now }),
+      db.set(modPath(host, t), { ...who2, avatar: picOf(u.avatar), role, perms, emergency: false, saved, live: saved ? null : live, channel: D(teamPath(host))?.channel !== false, addedAt: ctx.now }),
       saveTeam(ctx, [...active, { _id: t }]),
       live && roomWrite(ctx, data, mask),
-      history(ctx, "mod_add", { who, detail: { role, saved, gave: grantedPerms(perms).map((p) => p.key) } }),
-      teamLine(ctx, "event", `${who.name} joined the team as ${MOD_ROLES[role].label.toLowerCase()}.`, { who }),
+      history(ctx, "mod_add", { who: who2, detail: { role, saved, gave: grantedPerms(perms).map((p) => p.key) } }),
+      teamLine(ctx, "event", `${who2.name} joined the team as ${MOD_ROLES[role].label.toLowerCase()}.`, { who: who2 }),
       db.set(`notifications/${t}/items/${autoId()}`, { type: "live_mod", fromUid: host, fromName: ctx.me.name, fromAvatar: ctx.avatar, read: false, hostUid: host, lead: role === "lead", saved }, { serverTime: ["ts"] })
     ] };
   });
@@ -2549,13 +2580,13 @@ async function opTeamRemove(c) {
   return act(c, { hostOnly: !self, needsLive: false, paths: [path], pre: teamNow }, (ctx) => {
     const rec = ctx.D(path);
     if (!rec) throw fail(409, "not_a_moderator_now");
-    const who = whoIs(rec);
+    const who2 = whoIs(rec);
     return { writes: [
       ctx.db.del(path),
       saveTeam(ctx, teamIn(ctx).active.filter((m) => m._id !== t)),
       ctx.room && roomWrite(ctx, {}, [at("mods", t)]),
-      history(ctx, self ? "mod_leave" : "mod_remove", { who }),
-      teamLine(ctx, "event", self ? `${who.name} stepped down as a moderator.` : `${who.name} is no longer a moderator.`, { who })
+      history(ctx, self ? "mod_leave" : "mod_remove", { who: who2 }),
+      teamLine(ctx, "event", self ? `${who2.name} stepped down as a moderator.` : `${who2.name} is no longer a moderator.`, { who: who2 })
     ] };
   });
 }
@@ -2809,8 +2840,8 @@ var needText = (v) => {
   if (!t) throw fail(400, "text_required");
   return t;
 };
-function privateLine(ctx, mod, kind, text, who = null) {
-  const doc = { kind, text, live: ctx.live, mod: { uid: mod.uid, name: mod.name }, from: { ...ctx.me, avatar: ctx.avatar }, who, atMs: ctx.now };
+function privateLine(ctx, mod, kind, text, who2 = null) {
+  const doc = { kind, text, live: ctx.live, mod: { uid: mod.uid, name: mod.name }, from: { ...ctx.me, avatar: ctx.avatar }, who: who2, atMs: ctx.now };
   return [`${teamPath(ctx.host)}/inbox/${ctx.id}`, `${modPath(ctx.host, mod.uid)}/chat/${ctx.id}`].map((p) => ctx.db.set(p, doc, { mustNotExist: true }));
 }
 var opSay = (c) => {
@@ -2887,7 +2918,7 @@ async function opShutdown(c) {
     if (!D(teamPath(host))?.emergency?.includes(ctx.uid)) throw fail(403, "emergency_only");
     if (battlesOf(room).join() !== pre.battles.join()) throw changedMeanwhile();
     const stop = pre.battles.map((b) => D(`battles/${b}`)).filter((b) => b && (b.status === "active" || b.status === "invited"));
-    const owner = D(`users/${host}`), who = { uid: host, name: nameOf(owner), username: handleOf2(owner) };
+    const owner = D(`users/${host}`), who2 = { uid: host, name: nameOf(owner), username: handleOf2(owner) };
     return { writes: [
       db.set(roomPath(host), {
         status: "ended",
@@ -2905,7 +2936,7 @@ async function opShutdown(c) {
       db.set(`users/${host}`, { isLive: false }, { merge: true, mustExist: true }),
       stop.map((b) => db.set(`battles/${b._id}`, { status: "cancelled", cancelledBy: "moderator" }, { merge: true, mustExist: true, serverTime: ["endedAt"] })),
       publicLine(ctx, "The moderation team ended this live."),
-      history(ctx, "shutdown", { who, reason, detail: {
+      history(ctx, "shutdown", { who: who2, reason, detail: {
         title: str(room.title, 80),
         guests: Object.keys(room.seats || {}).length,
         viewers: num(room.viewers),
@@ -2969,10 +3000,756 @@ async function handleLiveMod(request, env, c, H) {
     } catch {
       throw fail(500, "not_configured");
     }
-    return H.json(c, 200, await OPS2[op]({ db: makeDb(env, c, H, bearer), svc: services(env, c, H), uid: claims.sub, body }));
+    const db = makeDb(env, c, H, bearer), out = await OPS2[op]({ db, svc: services(env, c, H), uid: claims.sub, body });
+    H.pushNotices(env, c, H, request, db.notices);
+    return H.json(c, 200, out);
   } catch (e) {
     if (e.code && e.status) return H.json(c, e.status, { error: e.code, ...e.extra });
     console.error("[legends/live/mod]", op, e.message, e.detail || "");
+    return H.json(c, 500, { error: "server_error" });
+  }
+}
+
+// legends/shared/push-kinds.js
+var MIN = 60;
+var HOUR = 60 * MIN;
+var DAY2 = 24 * HOUR;
+var PUSH_KINDS = [
+  { id: "messages", label: "Messages", icon: "message", desc: "Someone sends you a private message", most: 60, per: 10 * MIN },
+  { id: "live", label: "Lives", icon: "live", desc: "Someone you follow goes live" },
+  { id: "invites", label: "Invitations", icon: "battle", desc: "Someone invites you on stage, challenges you to a battle or makes you a moderator", most: 8, per: 10 * MIN },
+  { id: "comments", label: "Comments and mentions", icon: "comment", desc: "Someone comments on your post or mentions you", most: 15, per: 10 * MIN },
+  { id: "legends", label: "New Legends", icon: "userPlus", desc: "Someone starts following you", most: 10, per: 30 * MIN },
+  { id: "flames", label: "Flames", icon: "flame", desc: "Flames and Daily Flames on your posts", most: 6, per: 30 * MIN },
+  { id: "gifts", label: "Gifts", icon: "gift", desc: "Someone sends you a gift", most: 10, per: 15 * MIN },
+  { id: "clips", label: "Clips", icon: "scissors", desc: "Someone clips your live, or answers about your clip", most: 6, per: 30 * MIN },
+  { id: "team", label: "LEGENDS team", icon: "shield", desc: "News, and decisions about your account" }
+];
+var KIND_IDS = PUSH_KINDS.map((k) => k.id);
+var PUSH_TYPES = {
+  message: { kind: "messages", ttl: DAY2, urgency: "high", ring: true },
+  live: { kind: "live", ttl: 45 * MIN, urgency: "high", ring: true },
+  live_invite: { kind: "invites", ttl: 10 * MIN, urgency: "high", ring: true },
+  battle_invite: { kind: "invites", ttl: 10 * MIN, urgency: "high", ring: true },
+  live_mod: { kind: "invites", ttl: DAY2, urgency: "normal", ring: true },
+  comment: { kind: "comments", ttl: DAY2, urgency: "normal", ring: true },
+  mention: { kind: "comments", ttl: DAY2, urgency: "normal", ring: true },
+  follow: { kind: "legends", ttl: 2 * DAY2, urgency: "normal", ring: true },
+  flame: { kind: "flames", ttl: DAY2, urgency: "normal" },
+  daily_flame: { kind: "flames", ttl: DAY2, urgency: "normal" },
+  df_milestone: { kind: "flames", ttl: DAY2, urgency: "normal" },
+  gift: { kind: "gifts", ttl: 2 * DAY2, urgency: "normal", ring: true },
+  clip_request: { kind: "clips", ttl: 2 * DAY2, urgency: "normal", ring: true },
+  clip_new: { kind: "clips", ttl: 2 * DAY2, urgency: "normal", ring: true },
+  clip_approved: { kind: "clips", ttl: 2 * DAY2, urgency: "normal", ring: true },
+  clip_rejected: { kind: "clips", ttl: 2 * DAY2, urgency: "normal", ring: true }
+};
+var TEAM2 = { kind: "team", ttl: 3 * DAY2, urgency: "normal", ring: true };
+var pushType = (type) => Object.hasOwn(PUSH_TYPES, type) ? PUSH_TYPES[type] : /^admin(_[a-z]+)?$/.test(type || "") ? TEAM2 : null;
+var line = (v, n) => {
+  const s = String(v ?? "").replace(/\s+/g, " ").trim();
+  return s.length > n ? `${s.slice(0, n - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}\u2026` : s;
+};
+function pushText(type, n = {}) {
+  const name = line(n.name, 60) || "A Legend", text = line(n.text, 180);
+  switch (type) {
+    case "message":
+      return { title: n.count > 1 ? `${name} (${n.count})` : name, body: text || "Sent you a message." };
+    case "live": {
+      const t = line(n.title, 100);
+      return { title: `${name} is live`, body: t && t !== `${name} is live` ? t : "Tap to watch." };
+    }
+    case "live_invite":
+      return { title: `${name} invites you on stage`, body: line(n.title, 100) || "Tap to join their live." };
+    case "battle_invite":
+      return { title: `${name} challenges you to a battle`, body: "Open your live to answer." };
+    case "live_mod":
+      return { title: name, body: `Made you a ${n.lead ? "lead moderator" : "moderator"} of their ${n.saved ? "lives" : "live"}.` };
+    case "comment":
+      return { title: `${name} commented`, body: text || "Tap to read it." };
+    case "mention":
+      return { title: `${name} mentioned you`, body: text || "Tap to see where." };
+    case "follow":
+      return { title: name, body: "Became one of your Legends." };
+    case "flame":
+      return { title: name, body: `Ignited a Flame of Shadows on your post${n.total > 1 ? ` \xB7 ${n.total} flames` : "."}` };
+    case "daily_flame":
+      return { title: name, body: "Bestowed their Daily Flame of Shadows on your post \u2726" };
+    case "df_milestone":
+      return { title: name, body: `Reached Daily Flame Level ${Number(n.level) || 1}${n.tier ? ` (${line(n.tier, 40)})` : ""} in your community.` };
+    case "gift":
+      return { title: name, body: `Sent you ${line(n.giftName, 40) || "a gift"}${n.test ? " \xB7 TEST gift (no coins)" : n.coins ? ` (${n.coins} coins)` : ""}` };
+    case "clip_request":
+      return { title: name, body: "Clipped a moment from your live. Approve it to publish it." };
+    case "clip_new":
+      return { title: name, body: "Clipped a moment from your live." };
+    case "clip_approved":
+      return { title: name, body: "Approved your clip. It's live in Moments." };
+    case "clip_rejected":
+      return { title: name, body: "Didn't approve your clip." };
+    default:
+      return { title: line(n.title, 100) || "LEGENDS", body: text };
+  }
+}
+function pushPath(type, n = {}, to = "") {
+  const from = n.fromUid || "", post = n.postId ? `/post/${n.postId}` : "/notifications";
+  switch (type) {
+    case "message":
+      return `/messages/${from}`;
+    case "live":
+      return `/live/${from}`;
+    case "live_invite":
+      return `/live/${n.hostUid || from}`;
+    case "battle_invite":
+      return `/live/${to}`;
+    case "live_mod":
+      return `/live/${n.hostUid || from}`;
+    case "comment":
+    case "mention":
+    case "flame":
+    case "daily_flame":
+    case "clip_new":
+    case "clip_approved":
+      return post;
+    case "follow":
+      return `/legend/${from}`;
+    case "df_milestone":
+      return "/insights?tab=dailyflame";
+    case "gift":
+      return n.postId ? post : n.test ? `/legend/${from}` : "/insights?tab=gifts";
+    case "clip_request":
+      return "/replays?tab=requests";
+    case "clip_rejected":
+      return "/replays?tab=mine";
+    // From the team: a link to a page of LEGENDS opens it; an outside link is opened from the list.
+    default:
+      return typeof n.link === "string" && /^#\/[^\s]*$/.test(n.link) ? n.link.slice(1) : type === "admin_coins" ? "/insights?tab=gifts" : type === "admin_role" ? "/admin" : "/notifications";
+  }
+}
+function pushTag(type, n = {}) {
+  const from = n.fromUid || "";
+  switch (type) {
+    case "message":
+      return `dm:${from}`;
+    case "live":
+      return `live:${from}`;
+    case "live_invite":
+    case "battle_invite":
+    case "live_mod":
+    case "follow":
+      return `${type}:${from}`;
+    case "flame":
+    case "daily_flame":
+      return `flame:${n.postId || ""}`;
+    default:
+      return `${type}:${n.commentId || n.postId || n.id || from}`;
+  }
+}
+
+// legends/shared/daily-flame.js
+var MAX_LEVEL = 60;
+var LEVEL_XP = [
+  0,
+  10,
+  22,
+  36,
+  52,
+  71,
+  92,
+  116,
+  142,
+  171,
+  203,
+  238,
+  276,
+  317,
+  361,
+  409,
+  460,
+  515,
+  573,
+  635,
+  701,
+  771,
+  845,
+  923,
+  1005,
+  1092,
+  1183,
+  1279,
+  1379,
+  1484,
+  1594,
+  1709,
+  1829,
+  1954,
+  2084,
+  2220,
+  2361,
+  2508,
+  2660,
+  2818,
+  2982,
+  3152,
+  3328,
+  3510,
+  3698,
+  3893,
+  4094,
+  4302,
+  4516,
+  4737,
+  4965,
+  5200,
+  5442,
+  5691,
+  5947,
+  6211,
+  6482,
+  6761,
+  7047,
+  7341
+];
+var TIERS = [
+  { id: "starter", name: "Flame Starter", from: 1, to: 10, colors: ["#8fd3ff", "#2e7dff"] },
+  { id: "rising", name: "Rising Flame", from: 11, to: 20, colors: ["#b8f3ff", "#25b9ff"] },
+  { id: "keeper", name: "Flame Keeper", from: 21, to: 30, colors: ["#9dffd9", "#14b88a"] },
+  { id: "shadow", name: "Shadow Flame", from: 31, to: 40, colors: ["#cdc4ff", "#5b3dff"] },
+  { id: "legendary", name: "Legendary Flame", from: 41, to: 50, colors: ["#ffe7a3", "#ff9f3d"] },
+  { id: "eternal", name: "Eternal Flame", from: 51, to: 59, colors: ["#7fe3ff", "#a99bff", "#3ee6a8"] },
+  { id: "legend", name: "LEGEND OF THE FLAME", from: 60, to: 60, colors: ["#fff3c4", "#7fe3ff", "#a99bff", "#3ee6a8"] }
+];
+var DEFAULTS = Object.freeze({ enabled: true, baseXp: 10, streakBonusXp: 1, streakBonusCap: 10, levelXp: LEVEL_XP });
+function tierFor(level) {
+  return TIERS.find((t) => level >= t.from && level <= t.to) || TIERS[0];
+}
+var isMilestone = (level) => level % 10 === 0 || level === MAX_LEVEL;
+
+// legends/worker/web-push.js
+var te = new TextEncoder();
+var EC = { name: "ECDH", namedCurve: "P-256" };
+var toB64u = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+function fromB64u2(s) {
+  if (typeof s !== "string" || !/^[A-Za-z0-9_-]*={0,2}$/.test(s)) return null;
+  const b = s.replace(/=+$/, "").replace(/-/g, "+").replace(/_/g, "/");
+  try {
+    return Uint8Array.from(atob(b + "===".slice((b.length + 3) % 4)), (c) => c.charCodeAt(0));
+  } catch {
+    return null;
+  }
+}
+var concat = (...parts) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at2 = 0;
+  for (const p of parts) {
+    out.set(p, at2);
+    at2 += p.length;
+  }
+  return out;
+};
+var SERVICES = [/^fcm\.googleapis\.com$/, /(^|\.)push\.services\.mozilla\.com$/, /(^|\.)push\.apple\.com$/, /(^|\.)notify\.windows\.com$/];
+function pushTarget(endpoint, { local = false } = {}) {
+  if (typeof endpoint !== "string" || endpoint.length > 1500) return null;
+  let u;
+  try {
+    u = new URL(endpoint);
+  } catch {
+    return null;
+  }
+  if (u.username || u.password) return null;
+  const here = local && u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost");
+  if (!here && (u.protocol !== "https:" || u.port || !SERVICES.some((re) => re.test(u.hostname)))) return null;
+  return { url: u.href, host: u.host, origin: u.origin, apple: /(^|\.)push\.apple\.com$/.test(u.hostname) || here && u.pathname.startsWith("/apple/") };
+}
+async function pushKeys(p256dh, auth) {
+  const k = fromB64u2(p256dh), a = fromB64u2(auth);
+  if (!k || k.length !== 65 || k[0] !== 4 || !a || a.length !== 16) return null;
+  try {
+    await crypto.subtle.importKey("raw", k, EC, false, []);
+  } catch {
+    return null;
+  }
+  return { k: toB64u(k), a: toB64u(a) };
+}
+var hkdf = async (ikm, salt, info, bytes) => new Uint8Array(await crypto.subtle.deriveBits(
+  { name: "HKDF", hash: "SHA-256", salt, info },
+  await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]),
+  bytes * 8
+));
+var CEK_INFO = te.encode("Content-Encoding: aes128gcm\0");
+var NONCE_INFO = te.encode("Content-Encoding: nonce\0");
+var KEY_INFO = te.encode("WebPush: info\0");
+var MAX_MESSAGE = 4096 - 86 - 1 - 16;
+async function encryptMessage(text, k, a, fixed = null) {
+  const data = te.encode(text);
+  if (data.length > MAX_MESSAGE) throw new Error("message_too_long");
+  const theirs = fromB64u2(k), auth = fromB64u2(a);
+  const pair = fixed?.pair || await crypto.subtle.generateKey(EC, true, ["deriveBits"]);
+  const mine = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const shared = new Uint8Array(await crypto.subtle.deriveBits(
+    { name: "ECDH", public: await crypto.subtle.importKey("raw", theirs, EC, false, []) },
+    pair.privateKey,
+    256
+  ));
+  const ikm = await hkdf(shared, auth, concat(KEY_INFO, theirs, mine), 32);
+  const salt = fixed?.salt || crypto.getRandomValues(new Uint8Array(16));
+  const [cek, nonce] = await Promise.all([hkdf(ikm, salt, CEK_INFO, 16), hkdf(ikm, salt, NONCE_INFO, 12)]);
+  const key = await crypto.subtle.importKey("raw", cek, "AES-GCM", false, ["encrypt"]);
+  const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, key, concat(data, new Uint8Array([2]))));
+  return concat(salt, new Uint8Array([0, 0, 16, 0, mine.length]), mine, sealed);
+}
+var ECDSA = { name: "ECDSA", namedCurve: "P-256" };
+async function newServerKey() {
+  const pair = await crypto.subtle.generateKey(ECDSA, true, ["sign", "verify"]);
+  const { x, y, d } = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  return { publicKey: toB64u(await crypto.subtle.exportKey("raw", pair.publicKey)), x, y, d };
+}
+var importServerKey = ({ x, y, d }) => crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x, y, d }, ECDSA, false, ["sign"]);
+async function signStatement(key, { origin, exp, sub }) {
+  const part2 = (o) => toB64u(te.encode(JSON.stringify(o)));
+  const input = `${part2({ typ: "JWT", alg: "ES256" })}.${part2({ aud: origin, exp, sub })}`;
+  return `${input}.${toB64u(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, te.encode(input)))}`;
+}
+var topicOf = async (tag) => toB64u(await crypto.subtle.digest("SHA-256", te.encode(tag))).slice(0, 32);
+async function sendMessage({ target: target2, k, a, text, statement: statement2, publicKey, ttl, urgency = "normal", topic = null, wait = 1e4 }) {
+  try {
+    const r = await fetch(target2.url, {
+      method: "POST",
+      redirect: "manual",
+      signal: AbortSignal.timeout(wait),
+      headers: {
+        Authorization: `vapid t=${statement2}, k=${publicKey}`,
+        "Content-Encoding": "aes128gcm",
+        "Content-Type": "application/octet-stream",
+        TTL: String(Math.max(1, Math.floor(ttl))),
+        Urgency: urgency,
+        ...topic ? { Topic: topic } : {}
+      },
+      body: await encryptMessage(text, k, a)
+    });
+    const ok = r.status >= 200 && r.status < 300;
+    const why = ok ? "" : (await r.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 160);
+    if (ok) await r.body?.cancel().catch(() => {
+    });
+    return { ok, gone: r.status === 404 || r.status === 410, status: r.status, why };
+  } catch (e) {
+    return { ok: false, gone: false, status: 0, why: e.name === "TimeoutError" ? "timeout" : String(e.message).slice(0, 160) };
+  }
+}
+
+// legends/worker/push-api.js
+var SITE = "https://waveshadownexussocial.online";
+var APP = `${SITE}/?utm_source=pwa`;
+var KEY_DOC = "serverKeys/webPush";
+var MAX_JSON3 = 8 * 1024;
+var MAX_DEVICES = 10;
+var FRESH = 10 * 6e4;
+var PAUSE = 2500;
+var FOLLOWERS = 60;
+var SENDS = 12;
+var LIVE_START = 15 * 6e4;
+var LIVE_QUIET = 10 * 6e4;
+var DOC_ID2 = /^[A-Za-z0-9_-]{1,160}$/;
+var te2 = new TextEncoder();
+var chunk2 = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
+var deviceId = async (endpoint) => toB64u(await crypto.subtle.digest("SHA-256", te2.encode(endpoint)));
+var devicePath = (id) => `pushDevices/${id}`;
+var server = null;
+async function serverKey({ db }) {
+  if (server) return server;
+  let doc = await db.get(KEY_DOC);
+  if (!doc) {
+    const made = await newServerKey();
+    try {
+      await db.commit([db.set(KEY_DOC, { ...made, statements: {} }, { mustNotExist: true, serverTime: ["createdAt"] })]);
+      doc = made;
+    } catch (e) {
+      doc = await db.get(KEY_DOC);
+      if (!doc) throw e;
+    }
+  }
+  server = { publicKey: doc.publicKey, mark: doc.publicKey.slice(-12), key: await importServerKey(doc), statements: /* @__PURE__ */ new Map() };
+  for (const st of Object.values(doc.statements || {})) if (st?.origin && st.t) server.statements.set(st.origin, { exp: num(st.exp), t: st.t });
+  return server;
+}
+async function statement(ctx, origin) {
+  const s = await serverKey(ctx), now = Math.floor(Date.now() / 1e3);
+  let st = s.statements.get(origin);
+  if (!st || st.exp - now < 3600) {
+    const exp = now + 12 * 3600, slot = `s_${new URL(origin).host.replace(/[^A-Za-z0-9]/g, "_")}`;
+    st = { exp, t: signStatement(s.key, { origin, exp, sub: SITE }) };
+    s.statements.set(origin, st);
+    ctx.defer(st.t.then((t) => ctx.db.commit([ctx.db.set(KEY_DOC, { statements: { [slot]: { origin, exp, t } } }, { mask: [`statements.${slot}`], mustExist: true })])));
+  }
+  return st.t;
+}
+async function devicesOf({ db, f }, uids) {
+  const rows = (await Promise.all(chunk2(uids, 30).map((part2) => db.query({ from: "pushDevices", where: part2.length === 1 ? f.eq("uid", part2[0]) : f.in("uid", part2), limit: 300 })))).flat();
+  const map = /* @__PURE__ */ new Map();
+  for (const d of rows) map.set(d.uid, [...map.get(d.uid) || [], d]);
+  return map;
+}
+var forApple = ({ title, body, tag, badge, icon, ...rest }, d) => ({
+  web_push: 8030,
+  notification: { title, body, tag, navigate: `${APP}#/push?to=${encodeURIComponent(rest.path)}${rest.id ? `&n=${rest.id}` : ""}`, data: { path: rest.path } },
+  ...d.b && badge !== void 0 ? { app_badge: badge } : {},
+  ...rest,
+  show: 1
+});
+async function deliver(ctx, devices, msg, how) {
+  if (!devices.length) return [];
+  const s = await serverKey(ctx), topic = await topicOf(msg.tag);
+  const results = await Promise.all(devices.map(async (d) => {
+    const target2 = pushTarget(d.e, { local: ctx.emu });
+    if (!target2 || d.vk !== s.mark) return { id: d._id, ok: false, gone: true, status: 0 };
+    const r = await sendMessage({
+      target: target2,
+      k: d.k,
+      a: d.a,
+      text: JSON.stringify(target2.apple ? forApple(msg, d) : msg),
+      statement: await statement(ctx, target2.origin),
+      publicKey: s.publicKey,
+      ttl: how.ttl,
+      urgency: how.urgency,
+      topic
+    });
+    if (!r.ok && !r.gone) console.warn("[push]", target2.host, r.status, r.why);
+    return { id: d._id, ok: r.ok, gone: r.gone, status: r.status };
+  }));
+  const gone = results.filter((r) => r.gone);
+  if (gone.length) await ctx.db.commit(gone.map((r) => ctx.db.del(devicePath(r.id)))).catch((e) => console.warn("[push] forget", e.message));
+  return results;
+}
+var PICTURES = /^https:\/\/([a-z0-9-]+\.googleusercontent\.com|firebasestorage\.googleapis\.com|[a-z0-9-]+\.shadownexus\.social)\//;
+var picture = (ctx, v) => typeof v === "string" && v.length <= 600 && (v.startsWith(`${ctx.origin}/`) || PICTURES.test(v)) ? v : "";
+var who = (u) => {
+  const name = str(u?.displayName || u?.username || u?.usernameLower || "A Legend", 60), handle = str(u?.username || u?.usernameLower, 40);
+  return handle && /\b(legends|official|support|admin|moderator|team|staff)\b/i.test(name) ? `${name} (@${handle})` : name;
+};
+var message = (ctx, type, n, to, { icon = "", badge = null } = {}) => ({
+  v: 1,
+  type,
+  ...DOC_ID2.test(n.id || "") ? { id: n.id } : {},
+  ...pushText(type, n),
+  path: pushPath(type, n, to),
+  tag: pushTag(type, n),
+  at: Date.now(),
+  ...pushType(type)?.ring ? { ring: 1 } : {},
+  ...picture(ctx, icon) ? { icon } : {},
+  ...badge === null ? {} : { badge }
+});
+var isOff = (prefs, kind) => Array.isArray(prefs?.off) && prefs.off.includes(kind);
+var hosting = (room, now) => liveOn(room) && !(num(room.awayAt) > 0) && Math.abs(now - num(room.heartbeatAt)) < 12e4;
+async function mayRing({ db }, to, kind, prefs) {
+  const { most, per } = PUSH_KINDS.find((k) => k.id === kind);
+  if (!most) return true;
+  const slot = `${kind}_${Math.floor(Date.now() / 1e3 / per)}`, past = Object.keys(prefs?.rate || {}).filter((k) => k.startsWith(`${kind}_`) && k !== slot);
+  return await db.count1(`pushPrefs/${to}`, `rate.${slot}`, { drop: past.map((k) => `rate.${k}`) }) <= most;
+}
+var unreadOf = ({ db, f }, to) => db.count("items", f.eq("read", false), `notifications/${to}`).catch(() => null);
+var need = (v) => {
+  if (typeof v !== "string" || !DOC_ID2.test(v)) throw fail(400, "bad_notice");
+  return v;
+};
+var CHECKS = {
+  message: (n, from, to) => {
+    const conv = `waveDMs/${[from, to].sort().join("_")}`, msg = `${conv}/msgs/${need(n.msgId)}`;
+    return { paths: [conv, msg], facts: (D, fresh) => {
+      const m = D(msg);
+      return m && m.senderUid === from && m.receiverUid === to && fresh(m.createdAt) && !m.deleted && !m.read && { text: m.text || (m.mediaType === "video" ? "\u{1F3AC} Video" : "\u{1F5BC} Photo"), count: num(D(conv)?.unread?.[to]) };
+    } };
+  },
+  follow: (n, from, to) => ({ paths: [`follows/${from}_${to}`], facts: (D, fresh) => fresh(D(`follows/${from}_${to}`)?.createdAt) && {} }),
+  flame: (n, from, to) => {
+    const post = `videos/${need(n.postId)}`, flame = `flames/${from}_${n.postId}`;
+    return { paths: [post, flame], facts: (D, fresh) => D(post)?.creatorId === to && fresh(D(flame)?.createdAt) && { total: num(D(post).flames) } };
+  },
+  daily_flame: (n, from, to, now) => {
+    const post = need(n.postId), day = Math.floor(now / 864e5) * 864e5, days = [day, day - 864e5].map((d) => `dailyFlames/${from}_${d}`);
+    return { paths: days, facts: (D, fresh) => days.some((d) => D(d)?.postId === post && D(d).creatorId === to && fresh(D(d).createdAt)) && {} };
+  },
+  comment: (n, from, to) => {
+    const post = `videos/${need(n.postId)}`, c = `${post}/comments/${need(n.commentId)}`;
+    return { paths: [post, c], facts: (D, fresh) => D(post)?.creatorId === to && D(c)?.authorId === from && fresh(D(c).createdAt) && { text: D(c).text } };
+  },
+  mention: (n, from, to) => {
+    const post = `videos/${need(n.postId)}`, c = n.commentId ? `${post}/comments/${need(n.commentId)}` : null;
+    return { paths: [post, ...c ? [c] : []], facts: (D, fresh) => {
+      const p = D(post), by = c ? D(c) : p, me = String(D(`users/${to}`)?.usernameLower || D(`users/${to}`)?.username || "").toLowerCase();
+      if (!p || !by || (c ? by.authorId : by.creatorId) !== from || !fresh(by.createdAt) || !me || !(by.mentions || []).includes(me)) return null;
+      if (p.creatorId !== to && p.visibility === "private") return null;
+      return { text: c ? by.text : by.caption, ...p.creatorId !== to && p.visibility === "followers" ? { mustFollow: p.creatorId } : {} };
+    } };
+  },
+  live_invite: (n, from, to) => {
+    const room = `liveRooms/${from}`, inv = `${room}/invites/${to}`;
+    return { paths: [room, inv], facts: (D, fresh) => liveOn(D(room)) && D(inv)?.kind === "invite" && D(inv).status === "pending" && fresh(D(inv).createdAt) && { title: D(room).title, hostUid: from } };
+  },
+  battle_invite: (n, from, to) => {
+    const b = `battles/${need(n.battleId)}`;
+    return { paths: [b], facts: (D, fresh) => D(b)?.a === from && D(b).b === to && D(b).status === "invited" && fresh(D(b).createdAt) && {} };
+  },
+  df_milestone: (n, from, to) => {
+    const level = num(n.level), up = `dailyFlameCommunities/${to}/levelUps/${from}_${level}`;
+    return { paths: [up], facts: (D, fresh) => isMilestone(level) && fresh(D(up)?.at) && { level, tier: tierFor(level).name } };
+  },
+  ...Object.fromEntries([["clip_request", "pending"], ["clip_new", "published"]].map(([type, status]) => [type, (n, from, to) => {
+    const v = `videos/${need(n.postId)}`;
+    return { paths: [v], facts: (D, fresh) => D(v)?.kind === "clip" && D(v).creatorId === from && D(v).clip?.hostId === to && D(v).status === status && fresh(D(v).createdAt) && {} };
+  }])),
+  ...Object.fromEntries([["clip_approved", "published"], ["clip_rejected", "rejected"]].map(([type, status]) => [type, (n, from, to) => {
+    const v = `videos/${need(n.postId)}`;
+    return { paths: [v], facts: (D, fresh) => D(v)?.kind === "clip" && D(v).creatorId === to && D(v).clip?.hostId === from && D(v).status === status && fresh(D(v).reviewedAt) && {} };
+  }]))
+};
+var CHECKED_TYPES = Object.keys(CHECKS);
+async function fromLegend(ctx, to, id) {
+  const { db, uid: from } = ctx, item = `notifications/${to}/items/${id}`, prefsPath = `pushPrefs/${to}`;
+  const devices = (await devicesOf(ctx, [to])).get(to) || [];
+  if (!devices.length) return "no device";
+  const n = await db.get(item), how = n && Object.hasOwn(CHECKS, n.type) ? pushType(n.type) : null;
+  if (!how) return "nothing to send";
+  if (n.fromUid !== from) return "not theirs";
+  if (n.pushed) return "told already";
+  if (Math.abs(ctx.now - num(n.ts)) > FRESH) return "too old";
+  let check2;
+  try {
+    check2 = CHECKS[n.type](n, from, to, ctx.now);
+  } catch {
+    return "bad notice";
+  }
+  if (n.type === "message") await new Promise((r) => setTimeout(r, ctx.pause));
+  const m = await db.getMany([prefsPath, `users/${from}`, `users/${to}`, `waveBlocks/${to}_${from}`, `liveRooms/${to}`, ...check2.paths]);
+  const D = (p) => m.get(p) ?? null, prefs = D(prefsPath), now = Date.now(), fresh = (t) => typeof t === "number" && Math.abs(now - t) < FRESH;
+  const facts = check2.facts(D, fresh);
+  if (!facts) return "not true";
+  if (D(`waveBlocks/${to}_${from}`) || restrictionOf(D(`users/${from}`)).blocked || restrictionOf(D(`users/${to}`)).blocked) return "refused";
+  if (isOff(prefs, how.kind)) return "switched off";
+  if (hosting(D(`liveRooms/${to}`), now)) return "live now";
+  if (facts.mustFollow && !await db.get(`follows/${to}_${facts.mustFollow}`)) return "can't open it";
+  try {
+    memRate(`push:${from}:${to}`, "pushPair");
+  } catch {
+    return "too many from them";
+  }
+  if (await db.count1(item, "pushed", { mustExist: true }) !== 1) return "told already";
+  if (!await mayRing(ctx, to, how.kind, prefs)) return "too many";
+  if (n.type === "message" && prefs?.preview === false) facts.text = "";
+  const me = D(`users/${from}`), ids = { id, fromUid: from, postId: n.postId, commentId: n.commentId };
+  const sent = await deliver(ctx, devices, message(ctx, n.type, { ...ids, name: who(me), ...facts }, to, { icon: me?.avatar, badge: await unreadOf(ctx, to) }), how);
+  return `sent ${sent.filter((r) => r.ok).length}`;
+}
+async function opSend(ctx) {
+  const to = needUid(ctx.body.to), id = String(ctx.body.id || "");
+  if (to === ctx.uid || !DOC_ID2.test(id)) throw fail(400, "bad_request");
+  ctx.defer(fromLegend(ctx, to, id).then((r) => ctx.log(`${id}: ${r}`)));
+  return {};
+}
+function pushNotices(env, c, H, request, items) {
+  const list = items.filter((x) => pushType(x.type)).slice(0, 20);
+  if (!list.length || !c.defer) return;
+  c.defer((async () => {
+    const ctx = await context(env, c, H, request);
+    for (const { to, type, n, by } of list) {
+      const how = pushType(type), devices = (await devicesOf(ctx, [to])).get(to) || [];
+      if (!devices.length) continue;
+      const [m, badge] = await Promise.all([ctx.db.getMany([`pushPrefs/${to}`, `users/${to}`, `liveRooms/${to}`]), unreadOf(ctx, to)]);
+      const prefs = m.get(`pushPrefs/${to}`);
+      if (isOff(prefs, how.kind) || hosting(m.get(`liveRooms/${to}`), Date.now()) || how.kind !== "team" && restrictionOf(m.get(`users/${to}`)).blocked) continue;
+      if (!await mayRing(ctx, to, how.kind, prefs)) continue;
+      const sent = await deliver(ctx, devices, message(ctx, type, { ...n, ...by ? { name: who(by) } : {} }, to, { icon: by?.avatar, badge }), how);
+      ctx.log(`${type}: sent ${sent.filter((r) => r.ok).length}`);
+    }
+  })());
+}
+function fit(people, wants) {
+  const send = [];
+  for (let i = 0; i < people.length; i++) {
+    const d = wants(people[i]);
+    if (send.length && send.length + d.length > SENDS) return [i, send];
+    send.push(...d);
+  }
+  return [people.length, send];
+}
+async function opLive(ctx) {
+  const { db, f, uid, now } = ctx, state = `pushLives/${uid}`;
+  const m = await db.getMany([`liveRooms/${uid}`, `users/${uid}`, state, `pushPrefs/${uid}`]);
+  const room = m.get(`liveRooms/${uid}`), me = m.get(`users/${uid}`), was = m.get(state);
+  if (!liveOn(room) || !num(room?.startedAt)) throw fail(409, "not_live");
+  if (restrictionOf(me).blocked) throw fail(403, "account_restricted");
+  if (m.get(`pushPrefs/${uid}`)?.tell === false) return { done: true };
+  const live = room.startedAt, same = was?.live === live;
+  if (same && was.done) return { done: true };
+  if (!same && now - live > LIVE_START) return { done: true };
+  if (!same && was && now - num(was.at) < LIVE_QUIET) {
+    await db.commit([db.set(state, { live, at: was.at, after: null, done: true })]);
+    return { done: true };
+  }
+  const after = same ? was.after || null : null;
+  const page = await db.query({ from: "follows", where: f.eq("followee", uid), orderBy: [["__name__", "ASCENDING"]], limit: FOLLOWERS, ...after ? { startAfter: [{ ref: `follows/${after}` }] } : {} });
+  const people = page.map((e) => String(e.follower || ""));
+  const [devices, mine, theirs] = !people.length ? [/* @__PURE__ */ new Map(), [], []] : await Promise.all([
+    devicesOf(ctx, [...new Set(people.filter(Boolean))]),
+    db.query({ from: "waveBlocks", where: f.eq("blockerId", uid), limit: 1e3 }),
+    db.query({ from: "waveBlocks", where: f.eq("blockedId", uid), limit: 1e3 })
+  ]);
+  const prefs = devices.size ? await db.getMany([...devices.keys()].map((u) => `pushPrefs/${u}`)) : /* @__PURE__ */ new Map();
+  const apart = /* @__PURE__ */ new Set([...mine.map((b) => b.blockedId), ...theirs.map((b) => b.blockerId), uid, ""]);
+  const [n, send] = fit(people, (u) => apart.has(u) || isOff(prefs.get(`pushPrefs/${u}`), "live") ? [] : devices.get(u) || []);
+  const done = n === people.length && page.length < FOLLOWERS;
+  const mineNow = await db.tx([state], (D) => {
+    const s = D(state), moved = [s, was].map((x) => x ? [x.live, x.at, x.after || null, !!x.done].join() : "");
+    return moved[0] !== moved[1] ? { writes: [], result: false } : { writes: [db.set(state, { live, at: same ? num(was.at) : now, after: n ? page[n - 1]._id : after, done })], result: true };
+  });
+  if (!mineNow) return { done: false };
+  const title = str(room.title, 100), name = str(me?.displayName || room.hostName || "A Legend", 60);
+  const inLists = people.slice(0, n).filter((u) => !apart.has(u) && /^[A-Za-z0-9_-]{1,128}$/.test(u));
+  await db.commit(inLists.map((u) => db.set(`notifications/${u}/items/live_${uid}`, {
+    type: "live",
+    fromUid: uid,
+    fromName: name,
+    fromAvatar: str(me?.avatar, 1e3),
+    fromUsername: str(me?.username || me?.usernameLower, 40),
+    hostUid: uid,
+    title,
+    read: false
+  }, { serverTime: ["ts"] })));
+  const sent = await deliver(ctx, send, message(ctx, "live", { id: `live_${uid}`, fromUid: uid, name: who(me || { displayName: name }), title }, "", { icon: me?.avatar }), pushType("live"));
+  ctx.log(`live: ${inLists.length} told, sent ${sent.filter((r) => r.ok).length}`);
+  return { done };
+}
+async function pushBroadcast(env, c, H, request, id, { everyone }) {
+  const ctx = await context(env, c, H, request), { db } = ctx, path = `adminBroadcasts/${id}`;
+  const b = await db.get(path);
+  if (!b) throw fail(404, "not_found");
+  if (b.audience === "all" && !everyone) throw fail(403, "forbidden", { perm: "notify.announce" });
+  const at2 = b.push?.at ?? (b.audience === "all" ? "" : 0);
+  if (b.push?.done) return { done: true };
+  if (ctx.now - num(b.createdAt) > 36e5) return { done: true };
+  let send, next, done;
+  if (b.audience === "all") {
+    const rows = await db.query({ from: "pushDevices", orderBy: [["__name__", "ASCENDING"]], limit: SENDS, ...at2 ? { startAfter: [{ ref: devicePath(at2) }] } : {} });
+    const prefs = rows.length ? await db.getMany(rows.map((d) => `pushPrefs/${d.uid}`)) : /* @__PURE__ */ new Map();
+    send = rows.filter((d) => !isOff(prefs.get(`pushPrefs/${d.uid}`), "team"));
+    next = rows.at(-1)?._id || at2;
+    done = rows.length < SENDS;
+  } else {
+    const people = (b.targets || []).slice(at2, at2 + 30);
+    const devices = people.length ? await devicesOf(ctx, people) : /* @__PURE__ */ new Map();
+    const prefs = devices.size ? await db.getMany([...devices.keys()].map((u) => `pushPrefs/${u}`)) : /* @__PURE__ */ new Map();
+    const [n, list] = fit(people, (u) => isOff(prefs.get(`pushPrefs/${u}`), "team") ? [] : devices.get(u) || []);
+    send = list;
+    next = at2 + n;
+    done = next >= (b.targets || []).length;
+  }
+  const ok = await db.tx([path], (D) => D(path) && (D(path).push?.at ?? (b.audience === "all" ? "" : 0)) === at2 && !D(path).push?.done ? { writes: [db.set(path, { push: { at: next, done } }, { merge: true, mustExist: true })], result: true } : { writes: [], result: false });
+  if (!ok) return { done: false };
+  const sent = await deliver(ctx, send, message(ctx, "admin", { id: `adm_${id}`, title: b.title, text: b.body, link: b.link }, ""), pushType("admin"));
+  ctx.log(`broadcast: sent ${sent.filter((r) => r.ok).length}`);
+  return { done };
+}
+var choices = (prefs) => ({ off: (prefs?.off || []).filter((k) => KIND_IDS.includes(k)), preview: prefs?.preview !== false, tell: prefs?.tell !== false });
+async function opStatus(ctx) {
+  const { db, uid, body } = ctx, here = body.endpoint ? await deviceId(String(body.endpoint)) : null;
+  const [s, prefs, devices] = await Promise.all([serverKey(ctx), db.get(`pushPrefs/${uid}`), devicesOf(ctx, [uid])]);
+  const list = (devices.get(uid) || []).sort((a, b) => num(b.seen) - num(a.seen));
+  return { key: s.publicKey, ...choices(prefs), devices: list.map((d) => ({ id: d._id, name: d.name, at: num(d.at), seen: num(d.seen), here: d._id === here })) };
+}
+async function opDevice(ctx) {
+  const { db, uid, now, body } = ctx, sub = body.sub || {};
+  const target2 = pushTarget(sub.endpoint, { local: ctx.emu });
+  if (!target2) throw fail(400, "bad_endpoint");
+  const keys = await pushKeys(sub.keys?.p256dh, sub.keys?.auth);
+  if (!keys) throw fail(400, "bad_keys");
+  const s = await serverKey(ctx), id = await deviceId(sub.endpoint), old = body.old ? await deviceId(String(body.old)) : null;
+  const mine = (await devicesOf(ctx, [uid])).get(uid) || [], known = mine.find((d) => d._id === id);
+  if (body.renew === true && !known) return { gone: true, key: s.publicKey };
+  const others = mine.filter((d) => d._id !== id && d._id !== old).sort((a, b) => num(b.seen) - num(a.seen));
+  await db.commit([
+    db.set(devicePath(id), { uid, e: sub.endpoint, ...keys, vk: s.mark, name: str(body.name, 40) || "This device", at: num(known?.at) || now, seen: now, ...body.app === true ? { b: true } : {} }),
+    ...[...mine.filter((d) => d._id === old && d._id !== id), ...others.slice(MAX_DEVICES - 1)].map((d) => db.del(devicePath(d._id)))
+  ]);
+  return { id, key: s.publicKey, ...choices(await db.get(`pushPrefs/${uid}`)) };
+}
+async function opRemove2(ctx) {
+  const { db, uid, body } = ctx, id = body.endpoint ? await deviceId(String(body.endpoint)) : String(body.id || "");
+  if (!/^[A-Za-z0-9_-]{43}$/.test(id)) throw fail(400, "bad_request");
+  const d = await db.get(devicePath(id));
+  if (d && d.uid === uid) await db.commit([db.del(devicePath(id))]);
+  return {};
+}
+async function opPrefs(ctx) {
+  const { db, uid, body } = ctx, patch = {};
+  if (body.off !== void 0) {
+    if (!Array.isArray(body.off) || body.off.length > PUSH_KINDS.length || !body.off.every((k) => KIND_IDS.includes(k))) throw fail(400, "bad_request", { field: "off" });
+    patch.off = [...new Set(body.off)];
+  }
+  for (const k of ["preview", "tell"]) if (body[k] !== void 0) {
+    if (typeof body[k] !== "boolean") throw fail(400, "bad_request", { field: k });
+    patch[k] = body[k];
+  }
+  if (!Object.keys(patch).length) throw fail(400, "bad_request");
+  await db.commit([db.set(`pushPrefs/${uid}`, patch, { merge: true })]);
+  return choices(await db.get(`pushPrefs/${uid}`));
+}
+async function opTest(ctx) {
+  const d = await ctx.db.get(devicePath(await deviceId(String(ctx.body.endpoint || ""))));
+  if (!d || d.uid !== ctx.uid) return { result: "gone" };
+  const msg = { v: 1, type: "test", title: "Notifications are on", body: "LEGENDS tells you here about messages, lives and more.", path: "/settings", tag: "test", at: Date.now(), ring: 1, show: 1 };
+  const [r] = await deliver(ctx, [d], msg, { ttl: 60, urgency: "high" });
+  return { result: r.ok ? "sent" : r.gone ? "gone" : "failed", status: r.status };
+}
+async function context(env, c, H, request, more = {}) {
+  const db = makeDb(env, c, H, await H.serviceToken(env)), emu = H.isEmu(env);
+  return {
+    db,
+    f: F(H),
+    emu,
+    now: Date.now(),
+    origin: new URL(request.url).origin,
+    defer: c.defer,
+    pause: emu && env.PUSH_PAUSE_MS ? Number(env.PUSH_PAUSE_MS) : PAUSE,
+    log: emu ? (s) => console.log("[push]", s) : () => {
+    },
+    ...more
+  };
+}
+var OPS3 = {
+  status: [opStatus, "read"],
+  device: [opDevice, "pushSet"],
+  "device/remove": [opRemove2, "pushSet"],
+  prefs: [opPrefs, "pushSet"],
+  test: [opTest, "pushTest"],
+  send: [opSend, "push"],
+  live: [opLive, "pushLive"]
+};
+async function handlePush(request, env, c, H) {
+  const op = new URL(request.url).pathname.slice("/legends/push/".length);
+  if (!Object.hasOwn(OPS3, op)) return H.json(c, 404, { error: "not_found" });
+  try {
+    const text = await request.text();
+    if (text.length > MAX_JSON3) throw fail(413, "too_large");
+    let body;
+    try {
+      body = JSON.parse(text || "{}");
+    } catch {
+      throw fail(400, "invalid_json");
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw fail(400, "invalid_json");
+    const claims = await H.verify(env, c, body.idToken);
+    if (!claims) throw fail(401, "unauthenticated");
+    const [fn, limit] = OPS3[op];
+    memRate(`push:${claims.sub}`, limit);
+    let ctx;
+    try {
+      ctx = await context(env, c, H, request, { uid: claims.sub, body });
+    } catch {
+      throw fail(500, "not_configured");
+    }
+    return H.json(c, 200, { ok: true, ...await fn(ctx) });
+  } catch (e) {
+    if (e.code && e.status) return H.json(c, e.status, { error: e.code, ...e.extra });
+    console.error("[legends/push]", op, e.message, e.detail || "");
     return H.json(c, 500, { error: "server_error" });
   }
 }
@@ -3188,15 +3965,15 @@ async function handleGift(request, env, c) {
   const claims = await verify(env, c, body.idToken);
   if (!claims) return json(c, 401, { error: "unauthenticated" });
   const uid = claims.sub;
-  const { giftId, recipientUid, context = {}, clientTxId } = body;
+  const { giftId, recipientUid, context: context2 = {}, clientTxId } = body;
   const wantTest = body.mode === "test";
   const builtIn = GIFTS.find((g) => g.id === giftId);
   if (!builtIn && !/^[a-z0-9_]{3,40}$/.test(giftId || "")) return json(c, 400, { error: "unknown_gift" });
   if (!UID_RE.test(recipientUid || "")) return json(c, 400, { error: "invalid_recipient" });
   if (recipientUid === uid) return json(c, 400, { error: "self_gift" });
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(clientTxId || "")) return json(c, 400, { error: "invalid_tx" });
-  if (!["post", "live", "battle", "profile"].includes(context.type) || !DOC_ID_RE.test(context.id || "")) return json(c, 400, { error: "invalid_context" });
-  if (context.type === "battle" && !DOC_ID_RE.test(context.battleId || "")) return json(c, 400, { error: "invalid_context" });
+  if (!["post", "live", "battle", "profile"].includes(context2.type) || !DOC_ID_RE.test(context2.id || "")) return json(c, 400, { error: "invalid_context" });
+  if (context2.type === "battle" && !DOC_ID_RE.test(context2.battleId || "")) return json(c, 400, { error: "invalid_context" });
   if (!isEmu(env) && (!env.WAVE_SA_CLIENT_EMAIL || !env.WAVE_SA_PRIVATE_KEY)) return json(c, 500, { error: "not_configured" });
   let bearer;
   try {
@@ -3219,10 +3996,10 @@ async function handleGift(request, env, c) {
     ent: `testEntitlements/${uid}`,
     testTx: `testGiftTransactions/${uid}/gifts/${testTxId}`
   };
-  if (context.type === "post") paths.post = `videos/${context.id}`;
-  if (context.type === "live" || context.type === "battle") paths.room = `liveRooms/${context.id}`;
-  if (context.type === "battle") paths.battle = `battles/${context.battleId}`;
-  if (context.type === "battle" && recipientUid !== context.id) paths.recipientRoom = `liveRooms/${recipientUid}`;
+  if (context2.type === "post") paths.post = `videos/${context2.id}`;
+  if (context2.type === "live" || context2.type === "battle") paths.room = `liveRooms/${context2.id}`;
+  if (context2.type === "battle") paths.battle = `battles/${context2.battleId}`;
+  if (context2.type === "battle" && recipientUid !== context2.id) paths.recipientRoom = `liveRooms/${recipientUid}`;
   for (let attempt = 0; attempt < 4; attempt++) {
     const { transaction } = await fs(env, c, "POST", `${root}:beginTransaction`, {}, bearer);
     const got = await fs(env, c, "POST", `${root}:batchGet`, { documents: Object.values(paths).map((p) => `${root}/${p}`), transaction }, bearer);
@@ -3258,34 +4035,34 @@ async function handleGift(request, env, c) {
     const balance = typeof D.wallet?.shadowCoins === "number" ? D.wallet.shadowCoins : 0;
     if (!test && balance < price) return fail2(402, "insufficient_coins", { balance, price });
     let side = null;
-    if (context.type === "profile" && context.id !== recipientUid) return fail2(400, "bad_context");
-    if (context.type === "post" && (!D.post || D.post.creatorId !== recipientUid)) return fail2(400, "bad_context");
-    if (context.type === "live") {
+    if (context2.type === "profile" && context2.id !== recipientUid) return fail2(400, "bad_context");
+    if (context2.type === "post" && (!D.post || D.post.creatorId !== recipientUid)) return fail2(400, "bad_context");
+    if (context2.type === "live") {
       const r = D.room;
       const on = r && (r.status ? r.status === "live" : r.isLive === true);
       if (!r) return fail2(400, "bad_context", { reason: "live_not_found" });
       if (!on) return fail2(400, "bad_context", { reason: "live_not_on" });
-      if (!((r.hostId || context.id) === recipientUid || r.seats?.[recipientUid])) return fail2(400, "bad_context", { reason: "recipient_not_in_live" });
+      if (!((r.hostId || context2.id) === recipientUid || r.seats?.[recipientUid])) return fail2(400, "bad_context", { reason: "recipient_not_in_live" });
     }
-    const stage = context.type === "battle" && D.battle?.kind === "stage";
-    if (context.type === "battle") {
+    const stage = context2.type === "battle" && D.battle?.kind === "stage";
+    if (context2.type === "battle") {
       const b = D.battle, now = Date.now();
       if (!b || b.status !== "active" || now < b.startsAt || now > b.endsAt + 2e3) return fail2(409, "battle_not_running");
       if (stage) {
         const r = D.room, on = r && (r.status ? r.status === "live" : r.isLive === true);
-        if (context.id !== b.room || !on) return fail2(400, "bad_context", { reason: "live_not_on" });
+        if (context2.id !== b.room || !on) return fail2(400, "bad_context", { reason: "live_not_on" });
         if (!b.teamOf?.[recipientUid]) return fail2(400, "bad_context", { reason: "recipient_not_in_battle" });
         side = String(b.teamOf[recipientUid]);
       } else {
         if (recipientUid !== b.a && recipientUid !== b.b) return fail2(400, "bad_context");
-        if (!D.room || context.id !== b.a && context.id !== b.b) return fail2(400, "bad_context");
+        if (!D.room || context2.id !== b.a && context2.id !== b.b) return fail2(400, "bad_context");
         side = recipientUid === b.a ? "A" : "B";
       }
     }
     const senderName = D.sender?.displayName || "A Legend", senderAvatar = D.sender?.avatar || "";
     const senderUsername = String(D.sender?.username || D.sender?.usernameLower || "");
     const recipientName = D.recipient.displayName || "Legend";
-    const isLive = context.type === "live" || context.type === "battle";
+    const isLive = context2.type === "live" || context2.type === "battle";
     const writes = [];
     let newBalance = null;
     if (test) {
@@ -3305,11 +4082,11 @@ async function handleGift(request, env, c) {
         giftName: base.name,
         giftTier: base.tier || null,
         coinValue: price,
-        contentType: context.type,
-        contentId: context.id,
-        liveId: isLive ? context.id : null,
+        contentType: context2.type,
+        contentId: context2.id,
+        liveId: isLive ? context2.id : null,
         liveStartedAt: isLive && D.room?.startedAt ? new Date(D.room.startedAt) : null,
-        battleId: context.battleId || null,
+        battleId: context2.battleId || null,
         side,
         note: "TEST gift: no coins were spent and the recipient received no coins or earnings."
       }, { mustNotExist: true, serverTime: ["createdAt"] }));
@@ -3338,10 +4115,10 @@ async function handleGift(request, env, c) {
           platformCoins,
           creatorPct: CREATOR_PCT,
           platformPct: 100 - CREATOR_PCT,
-          contentType: context.type,
-          contentId: context.id,
-          postId: context.type === "post" ? context.id : null,
-          battleId: context.battleId || null,
+          contentType: context2.type,
+          contentId: context2.id,
+          postId: context2.type === "post" ? context2.id : null,
+          battleId: context2.battleId || null,
           side,
           isLive,
           source: "legends",
@@ -3349,7 +4126,7 @@ async function handleGift(request, env, c) {
         }, { mustNotExist: true, serverTime: ["createdAt"] }),
         setDoc(env, c, paths.recipient, {}, { merge: true, inc: { giftCoinsReceived: price } })
       );
-      if (context.type === "post") writes.push(setDoc(env, c, paths.post, {}, { merge: true, inc: { giftCoins: price } }));
+      if (context2.type === "post") writes.push(setDoc(env, c, paths.post, {}, { merge: true, inc: { giftCoins: price } }));
     }
     const amount = test ? { test: true, testValue: price } : { coins: price };
     writes.push(setDoc(env, c, `notifications/${recipientUid}/items/${autoId2()}`, {
@@ -3362,8 +4139,8 @@ async function handleGift(request, env, c) {
       giftId,
       giftName: base.name,
       ...amount,
-      ...context.type === "post" ? { postId: context.id } : context.type === "profile" ? {} : { hostUid: context.id },
-      ...context.battleId ? { battleId: context.battleId } : {}
+      ...context2.type === "post" ? { postId: context2.id } : context2.type === "profile" ? {} : { hostUid: context2.id },
+      ...context2.battleId ? { battleId: context2.battleId } : {}
     }, { serverTime: ["ts"] }));
     const chatLine = {
       type: "gift",
@@ -3379,16 +4156,17 @@ async function handleGift(request, env, c) {
       text: `sent ${base.name}${test ? " (TEST)" : ""}`,
       ...side ? { side } : {}
     };
-    if (context.type === "live") writes.push(setDoc(env, c, `liveRooms/${context.id}/liveMessages/${autoId2()}`, chatLine, { serverTime: ["createdAt"] }));
+    if (context2.type === "live") writes.push(setDoc(env, c, `liveRooms/${context2.id}/liveMessages/${autoId2()}`, chatLine, { serverTime: ["createdAt"] }));
     if (stage) {
-      writes.push(setDoc(env, c, `liveRooms/${context.id}/liveMessages/${autoId2()}`, chatLine, { serverTime: ["createdAt"] }));
-    } else if (context.type === "battle") {
+      writes.push(setDoc(env, c, `liveRooms/${context2.id}/liveMessages/${autoId2()}`, chatLine, { serverTime: ["createdAt"] }));
+    } else if (context2.type === "battle") {
       for (const host of [D.battle.a, D.battle.b]) writes.push(setDoc(env, c, `liveRooms/${host}/liveMessages/${autoId2()}`, chatLine, { serverTime: ["createdAt"] }));
     }
-    const statRoom = context.type === "live" || stage || recipientUid === context.id ? paths.room : D.recipientRoom ? paths.recipientRoom : null;
+    const statRoom = context2.type === "live" || stage || recipientUid === context2.id ? paths.room : D.recipientRoom ? paths.recipientRoom : null;
     if (isLive && statRoom) writes.push(setDoc(env, c, statRoom, {}, { merge: true, inc: { giftCount: 1 } }));
     try {
       await fs(env, c, "POST", `${root}:commit`, { writes, transaction }, bearer);
+      if (!isLive) pushNotices(env, c, ADMIN_HELPERS, request, [{ to: recipientUid, type: "gift", by: D.sender, n: { fromUid: uid, giftName: base.name, ...amount, ...context2.type === "post" ? { postId: context2.id } : {} } }]);
       return json(c, 200, { ok: true, txId: test ? testTxId : txId, test, balance: newBalance, coins: price, side });
     } catch (e) {
       if (e.fsStatus === "ABORTED" || e.status === 409) continue;
@@ -3462,7 +4240,7 @@ async function handleIce(request, env, c) {
   }
 }
 var MEDIA_HELPERS = { json, verify, getAsUser, fs, dbRoot, apiBase, decFields, isEmu };
-var ADMIN_HELPERS = { json, verify, fs, dbRoot, apiBase, enc, encFields, decFields, isEmu, serviceToken, serviceTokenFor };
+var ADMIN_HELPERS = { json, verify, fs, dbRoot, apiBase, enc, encFields, decFields, isEmu, serviceToken, serviceTokenFor, pushNotices, pushBroadcast };
 var MEMBER_PATHS = /* @__PURE__ */ new Set(["/legends/ping", "/legends/account/status", "/legends/appeal", "/legends/announcement/seen"]);
 var checkMediaAccess2 = (request, env, key, c) => checkMediaAccess(request, env, key, c, MEDIA_HELPERS);
 async function handleLegends(request, env, c) {
@@ -3477,6 +4255,7 @@ async function handleLegends(request, env, c) {
     if (path === "/legends/upload") return await handleUpload(request, env, c);
     if (path === "/legends/ice") return await handleIce(request, env, c);
     if (path.startsWith("/legends/media/")) return await handleMedia(request, env, c, MEDIA_HELPERS);
+    if (path.startsWith("/legends/push/")) return await handlePush(request, env, c, ADMIN_HELPERS);
     if (path.startsWith("/legends/admin/")) return await handleAdmin(request, env, c, ADMIN_HELPERS);
     if (MEMBER_PATHS.has(path)) return await handleMemberEndpoints(request, env, c, ADMIN_HELPERS);
   } catch (e) {
@@ -4069,8 +4848,8 @@ async function handleUploadChunk(request, env, cors, sec) {
   const chunkIndex = parseInt(fd.get("chunkIndex") || "0", 10);
   const totalChunks = parseInt(fd.get("totalChunks") || "1", 10);
   const userUid = (fd.get("uid") || "").replace(/[^a-zA-Z0-9_-]/g, "");
-  const chunk2 = fd.get("chunk");
-  if (!uploadId || !userUid || !chunk2 || typeof chunk2 === "string") {
+  const chunk3 = fd.get("chunk");
+  if (!uploadId || !userUid || !chunk3 || typeof chunk3 === "string") {
     return new Response(JSON.stringify({ error: "uploadId, uid, and chunk are required" }), {
       status: 400,
       headers: mergeHeaders(cors, sec, { "Content-Type": "application/json" })
@@ -4082,7 +4861,7 @@ async function handleUploadChunk(request, env, cors, sec) {
       headers: mergeHeaders(cors, sec, { "Content-Type": "application/json" })
     });
   }
-  const buffer = await chunk2.arrayBuffer();
+  const buffer = await chunk3.arrayBuffer();
   if (buffer.byteLength > 50 * 1024 * 1024) {
     return new Response(JSON.stringify({ error: "Chunk too large (max 50 MB)" }), {
       status: 413,
@@ -4915,11 +5694,15 @@ async function getObject(env, key, range) {
   if (!span) return head;
   return env.BUCKET.get(key, { range: { offset: span.start, length: span.end - span.start + 1 } });
 }
-function legendsCtx(cors, sec) {
-  return { cors, sec, projectId: WAVE_PROJECT_ID, verifyIdToken: verifyFirebaseIdToken, signLiveKitJwt };
+function legendsCtx(cors, sec, ctx) {
+  const defer = (work) => {
+    const safe2 = Promise.resolve(work).catch((e) => console.error("[legends] after the answer:", e.message, e.detail || ""));
+    ctx?.waitUntil?.(safe2);
+  };
+  return { cors, sec, projectId: WAVE_PROJECT_ID, verifyIdToken: verifyFirebaseIdToken, signLiveKitJwt, defer };
 }
 var wave_worker_default = {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const origin = request.headers.get("Origin") || "";
     const cors = corsHeaders(origin);
     const sec = securityHeaders();
@@ -4946,9 +5729,9 @@ var wave_worker_default = {
     if (url.pathname === "/auth/social-bridge") return handleSocialBridge(request, env, cors, sec);
     if (url.pathname === "/auth/refresh-social-profile") return handleRefreshSocialProfile(request, env, cors, sec);
     if (url.pathname === "/livekit-room") return handleLiveKitRoom(request, env, cors, sec);
-    if (url.pathname === "/livekit-token") return handleLiveKitToken(request, env, legendsCtx(cors, sec));
+    if (url.pathname === "/livekit-token") return handleLiveKitToken(request, env, legendsCtx(cors, sec, ctx));
     if (url.pathname.startsWith("/legends/")) {
-      const lr = await handleLegends(request, env, legendsCtx(cors, sec));
+      const lr = await handleLegends(request, env, legendsCtx(cors, sec, ctx));
       if (lr) return lr;
     }
     if (url.pathname === "/stream/upload-url") return handleStreamUploadUrl(request, env, cors, sec);

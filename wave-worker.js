@@ -1781,12 +1781,17 @@ async function getObject(env, key, range) {
 }
 
 // Context handed to the LEGENDS endpoints (legends/worker/legends-api.js).
-function legendsCtx(cors, sec) {
-  return { cors, sec, projectId: WAVE_PROJECT_ID, verifyIdToken: verifyFirebaseIdToken, signLiveKitJwt };
+// defer(promise): work that goes on after the answer is sent (phone notifications). It never fails the request.
+function legendsCtx(cors, sec, ctx) {
+  const defer = work => {
+    const safe = Promise.resolve(work).catch(e => console.error('[legends] after the answer:', e.message, e.detail || ''));
+    ctx?.waitUntil?.(safe);
+  };
+  return { cors, sec, projectId: WAVE_PROJECT_ID, verifyIdToken: verifyFirebaseIdToken, signLiveKitJwt, defer };
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const origin = request.headers.get('Origin') || '';
     const cors   = corsHeaders(origin);
     const sec    = securityHeaders();
@@ -1835,9 +1840,9 @@ export default {
     if (url.pathname === '/livekit-room')  return handleLiveKitRoom(request, env, cors, sec);
     // LEGENDS: token now requires a Firebase ID token; identity = verified uid and
     // publishing is limited to the room's host or seated co-hosts.
-    if (url.pathname === '/livekit-token') return handleLegendsLiveKitToken(request, env, legendsCtx(cors, sec));
+    if (url.pathname === '/livekit-token') return handleLegendsLiveKitToken(request, env, legendsCtx(cors, sec, ctx));
     if (url.pathname.startsWith('/legends/')) {
-      const lr = await handleLegends(request, env, legendsCtx(cors, sec));
+      const lr = await handleLegends(request, env, legendsCtx(cors, sec, ctx));
       if (lr) return lr; // null → GET/DELETE of an uploaded file, handled by the R2 routes below
     }
 
