@@ -33,6 +33,11 @@ function fold({ title, note, open, onToggle, content, attrs = {} }) {
     h('button.mod-fold-head', { type: 'button', 'aria-expanded': String(on), onclick: onToggle }, title, note ? h('span.tiny.muted', note) : null, raw(icon('back', 15, 'mod-chev'))),
     on ? h('div.mod-fold-body', content()) : null);
 }
+/** Something of the team that didn't load. The app goes on trying by itself (services/live-mod.js follow);
+ *  the code tells whoever looks after LEGENDS why. */
+const cantLoad = (what, err, again) => h('div.notice.mod-cant', { 'data-cant-load': err.code || 'unknown' }, h('div.grow',
+  h('div', `${what} can't be loaded right now. ${err.code === 'permission-denied' ? 'The LEGENDS database refuses it, which can happen for a few minutes after an update.' : 'Check your connection.'} LEGENDS keeps trying.`),
+  h('div.row.gap', h('button.btn.btn-sm', { type: 'button', 'data-try-again': '1', onclick: again }, 'Try again'), h('span.tiny.muted', `Code: ${err.code || err.message}`))));
 /** Every permission with its switch, in two groups. perms is changed in place; changed() is told. */
 function permSwitches(perms, changed) {
   return PERM_GROUPS.map(([group, title]) => h('div', h('div.label.mod-gap', title), h('div.mod-perms', MOD_PERMS.filter(p => p.group === group).map(p => h('div.mod-perm', { 'data-perm': p.key },
@@ -143,7 +148,7 @@ function teamTab(M, ctx) {
     addBox.hidden = !adding;
     if (adding) mount(watching, viewers.length ? [h('div.label.mod-gap', 'Watching now'), viewers.slice(0, 40).map(v => personRow(v, { right: addBtn(v) }))] : null);
     if (M.modsErr || !M.modsKnown) mount(head);
-    if (M.modsErr) return mount(list, h('div.notice', { 'data-mod-error': '1' }, 'Your moderators can\'t be loaded right now. Check your connection, or try again later.'));
+    if (M.modsErr) return mount(list, cantLoad('Your moderators', M.modsErr, M.again));
     if (!M.modsKnown) return mount(list, loader());
     const here = team.filter(m => present.has(m.id)).length;
     mount(head, h('div.row.gap.mod-head', h('div.grow', h('b', team.length ? `${team.length} ${team.length === 1 ? 'moderator' : 'moderators'}` : 'No moderators yet'), h('div.tiny.muted', { 'data-mods-here': '1' }, !team.length ? 'They help you keep your live friendly. You decide what each of them may do.' : M.live ? `${here} here now` : 'Saved for all your lives')),
@@ -199,7 +204,7 @@ function peopleTab(M, ctx) {
     }
     const requests = !M.isHost && (can('requests') || can('approve')) ? M.requests : [];
     const others = (here || []).filter(p => !room?.seats?.[p.uid] && p.uid !== M.me && p.uid !== M.hostUid);
-    const next = JSON.stringify([[...watch.values()].map(w => [w.uid, w.note, w.flag, w.atMs, personStatus(M, w.uid, w)]), requests.map(r => r.uid), seats, others.map(p => p.uid), find, loadErr, M.rec?.perms, room?.mods, room?.battleId, M.peopleTotal]);
+    const next = JSON.stringify([[...watch.values()].map(w => [w.uid, w.note, w.flag, w.atMs, personStatus(M, w.uid, w)]), requests.map(r => r.uid), seats, others.map(p => p.uid), find, loadErr, !!statesErr, M.rec?.perms, room?.mods, room?.battleId, M.peopleTotal]);
     if (next === sig) return;
     sig = next;
     const rows = [...watch.values()].filter(match).sort((a, b) => (b.flag ? 1 : 0) - (a.flag ? 1 : 0) || (b.atMs || b.at || 0) - (a.atMs || a.at || 0));
@@ -289,7 +294,7 @@ function historyTab(M, ctx) {
   }
   function paint() {
     mount(chips, KINDS.map(([k, l]) => h(`button.chip${k === kind ? '.active' : ''}`, { type: 'button', 'data-log-kind': k, 'aria-pressed': String(k === kind), onclick: () => { kind = k; paint(); } }, l)));
-    if (err) return mount(box, h('div.notice.mod-gap', 'The history can\'t be loaded right now. Check your connection, or try again later.'));
+    if (err) return mount(box, h('div.mod-gap', cantLoad('The history', err, () => { err = null; list = null; listen(); paint(); })));
     if (!list) return mount(box, loader());
     const shown = list.filter(e => { const k = S.logText(e).kind; return (kind === 'all' || k === kind || (k === 'end' && kind === 'team')) && (!find || `${e.by?.name} ${e.by?.username} ${e.target?.name} ${e.target?.username}`.toLowerCase().includes(find)); });
     mount(box, shown.length ? shown.map(entry) : h('p.small.muted.mod-empty', list.length ? 'Nothing here matches.' : 'Everything you and your moderators do shows up here, with who did it, when and why.'),
@@ -325,6 +330,7 @@ function meTab(M) {
 /* ═══════════════ The dashboard ═══════════════ */
 const MAKE = { team: teamTab, people: peopleTab, chat: chatTab, history: historyTab, me: meTab };
 export function openDashboard(M, { tab = null, focus = null, to = null, getPresence = () => [], openPerson = null, onClose = null } = {}) {
+  if (M.modsErr) M.again();
   const ctx = { focus, to, getPresence, openPerson, show };
   const bar = h('div.seg.mod-tabs', { role: 'tablist', 'aria-label': 'Moderator Dashboard' }), pane = h('div.mod-pane', { role: 'tabpanel' });
   const tabs = () => [

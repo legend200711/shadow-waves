@@ -119,16 +119,31 @@ export async function modCall(op, host, room, args = {}) {
 /* ═══════════════ The team's data (Firestore) ═══════════════ */
 const team = (host, ...rest) => ['liveTeams', host, ...rest];
 const inLive = (host, live, ...rest) => team(host, 'lives', String(live), ...rest);
+/* Firestore ends a listener it refuses, for good. This one is started again, soon at first and then once
+ * a minute: rules published a few minutes ago, or a permission given back, count without opening the live
+ * again. refused(error) runs at every refusal. */
+const AGAIN_MS = [4000, 8000, 15000, 30000, 60000];
+function follow(ref, give, refused) {
+  let off = null, timer = 0, tries = 0;
+  const start = () => {
+    off = onSnapshot(ref, s => { tries = 0; give(s); }, e => {
+      timer = setTimeout(start, AGAIN_MS[Math.min(tries++, AGAIN_MS.length - 1)]);
+      refused(e);
+    });
+  };
+  start();
+  return () => { clearTimeout(timer); off(); };
+}
 /** Newest first. cb(list, null), or cb([], error) when the rules don't let this person read it (any more). */
 function latest(path, max, cb) {
-  return onSnapshot(query(collection(db, ...path), orderBy('atMs', 'desc'), limit(max)),
+  return follow(query(collection(db, ...path), orderBy('atMs', 'desc'), limit(max)),
     s => cb(s.docs.map(d => ({ id: d.id, ...d.data() })), null), e => cb([], e));
 }
-const one = (path, cb) => onSnapshot(doc(db, ...path), s => cb(s.exists() ? { id: s.id, ...s.data() } : null, null), e => cb(null, e));
+const one = (path, cb) => follow(doc(db, ...path), s => cb(s.exists() ? { id: s.id, ...s.data() } : null, null), e => cb(null, e));
 
 /** Host: the team's settings ({ channel }), every moderator record, the history, the private inbox. */
 export const watchTeam = (host, cb) => one(team(host), cb);
-export const watchMods = (host, cb) => onSnapshot(query(collection(db, ...team(host, 'mods')), limit(100)),
+export const watchMods = (host, cb) => follow(query(collection(db, ...team(host, 'mods')), limit(100)),
   s => cb(s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0)), null), e => cb([], e));
 export const watchLog = (host, cb, max = 50) => latest(team(host, 'log'), max, cb);
 export const watchInbox = (host, cb) => latest(team(host, 'inbox'), 80, cb);

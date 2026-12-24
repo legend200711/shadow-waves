@@ -56,6 +56,8 @@ export function teamState({ hostUid, me }) {
       const newest = Math.max(0, ...[...M.chat, ...M.thread].map(m => m.atMs || 0));
       if (newest > M.seen) { M.seen = newest; remember(`seen.${hostUid}`, `${M.live}:${newest}`); M.changed('seen'); }
     },
+    /** The team couldn't be loaded: ask again now, not at the next try. */
+    again() { subs.get('mods')?.off?.(); subs.delete('mods'); M.modsErr = null; sync(); M.changed('team'); },
     sync, destroy() { for (const s of subs.values()) s.off?.(); subs.clear(); fns.clear(); },
   };
   /* Each listener runs while it is wanted and allowed; a permission given back starts it again. */
