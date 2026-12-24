@@ -24,6 +24,8 @@ const TYPES = {
   gift:           { ico: 'gift', cls: 'gift',
     text: n => n.test ? `sent you ${giftById(n.giftId)?.name || 'a gift'} · TEST gift (no coins)` : `sent you ${giftById(n.giftId)?.name || 'a gift'} (${n.coins || ''} coins)`,
     go: n => n.postId ? `/post/${n.postId}` : n.test ? (n.hostUid ? `/live/${n.hostUid}` : `/legend/${n.fromUid}`) : '/insights?tab=gifts', cat: 'gifts' },
+  // A Legend made me a moderator of their live (written by the Worker, legends/worker/live-mod-api.js).
+  live_mod:       { ico: 'shield', cls: 'live', text: n => `made you a ${n.lead ? 'lead moderator' : 'moderator'} ${n.saved ? 'of their lives' : 'of their live'}`, go: n => `/live/${n.hostUid || n.fromUid}`, cat: 'live' },
   live:           { ico: 'live', cls: 'live', text: () => 'is live now', go: n => `/live/${n.fromUid}`, cat: 'live' },
   // THE DAILY FLAME: my own level-up with a creator (shown under the creator), and milestones in my community.
   df_level:       { ico: 'flame', cls: 'flame', who: n => ({ name: n.creatorName, avatar: n.creatorAvatar }), text: n => `· you reached Daily Flame Level ${n.level} (${n.tier || 'Daily Flame'})`, go: n => `/legend/${n.creatorId}`, cat: 'live' },

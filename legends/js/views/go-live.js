@@ -9,6 +9,8 @@ import { toast, errMsg } from '../ui/toast.js';
 import { toggle } from '../ui/components.js';
 import { replaySettings, saveReplaySettings } from '../services/replays.js';
 import { recordingSupported } from '../media/stage-recorder.js';
+import { openTeamSheet } from '../ui/live-mod.js';
+import { store } from '../core/store.js';
 
 export async function render(root) {
   let stream = null, cat = LIVE_CATEGORIES[0];
@@ -26,9 +28,12 @@ export async function render(root) {
     h('div.grow', h('div.small', { style: { fontWeight: 700 } }, 'Record a replay'),
       h('div.tiny.muted', canRecord ? 'Saved when the live ends — you choose who can watch it.' : 'This browser can\'t record lives.')),
     canRecord ? toggle(record, v => { record = v; saveReplaySettings({ record: v }).catch(() => {}); }, 'Record a replay') : null);
+  // Moderators saved for every live, and what they did in earlier ones.
+  const modRow = h('button.ls-record.ls-mods', { type: 'button', 'data-mod-team': '1', onclick: () => openTeamSheet(store.get().user.uid) }, raw(icon('shield', 18)),
+    h('span.grow', h('span.small', { style: { fontWeight: 700, display: 'block' } }, 'Moderators'), h('span.tiny.muted', { style: { display: 'block' } }, 'Trusted people who help in every live of yours.')), raw(icon('back', 15, 'mod-chev')));
   root.append(h('div.live-setup', video,
     h('div.room-top', h('button.round-btn', { 'aria-label': 'Close', onclick: () => navigate('/create') }, raw(icon('close', 20))), h('div.grow'), h('span.pill.pill-dark', 'PREVIEW')),
-    h('div.ls-panel', h('div', h('h2.display', { style: { fontSize: '18px', marginBottom: '10px' } }, 'Go Live'), title, chips, recordRow, status, h('div', { style: { height: '10px' } }), goBtn,
+    h('div.ls-panel', h('div', h('h2.display', { style: { fontSize: '18px', marginBottom: '10px' } }, 'Go Live'), title, chips, recordRow, modRow, status, h('div', { style: { height: '10px' } }), goBtn,
       h('p.tiny.muted', { style: { textAlign: 'center', marginTop: '10px' } }, 'Once live, invite up to five co-hosts or challenge another live Legend to a battle.')))));
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: true });

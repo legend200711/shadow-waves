@@ -56,7 +56,7 @@ const groups = [...new Set(wanted.flatMap(g => ALIAS[g] || [g]))];
 
 // ── Suites ───────────────────────────────────────────────────────────────────
 // Files in legends/tests that are not suites: shared helpers, dev scripts, this runner.
-const HELPERS = new Set(['harness.cjs', 'stage-check.cjs', 'smoke-auth.cjs', 'worker-dev.mjs', 'r2-memory.mjs', 'run.mjs', 'syntax-check.mjs']);
+const HELPERS = new Set(['harness.cjs', 'stage-check.cjs', 'live-mods-kit.cjs', 'smoke-auth.cjs', 'worker-dev.mjs', 'r2-memory.mjs', 'run.mjs', 'syntax-check.mjs']);
 const UNIT = new Set(['verify-id-token.cjs', 'webm-engine.cjs', 'sw-update.cjs', 'legacy-xss.cjs']);
 const groupOf = f => UNIT.has(f) ? 'unit' : f === 'worker-prod-auth.cjs' ? 'worker' : f.startsWith('api-') ? 'api'
   : f.startsWith('e2e-') ? 'e2e' : f.endsWith('-rules.cjs') ? 'rules' : null;
@@ -74,8 +74,8 @@ for (const f of fs.readdirSync(TESTS).filter(f => /\.(cjs|mjs)$/.test(f) && !HEL
   if (!group) { unclassified.push(f); continue; }
   const src = fs.readFileSync(path.join(TESTS, f), 'utf8');
   const tools = new Set();
-  if (/require\(['"](playwright|\.\/harness\.cjs|\.\/stage-check\.cjs)['"]\)/.test(src)) tools.add('playwright');
-  if (/ffmpeg|ffprobe|stage-check\.cjs/.test(src)) tools.add('ffmpeg');
+  if (/require\(['"](playwright|\.\/harness\.cjs|\.\/stage-check\.cjs|\.\/live-mods-kit\.cjs)['"]\)/.test(src)) tools.add('playwright');
+  if (/ffmpeg|ffprobe|stage-check\.cjs|live-mods-kit\.cjs/.test(src)) tools.add('ffmpeg');
   if (group === 'rules' || group === 'e2e') tools.add('firebase-sdk');
   if (group === 'worker') { tools.add('esbuild'); tools.add('workerd'); }
   suites.push({ name: f.replace(/\.(c|m)?js$/, ''), file: f, group, cmd: [NODE, `legends/tests/${f}`], tools: [...tools], servers: SERVERS_FOR[group] });

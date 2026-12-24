@@ -42,6 +42,7 @@ rules_version = '2';
 //   /dailyFlameCommunities/{creatorId}    — LEGENDS The Daily Flame (60-level viewer loyalty)
 //   /testEntitlements/{uid}               — admin-granted TEST gift coins (Firebase console only)
 //   /testGiftTransactions/{uid}/gifts     — TEST gift ledger (Worker only; never real coins)
+//   /liveTeams/{host}                     — LEGENDS live moderators: team, private channel, watch list, history (written by the Worker only)
 //
 // LEGENDS Admin Control Center (legends/worker/admin-api.js). No match blocks below, so no app
 // user can read or write them; the Worker reaches them with its service account:
@@ -688,9 +689,10 @@ service cloud.firestore {
           // legacy viewers counter + likes
           || (resource.data.get('engine', 'legacy') != 'livekit'
               && changed().hasOnly(['viewers', 'likes']))
-          // LEGENDS: viewers send batched flames (1–25 per write)
+          // LEGENDS: viewers send batched flames (1–25 per write), unless blocked from this live
           || (changed().hasOnly(['flames'])
-              && numDelta('flames') >= 1 && numDelta('flames') <= 25)
+              && numDelta('flames') >= 1 && numDelta('flames') <= 25
+              && !blockedInLive(resource.data))
           // LEGENDS: a seated co-host leaves the stage
           || (changed().hasOnly(['seats'])
               && request.auth.uid in resource.data.seats
@@ -703,14 +705,15 @@ service cloud.firestore {
 
       match /liveMessages/{msgId} {
         allow read:   if isSignedIn();
-        // Chat lines are attributed to the caller; muted Legends can't post. A Daily Flame
+        // Chat lines are attributed to the caller; Legends muted in this live (for the whole live
+        // or for a while) or blocked from it can't post. A Daily Flame
         // level shown in chat (dfLevel) must be the sender's real level with this creator,
         // and a 'dailyFlame' line must come with that viewer's Daily Flame in the same request.
         allow create: if isSignedIn()
           && request.resource.data.get('userId', request.auth.uid) == request.auth.uid
           && request.resource.data.get('type', 'chat') in ['chat', 'system', 'join', 'dailyFlame']
           && request.resource.data.get('text', '').size() <= 300
-          && !(request.auth.uid in get(/databases/$(database)/documents/liveRooms/$(uid)).data.get('mutedUids', []))
+          && !silencedInLive(get(/databases/$(database)/documents/liveRooms/$(uid)).data)
           && accountOk()
           && (!('dfLevel' in request.resource.data)
               || request.resource.data.dfLevel == get(dfMemberPath(uid, request.auth.uid)).data.level)
@@ -727,13 +730,14 @@ service cloud.firestore {
       // LEGENDS co-host invites (host → viewer) and requests (viewer → host).
       match /invites/{guestUid} {
         allow read: if isSignedIn()
-          && (request.auth.uid == guestUid || request.auth.uid == uid);
+          && (request.auth.uid == guestUid || request.auth.uid == uid || modSeesRequests(uid));
         allow create: if nonAnon()
           && request.resource.data.uid == guestUid
           && request.resource.data.status == 'pending'
           && accountOk()
           && ((request.auth.uid == uid && request.resource.data.kind == 'invite')
-              || (request.auth.uid == guestUid && request.resource.data.kind == 'request'));
+              || (request.auth.uid == guestUid && request.resource.data.kind == 'request'
+                  && !blockedInLive(get(/databases/$(database)/documents/liveRooms/$(uid)).data)));
         allow update: if isSignedIn()
           && (request.auth.uid == uid || request.auth.uid == guestUid)
           && changed().hasOnly(['status', 'respondedAt'])
@@ -760,6 +764,84 @@ service cloud.firestore {
           && changed().hasOnly(['status', 'respondedAt'])
           && request.resource.data.status in ['accepted', 'declined'];
         allow delete: if isSignedIn() && (request.auth.uid == uid || request.auth.uid == fromUid);
+      }
+    }
+
+    // ── LEGENDS live moderators (legends/worker/live-mod-api.js) ────────────
+    // liveTeams/{host}: the host's moderators and what each may do, their private channel, the
+    // watch list and the history. Only the Worker writes any of it: it checks the caller's record
+    // in the same transaction as the change. No app can write here, the host's included, so
+    // nobody can give themselves a permission, and nobody can alter the history.
+    // Blocked from this live by its host or their moderators (liveRooms/{host}.removed).
+    function blockedInLive(room) {
+      return room.get(['removed', request.auth.uid, 'block'], false) == true;
+    }
+    // … or muted in its chat: for the whole live (mutedUids) or until a time (mutes, ms).
+    function silencedInLive(room) {
+      return request.auth.uid in room.get('mutedUids', [])
+        || room.get(['mutes', request.auth.uid], 0) > request.time.toMillis()
+        || blockedInLive(room);
+    }
+    // The caller moderates this live of this host: saved for every live, or added for this one.
+    function modRecordOf(host) {
+      return get(/databases/$(database)/documents/liveTeams/$(host)/mods/$(request.auth.uid)).data;
+    }
+    function moderatesLive(host, live) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/liveTeams/$(host)/mods/$(request.auth.uid))
+        && (modRecordOf(host).saved == true || string(modRecordOf(host).live) == live);
+    }
+    function modMonitors(host, live) {
+      return moderatesLive(host, live) && modRecordOf(host).perms.get('monitor', false) == true;
+    }
+    // … and may see (or answer) the requests to join the stage.
+    function modSeesRequests(host) {
+      return moderatesLive(host, string(get(/databases/$(database)/documents/liveRooms/$(host)).data.startedAt.toMillis()))
+        && (modRecordOf(host).perms.get('requests', false) == true || modRecordOf(host).perms.get('approve', false) == true);
+    }
+    match /liveTeams/{host} {
+      allow read: if isOwner(host);
+      allow write: if false;
+      // One moderator: their role, permissions and emergency shutdown. They can read their own.
+      match /mods/{uid} {
+        allow read: if isOwner(host) || isOwner(uid);
+        allow write: if false;
+        // Private messages between the host and this moderator (the host reads them in inbox).
+        match /chat/{id} {
+          allow read: if isOwner(uid) && exists(/databases/$(database)/documents/liveTeams/$(host)/mods/$(uid));
+          allow write: if false;
+        }
+      }
+      match /inbox/{id} {
+        allow read: if isOwner(host);
+        allow write: if false;
+      }
+      // The history: who did what to whom, why, when, and whether it was taken back.
+      match /log/{id} {
+        allow read: if isOwner(host);
+        allow write: if false;
+      }
+      match /lives/{live} {
+        allow read, write: if false;
+        // The team chat of this live, and what the team did in it.
+        match /chat/{id} {
+          allow read: if isOwner(host) || moderatesLive(host, live);
+          allow write: if false;
+        }
+        // The watch list, and alerts about the same person causing problems again.
+        match /viewers/{uid} {
+          allow read: if isOwner(host) || modMonitors(host, live);
+          allow write: if false;
+        }
+        match /alerts/{uid} {
+          allow read: if isOwner(host) || modMonitors(host, live);
+          allow write: if false;
+        }
+        // What one viewer is told (a warning, a mute, …): only they read it.
+        match /notices/{uid} {
+          allow read: if isOwner(uid);
+          allow write: if false;
+        }
       }
     }
 

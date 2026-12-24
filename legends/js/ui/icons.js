@@ -51,6 +51,12 @@ const P = {
   sparkle: '<path d="M12 3v5M12 16v5M3 12h5M16 12h5M6.5 6.5l2.5 2.5M15 15l2.5 2.5M17.5 6.5 15 9M9 15l-2.5 2.5"/>',
   shield: '<path d="M12 3 4.5 6v6c0 4.5 3.2 7.8 7.5 9 4.3-1.2 7.5-4.5 7.5-9V6z"/>',
   history: '<path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4"/><path d="M12 8v4l3 2"/>',
+  // Live moderators: the lead's shield (with a star), pinned messages, clearing the chat, alerts, taking back.
+  shieldStar: '<path d="M12 3 4.5 6v6c0 4.5 3.2 7.8 7.5 9 4.3-1.2 7.5-4.5 7.5-9V6z"/><path fill="currentColor" stroke="none" d="m12 7.3 1.4 2.9 3.2.4-2.4 2.2.6 3.1-2.8-1.5-2.8 1.5.6-3.1-2.4-2.2 3.2-.4z"/>',
+  pin: '<path d="m14.5 3.5 6 6-3.2 1-3.4 3.4-.6 4.3-3.6-3.6-5.7 5.9 5.1-6.5L5.8 10.7l4.3-.6 3.4-3.4z"/>',
+  broom: '<path d="M20 4 12.5 11.5M10 10l4.5 4.5M8.8 11.2 4 14.5c.4 2.4 3.1 5.1 5.5 5.5l3.8-4.8M6.3 17.7l2.2-1.9"/>',
+  alert: '<path d="M12 3.8 21.2 20H2.8z"/><path d="M12 10v4.5M12 17.2v.1"/>',
+  undo: '<path d="M8.5 5 4 9.5 8.5 14"/><path d="M4 9.5h9.5a5.5 5.5 0 0 1 0 11H9"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
   scissors: '<circle cx="6.5" cy="6.5" r="2.7"/><circle cx="6.5" cy="17.5" r="2.7"/><path d="M8.8 8 20 18.5M8.8 16 20 5.5"/>',
   replay: '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9"/><path d="M4.5 4.5V9H9"/><path d="m10.5 9 4.5 3-4.5 3z"/>',
