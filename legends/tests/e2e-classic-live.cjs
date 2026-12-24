@@ -110,14 +110,20 @@ async function vanish(p) {
 }
 
 // ── What a person sees ──────────────────────────────────────────────────────
-/** A <video> that is really running: it has a picture and new frames keep arriving. */
-const playing = (p, sel, ms = 20000) => p.page.waitForFunction(async s => {
-  const v = document.querySelector(s);
-  if (!v || !v.videoWidth || v.paused) return false;
-  const n = () => v.getVideoPlaybackQuality().totalVideoFrames, a = n();
-  await new Promise(r => setTimeout(r, 500));
-  return n() > a + 2;
-}, sel, { timeout: ms, polling: 300 }).then(() => true, () => false);
+/** A <video> that is really running: it has a picture and new frames keep arriving. Asked again and
+ *  again with evaluate(): waitForFunction() takes the promise of an async condition for a yes. */
+const playing = async (p, sel, ms = 20000) => {
+  for (const t = Date.now(); Date.now() - t < ms; await wait(300)) {
+    if (await p.page.evaluate(async s => {
+      const v = document.querySelector(s);
+      if (!v || !v.videoWidth || v.paused) return false;
+      const n = () => v.getVideoPlaybackQuality().totalVideoFrames, a = n();
+      await new Promise(r => setTimeout(r, 500));
+      return n() > a + 2;
+    }, sel).catch(() => false)) return true;
+  }
+  return false;
+};
 const shows = (p, sel, text, ms = 15000) => p.page.waitForFunction(({ s, t }) => {
   const e = document.querySelector(s); return !!e && (t === undefined || e.textContent.includes(t));
 }, { s: sel, t: text }, { timeout: ms }).then(() => true, () => false);

@@ -1507,6 +1507,7 @@ html[data-motion="low"] .duel-record .dr-chip, html[data-motion="low"] .duel-rec
 .mod-form .mod-fold { margin-top: 12px; }
 .mod-form .row.end { flex-wrap: wrap; }
 .mod-gap { margin-top: 12px; }
+.mod-cant .row { margin-top: 10px; }
 .mod-choices .chip { flex: 1 1 auto; justify-content: center; }
 .mod-agree { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(255,79,110,.4); background: rgba(255,79,110,.07); }
 

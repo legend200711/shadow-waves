@@ -59,7 +59,9 @@ async function register(page, { name, username, email, password = 'Legend123!' }
     if (!there || ++lostProfiles > 2) throw e;
     console.log(`   (the Firestore emulator didn't pass on ${name}'s new profile: opening the app again)`);
     await page.evaluate(() => history.replaceState(null, '', '#/home')); await page.reload();
-    await page.waitForFunction(async u => { const { user, profile } = (await import('/legends/js/core/store.js')).store.get(); return user?.uid === u && !!profile && location.hash.startsWith('#/home'); }, uid, { timeout: 20000 });
+    // Asked again and again with evaluate(): waitForFunction() takes the promise of an async condition for a yes.
+    const back = () => page.evaluate(async u => { const { user, profile } = (await import('/legends/js/core/store.js')).store.get(); return user?.uid === u && !!profile && location.hash.startsWith('#/home'); }, uid).catch(() => false);
+    for (const t = Date.now(); !(await back()); await new Promise(r => setTimeout(r, 200))) if (Date.now() - t > 20000) throw e;
   });
 }
 async function login(page, { email, password = 'Legend123!' }) {

@@ -204,8 +204,13 @@ chat instead of above it.
 2. Merge to `main`: the site and the Worker follow by themselves.
 
 In the other order nothing that worked before breaks, but the moderators don't work until the rules are
-published: the host's team can't be loaded, so nobody can be added ("Your moderators can't be loaded
-right now").
+published: the host's team can't be loaded, so nobody can be added.
+
+**"Your moderators can't be loaded right now … Code: permission-denied"** means exactly that: the rules
+that are active in Firebase don't know `liveTeams` yet. Publish `firestore-wave.rules` again and look for
+`liveTeams` in the console's editor. Firebase needs up to ten minutes until new rules count everywhere.
+The app goes on asking by itself (after 4, 8, 15 and 30 seconds, then once a minute; `follow` in
+`services/live-mod.js`), and at once with "Try again", so the live that is on doesn't have to be ended.
 
 ## 7. Tests
 
@@ -233,6 +238,7 @@ browsers with (fake) cameras. No production data is touched.
 | `legends/tests/e2e-live-mods.cjs` (7 people) | 117 |
 | `legends/tests/e2e-live-mods-shutdown.cjs` (7 people) | 55 |
 | `legends/tests/e2e-live-mods-screens.cjs` | 75 |
+| `legends/tests/e2e-live-mods-refused.cjs` (the rules are published in the middle of a live) | 14 |
 
 Run them with `npm run test:all`, or one with `node legends/tests/run.mjs --start --only=<name>`.
 
@@ -247,7 +253,8 @@ The suites were also run against copies that were broken on purpose, and noticed
 * **app**: video that still goes to a removed viewer, a mute whose text box never opens again, a
   dashboard that stays open after its moderator was removed, a shutdown dialog without its
   confirmation, two people on one position, a first chat message nobody looks at for links, a pinned
-  message and tools without their place on phones lying down.
+  message and tools without their place on phones lying down, a team that is never asked for again after
+  the database refused it.
 
 The app that is live now was also run with the new rules (`e2e-live`, `e2e-guest-battles`,
 `guest-battle-rules`, `daily-flame-rules`): everything passed.
