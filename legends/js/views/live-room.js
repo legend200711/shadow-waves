@@ -628,10 +628,13 @@ export async function render(root, { params }) {
         h(`button.round-btn${requested ? '.lit' : ''}`, { 'aria-label': requested ? 'Cancel stage request' : 'Request to join stage', 'data-request-seat': '1', disabled: full && !requested, onclick: async () => {
           try {
             if (requested) { await L.cancelInvite(hostUid, me); toast('Request cancelled.'); }
-            else { await L.requestSeat(hostUid); toast('Request sent to the host.'); }
+            else { await L.requestSeat(hostUid); toast('Request sent to the host. Gifts to your box: 80% yours, 20% the host\'s.'); }
           } catch (e) { toast(errMsg(e), { type: 'error' }); }
         } }, raw(icon(requested ? 'check' : 'users', 20))),
-        h('button.round-btn.gold', { 'aria-label': 'Send gift', 'data-live-gift': '1', onclick: () => openGiftPanel({ uid: hostUid, name: room.hostName }, giftContext(hostUid)) }, raw(icon('gift', 20))));
+        h('button.round-btn.gold', { 'aria-label': 'Send gift', 'data-live-gift': '1', onclick: () => openGiftPanel({ uid: hostUid, name: room.hostName }, giftContext(hostUid), {
+          // Guests on stage each have their own box: choose whose gift it is.
+          people: () => [{ uid: hostUid, name: room.hostName, host: true }, ...Object.entries(room?.seats || {}).sort(([, a], [, b]) => a.slot - b.slot).map(([uid, s]) => ({ uid, name: s.name || 'Guest' }))].filter(p => p.uid !== me),
+          contextFor: giftContext }) }, raw(icon('gift', 20))));
     }
     btns.push(h('button.round-btn.lit', { 'aria-label': 'Send flames', 'data-live-flame': '1', onclick: () => { L.liveFlame(hostUid); floatFlames(1); } }, raw(icon('flame', 22))));
     btns.push(h('button.round-btn', { 'aria-label': 'More', onclick: moreMenu }, raw(icon('more', 20))));
@@ -655,7 +658,7 @@ export async function render(root, { params }) {
     if (!myInvite || myInvite.kind !== 'invite' || myInvite.status !== 'pending' || role !== 'viewer') return;
     inviteBanner = h('div.invite-banner', { 'data-stage-invite': '1' },
       h('div.row.gap', avatar({ displayName: room?.hostName, avatar: room?.hostAvatar }, 'md'),
-        h('div.grow', h('b', `${room?.hostName || 'The host'} invited you on stage`), h('div.small.muted', 'Your camera and microphone will go live.'))),
+        h('div.grow', h('b', `${room?.hostName || 'The host'} invited you on stage`), h('div.small.muted', 'Your camera and microphone will go live.'), h('div.tiny.muted', { 'data-guest-split': '1' }, 'Gifts to your box: 80% you / 20% host / 0% LEGENDS'))),
       h('div.row.gap.end', { style: { marginTop: '10px' } },
         h('button.btn.btn-sm', { 'data-decline': '1', onclick: () => L.respondInvite(hostUid, me, 'declined').catch(e => toast(errMsg(e))) }, 'Decline'),
         h('button.btn.btn-sm.btn-primary', { 'data-accept': '1', onclick: () => L.respondInvite(hostUid, me, 'accepted').catch(e => toast(errMsg(e))) }, 'Join stage')));

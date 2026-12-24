@@ -71,6 +71,7 @@ export async function render(root, { query }) {
     h('div.label', 'Creator'),
     h('div.set-group',
       row('chart', 'Insights', 'Flames, Daily Flames and gifts', null, () => navigate('/insights')),
+      row('gift', 'Creator earnings', 'Your share of gifts as a host and as a guest', null, () => navigate('/insights?tab=earnings')),
       row('coin', 'Gifts & coins', 'Wallet and gift history', null, () => navigate('/insights?tab=gifts'))),
     h('div.label', 'Performance & data'),
     h('div.set-group', { 'data-perf-settings': '1' },

@@ -21,6 +21,7 @@ export const SECTIONS = [
   { id: 'overview', label: 'Dashboard', ic: 'chart', perms: ['dashboard.view'] },
   { id: 'users', label: 'Users', ic: 'users', perms: ['users.view'] },
   { id: 'wallets', label: 'Coins & wallets', ic: 'coin', perms: ['wallets.view'] },
+  { id: 'revenue', label: 'Creator revenue', ic: 'chart', perms: ['wallets.view'] },
   { id: 'gifts', label: 'Gifts', ic: 'gift', perms: ['gifts.manage'] },
   { id: 'live', label: 'Livestreams', ic: 'live', perms: ['live.view'] },
   { id: 'battles', label: 'Battles', ic: 'battle', perms: ['battles.view'] },

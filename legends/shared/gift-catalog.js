@@ -14,5 +14,4 @@ export const GIFTS = [
   { id: 'grim_reaper',      name: 'Grim Reaper',      coins: 200, tier: 3, fx: 'shroud',    glyph: 'scythe' },
   { id: 'stay_legendary',   name: 'STAY LEGENDARY',   coins: 300, tier: 3, fx: 'legendary', glyph: 'crown' },
 ];
-/** Creator share of each gift (the rest is the platform fee), as in snx-gifts.js. */
-export const CREATOR_PCT = 90;
+/* How a gift's coins are shared: shared/revenue.js. */

@@ -1,6 +1,6 @@
-// GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/worker/media-api.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/shared/live-mod.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
+// GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/worker/media-api.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/shared/live-mod.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
 // For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild with `npm run build:worker`.
-// esbuild 0.28.2 · sources sha256 bf09bba188287e0741d228fe23165288da9189b95a15e462082b82b7cd44a71e
+// esbuild 0.28.2 · sources sha256 311cdeacedc33c9c251da349935a87ea95e2897385f5ffb49ccc85f36633ea4d
 
 // legends/shared/gift-catalog.js
 var GIFTS = [
@@ -11,7 +11,308 @@ var GIFTS = [
   { id: "grim_reaper", name: "Grim Reaper", coins: 200, tier: 3, fx: "shroud", glyph: "scythe" },
   { id: "stay_legendary", name: "STAY LEGENDARY", coins: 300, tier: 3, fx: "legendary", glyph: "crown" }
 ];
-var CREATOR_PCT = 90;
+
+// legends/shared/revenue.js
+var UNIT = 100;
+var SPLITS = Object.freeze({
+  host: Object.freeze({ recipient: 80, host: 0, platform: 20 }),
+  guest: Object.freeze({ recipient: 80, host: 20, platform: 0 }),
+  direct: Object.freeze({ recipient: 90, host: 0, platform: 10 })
+});
+function splitGift(price, box) {
+  const s = SPLITS[box];
+  if (!s) throw new Error(`unknown box ${box}`);
+  if (!Number.isSafeInteger(price) || price < 1) throw new Error("bad_price");
+  const out = { gross: price * UNIT, recipient: price * s.recipient, host: price * s.host, platform: price * s.platform };
+  if (out.recipient + out.host + out.platform !== out.gross) throw new Error("split_mismatch");
+  return out;
+}
+function carryCoins(carry, amount) {
+  const total = (Number.isSafeInteger(carry) ? carry : 0) + amount;
+  const whole = Math.floor(total / UNIT);
+  return { whole, carry: total - whole * UNIT };
+}
+var SPLIT_TEXT = Object.freeze({
+  host: "80% Host / 20% LEGENDS",
+  guest: "80% Guest / 20% Host / 0% LEGENDS",
+  direct: "90% Creator / 10% LEGENDS"
+});
+
+// legends/worker/revenue-api.js
+var num = (v) => typeof v === "number" && Number.isFinite(v) ? v : 0;
+var FAR = 9999999999999;
+var newestFirst = (ms) => String(FAR - Math.max(0, Math.floor(num(ms)))).padStart(13, "0");
+var liveKeyOf = (roomId, startedAt) => `${roomId}_${newestFirst(startedAt)}`;
+function earningsWrite(set, uid, doc, { earned, platform = 0, revenue, gift = false }) {
+  const e = carryCoins(doc?.coinCarry, earned), p = carryCoins(doc?.platformCarry, platform);
+  const inc = { pendingCoins: e.whole, availableCoins: e.whole, lifetimeCoins: e.whole, platformCoins: p.whole };
+  for (const [k, v] of Object.entries(revenue)) if (v) inc[`revenue.${k}`] = v;
+  return set(`creatorEarnings/${uid}`, { uid, coinCarry: e.carry, platformCarry: p.carry }, { merge: true, inc, serverTime: gift ? ["lastGiftAt"] : ["lastReversalAt"] });
+}
+function totals(box, s, sign) {
+  const x = (v) => v * sign, back = sign < 0;
+  return {
+    recipient: box === "host" ? { personalGross: x(s.gross), personalEarned: x(s.recipient), personalPlatform: x(s.platform), ...back ? { reversed: s.recipient } : {} } : box === "guest" ? { guestGross: x(s.gross), guestEarned: x(s.recipient), guestHostPaid: x(s.host), ...back ? { reversed: s.recipient } : {} } : { directGross: x(s.gross), directEarned: x(s.recipient), directPlatform: x(s.platform), ...back ? { reversed: s.recipient } : {} },
+    host: { boxGross: x(s.gross), boxCommission: x(s.host), ...back ? { reversed: s.host } : {} },
+    live: box === "host" ? { personalGross: x(s.gross), personalEarned: x(s.recipient), personalPlatform: x(s.platform) } : { guestGross: x(s.gross), guestEarned: x(s.recipient), hostCommission: x(s.host) }
+  };
+}
+var lineId = (txId, tag = "") => `${newestFirst(Date.now())}_${txId}${tag}`;
+function giftWrites(set, g, earnR, earnH) {
+  const { box, price, txId, recipientUid, hostUid, roomId } = g;
+  const s = splitGift(price, box), pct = SPLITS[box], t = totals(box, s, 1), isLive = box !== "direct";
+  const liveKey = isLive ? liveKeyOf(roomId, g.liveStartedAt) : null;
+  const line2 = {
+    txId,
+    at: /* @__PURE__ */ new Date(),
+    box,
+    giftId: g.giftId,
+    giftName: g.giftName,
+    senderId: g.uid,
+    senderName: g.senderName,
+    recipientId: recipientUid,
+    recipientName: g.recipientName,
+    hostId: isLive ? hostUid : null,
+    liveKey,
+    battleId: g.battleId || null,
+    status: "completed",
+    gross: s.gross,
+    recipient: s.recipient,
+    host: s.host,
+    platform: s.platform
+  };
+  const writes = [
+    earningsWrite(set, recipientUid, earnR, { earned: s.recipient, platform: s.platform, revenue: t.recipient, gift: true }),
+    set(`creatorEarnings/${recipientUid}/ledger/${lineId(txId)}`, { ...line2, kind: box === "host" ? "personal" : box, earned: s.recipient }, { mustNotExist: true })
+  ];
+  if (box === "guest") writes.push(
+    earningsWrite(set, hostUid, earnH, { earned: s.host, revenue: t.host, gift: true }),
+    set(`creatorEarnings/${hostUid}/ledger/${lineId(txId, "_h")}`, { ...line2, kind: "commission", earned: s.host }, { mustNotExist: true })
+  );
+  if (isLive) {
+    const live = { hostId: hostUid, hostName: g.hostName || "", roomId, title: g.liveTitle || "", startedAt: g.liveStartedAt ? new Date(g.liveStartedAt) : null };
+    writes.push(set(`liveRevenue/${liveKey}`, live, { merge: true, inc: { gifts: 1, ...t.live }, serverTime: ["lastGiftAt"] }));
+    if (box === "guest") writes.push(set(`liveRevenue/${liveKey}/guests/${recipientUid}`, { uid: recipientUid, name: g.recipientName, hostId: hostUid }, {
+      merge: true,
+      inc: { gifts: 1, gross: s.gross, earned: s.recipient, hostCommission: s.host },
+      serverTime: ["lastGiftAt"]
+    }));
+  }
+  return { split: s, writes, tx: {
+    creatorCoins: s.recipient / UNIT,
+    hostCoins: s.host / UNIT,
+    platformCoins: s.platform / UNIT,
+    // for display; `split` is exact
+    creatorPct: pct.recipient,
+    hostPct: pct.host,
+    platformPct: pct.platform,
+    split: { ...s, unit: "coin/100" },
+    box,
+    hostId: isLive ? hostUid : null,
+    liveId: isLive ? roomId : null,
+    liveKey,
+    liveStartedAt: isLive && g.liveStartedAt ? new Date(g.liveStartedAt) : null,
+    recipientBoxId: !isLive ? null : `${roomId}:${box === "host" ? "host" : Number.isInteger(g.slot) ? `seat-${g.slot}` : recipientUid}`
+  } };
+}
+var TOTAL_KEYS = ["personalGross", "personalEarned", "personalPlatform", "boxGross", "boxCommission", "guestGross", "guestEarned", "guestHostPaid", "directGross", "directEarned", "directPlatform", "reversed"];
+var totalsOf = (d) => Object.fromEntries(TOTAL_KEYS.map((k) => [k, num(d?.revenue?.[k])]));
+var LIVE_KEYS = ["gifts", "personalGross", "personalEarned", "personalPlatform", "guestGross", "guestEarned", "hostCommission"];
+var liveRow = (d) => ({ key: d._id, hostId: d.hostId, hostName: d.hostName || "", title: d.title || "", startedAt: d.startedAt || null, lastGiftAt: d.lastGiftAt || null, ...Object.fromEntries(LIVE_KEYS.map((k) => [k, num(d[k])])) });
+var guestRow = (d) => ({ uid: d._id, name: d.name || "", gifts: num(d.gifts), gross: num(d.gross), earned: num(d.earned), hostCommission: num(d.hostCommission) });
+var lineRow = (d) => ({
+  id: d._id,
+  txId: d.txId,
+  at: d.at || null,
+  kind: d.kind,
+  box: d.box,
+  status: d.status,
+  giftId: d.giftId,
+  giftName: d.giftName || "",
+  senderName: d.senderName || "",
+  recipientId: d.recipientId,
+  recipientName: d.recipientName || "",
+  gross: num(d.gross),
+  earned: num(d.earned),
+  hostCommission: num(d.host),
+  platform: num(d.platform),
+  battle: !!d.battleId
+});
+var LINES = 40;
+async function myEarnings({ db, f, uid, body, fail: fail2 }) {
+  if (body.live) {
+    const key = String(body.live);
+    if (!/^[A-Za-z0-9_-]{1,160}$/.test(key)) throw fail2(400, "bad_request");
+    const live = await db.get(`liveRevenue/${key}`);
+    if (!live || live.hostId !== uid) throw fail2(404, "not_found");
+    return { live: liveRow(live), guests: (await db.query({ from: "guests", parent: `liveRevenue/${key}`, limit: 200 })).map(guestRow) };
+  }
+  const before = /^[A-Za-z0-9_-]{1,300}$/.test(body.before || "") ? body.before : null;
+  const lines = await db.query({
+    from: "ledger",
+    parent: `creatorEarnings/${uid}`,
+    orderBy: [["__name__", "ASCENDING"]],
+    limit: LINES + 1,
+    ...before ? { startAfter: [{ ref: `creatorEarnings/${uid}/ledger/${before}` }] } : {}
+  });
+  const page = { lines: lines.slice(0, LINES).map(lineRow), more: lines.length > LINES };
+  if (before) return page;
+  const [e, lives] = await Promise.all([db.get(`creatorEarnings/${uid}`), db.query({ from: "liveRevenue", where: f.eq("hostId", uid), limit: 30 })]);
+  return { ...page, totals: totalsOf(e), balance: { available: num(e?.availableCoins), lifetime: num(e?.lifetimeCoins) }, lives: lives.map(liveRow) };
+}
+function recordedSplit(x) {
+  if (x.split) return { gross: num(x.split.gross), recipient: num(x.split.recipient), host: num(x.split.host), platform: num(x.split.platform) };
+  return { gross: num(x.coinAmount) * UNIT, recipient: num(x.creatorCoins) * UNIT, host: 0, platform: num(x.platformCoins) * UNIT };
+}
+var revenueRow = (x, reversal = null) => {
+  const s = recordedSplit(x);
+  return {
+    id: x._id,
+    at: x.createdAt || null,
+    senderId: x.senderId,
+    senderName: x.senderName || "",
+    recipientId: x.recipientId,
+    recipientName: x.recipientName || "",
+    hostId: x.hostId || null,
+    box: x.box || "before",
+    boxId: x.recipientBoxId || null,
+    liveKey: x.liveKey || null,
+    battleId: x.battleId || null,
+    giftName: x.giftName || x.giftId || "",
+    ...s,
+    status: reversal ? reversal.kind : x.status || "completed",
+    reversedAt: reversal?.createdAt || null,
+    reversedReason: reversal?.reason || null
+  };
+};
+function revenueOps(K) {
+  const { fail: fail2, needId: needId2, needReason: needReason2, confirmWord: confirmWord2, rateWrite: rateWrite2, audit: audit2, notice: notice2, WALLET_LIMITS: WALLET_LIMITS2 } = K;
+  const withReversals = async (db, rows) => {
+    const m = await db.getMany(rows.map((r) => `giftReversals/${r._id}`));
+    return rows.map((r) => revenueRow(r, m.get(`giftReversals/${r._id}`)));
+  };
+  async function overview({ db }) {
+    const { t: p, r } = await db.snapshot(async (tr) => {
+      const one = (from, field) => db.agg(from, null, { v: ["sum", field] }, void 0, tr).then((x) => x.v);
+      const [vals, count, gross] = await Promise.all([Promise.all(TOTAL_KEYS.map((k) => one("creatorEarnings", `revenue.${k}`))), db.agg("giftReversals", null, { n: ["count"] }, void 0, tr), one("giftReversals", "split.gross")]);
+      return { t: Object.fromEntries(TOTAL_KEYS.map((k, i) => [k, vals[i]])), r: { n: count.n, gross } };
+    });
+    return {
+      host: { gross: p.personalGross, earned: p.personalEarned, platform: p.personalPlatform },
+      guest: { gross: p.guestGross, earned: p.guestEarned, hostCommission: p.boxCommission, platform: p.guestGross - p.guestEarned - p.boxCommission },
+      direct: { gross: p.directGross, earned: p.directEarned, platform: p.directPlatform },
+      reversals: { count: r.n, gross: r.gross },
+      balanced: p.personalGross === p.personalEarned + p.personalPlatform && p.guestGross === p.guestEarned + p.boxCommission && p.guestHostPaid === p.boxCommission && p.directGross === p.directEarned + p.directPlatform
+    };
+  }
+  const lives = async ({ db }) => ({ rows: (await db.query({ from: "liveRevenue", orderBy: [["lastGiftAt", "DESCENDING"]], limit: 100 })).map(liveRow) });
+  async function live({ db, body, f }) {
+    const key = needId2(body.key, "key");
+    const [d, guests, txs] = await Promise.all([db.get(`liveRevenue/${key}`), db.query({ from: "guests", parent: `liveRevenue/${key}`, limit: 300 }), db.query({ from: "giftTransactions", where: f.eq("liveKey", key), limit: 500 })]);
+    if (!d) throw fail2(404, "not_found");
+    const rows = txs.sort((a, b) => num(b.createdAt) - num(a.createdAt)).slice(0, 200);
+    return { live: liveRow(d), guests: guests.map(guestRow), rows: await withReversals(db, rows) };
+  }
+  async function transactions({ db, body }) {
+    const limit = Math.min(Math.max(Math.floor(Number(body.limit) || 100), 1), 200);
+    return { rows: await withReversals(db, await db.query({ from: "giftTransactions", orderBy: [["createdAt", "DESCENDING"]], limit })) };
+  }
+  async function reverse({ A, db, body }) {
+    const id = String(body.id || "");
+    if (!/^[A-Za-z0-9_-]{1,300}$/.test(id)) throw fail2(400, "bad_request", { field: "id" });
+    const kind = body.kind === "refund" ? "refund" : body.kind === "chargeback" ? "chargeback" : null;
+    if (!kind) throw fail2(400, "bad_request", { field: "kind" });
+    const reason = needReason2(body.reason);
+    confirmWord2(body, "REVERSE");
+    const pre = await db.get(`giftTransactions/${id}`);
+    if (!pre) throw fail2(404, "not_found");
+    const p = {
+      tx: `giftTransactions/${id}`,
+      rev: `giftReversals/${id}`,
+      wallet: `wallets/${pre.senderId}`,
+      earnR: `creatorEarnings/${pre.recipientId}`,
+      rate: `adminRate/${A.uid}`,
+      earnH: pre.box === "guest" ? `creatorEarnings/${pre.hostId}` : null,
+      user: `users/${pre.recipientId}`,
+      post: pre.postId ? `videos/${pre.postId}` : null
+    };
+    return db.tx(Object.values(p).filter(Boolean), async (D) => {
+      const x = D(p.tx), s = x && recordedSplit(x), price = num(x?.coinAmount);
+      if (D(p.rev)) throw fail2(409, "already_reversed");
+      if (!x || (x.status || "completed") !== "completed" || price < 1 || s.recipient + s.host + s.platform !== s.gross || s.gross !== price * UNIT) throw fail2(409, "not_reversible");
+      if (A.role !== "owner" && [x.senderId, x.recipientId, x.hostId].includes(A.uid)) throw fail2(403, "own_gift");
+      if (A.role !== "owner" && price > WALLET_LIMITS2.correctionPerOp) throw fail2(403, "owner_only_amount");
+      const box = x.box || null, t = totals(box, s, -1);
+      const line2 = {
+        txId: id,
+        at: /* @__PURE__ */ new Date(),
+        kind: "reversal",
+        box: box || "before",
+        status: kind,
+        giftId: x.giftId || null,
+        giftName: x.giftName || "",
+        senderId: x.senderId,
+        senderName: x.senderName || "",
+        recipientId: x.recipientId,
+        recipientName: x.recipientName || "",
+        hostId: x.hostId || null,
+        liveKey: x.liveKey || null,
+        battleId: x.battleId || null,
+        gross: -s.gross,
+        recipient: -s.recipient,
+        host: -s.host,
+        platform: -s.platform
+      };
+      const writes = [
+        rateWrite2(db, A, D, "sensitive"),
+        db.set(p.rev, {
+          txId: id,
+          kind,
+          reason,
+          split: { ...s, unit: "coin/100" },
+          coinAmount: price,
+          box,
+          senderId: x.senderId,
+          recipientId: x.recipientId,
+          hostId: x.hostId || null,
+          liveKey: x.liveKey || null,
+          coinsReturned: kind === "refund" ? price : 0,
+          by: A.uid,
+          byName: A.name,
+          byRole: A.role
+        }, { mustNotExist: true, serverTime: ["createdAt"] }),
+        earningsWrite(db.set, x.recipientId, D(p.earnR), { earned: -s.recipient, platform: -s.platform, revenue: box ? t.recipient : {} }),
+        db.set(`creatorEarnings/${x.recipientId}/ledger/${lineId(id, "_r")}`, { ...line2, earned: -s.recipient }, { mustNotExist: true }),
+        audit2(db, A, `gift_${kind}`, { targetType: "gift_transaction", targetId: id, targetUid: x.senderId, reason, details: { coins: price, box, recipientId: x.recipientId, hostId: x.hostId || null } }),
+        notice2(db, x.recipientId, { title: `A gift was reversed (${x.giftName || "gift"})`, body: `${s.recipient / UNIT} coins were taken back from your earnings: the gift was ${kind === "refund" ? "refunded" : "charged back"}.`, kind: "admin_info", link: "#/insights?tab=earnings" })
+      ];
+      if (kind === "refund") {
+        writes.push(
+          db.set(p.wallet, { uid: x.senderId, shadowCoins: num(D(p.wallet)?.shadowCoins) + price }, { merge: true, inc: { totalSpent: -price }, serverTime: ["updatedAt"] }),
+          notice2(db, x.senderId, { title: `${price} Shadow Coins were returned to you`, body: `Your gift ${x.giftName || ""} was refunded.`, kind: "admin_coins", extra: { coins: price } })
+        );
+      }
+      if (box === "guest") writes.push(
+        earningsWrite(db.set, x.hostId, D(p.earnH), { earned: -s.host, revenue: t.host }),
+        db.set(`creatorEarnings/${x.hostId}/ledger/${lineId(id, "_hr")}`, { ...line2, earned: -s.host }, { mustNotExist: true })
+      );
+      if (x.liveKey && box) {
+        writes.push(db.set(`liveRevenue/${x.liveKey}`, {}, { merge: true, inc: { gifts: -1, ...t.live } }));
+        if (box === "guest") writes.push(db.set(`liveRevenue/${x.liveKey}/guests/${x.recipientId}`, {}, { merge: true, inc: { gifts: -1, gross: -s.gross, earned: -s.recipient, hostCommission: -s.host } }));
+      }
+      if (D(p.user)) writes.push(db.set(p.user, {}, { merge: true, inc: { giftCoinsReceived: -price } }));
+      if (p.post && D(p.post)) writes.push(db.set(p.post, {}, { merge: true, inc: { giftCoins: -price } }));
+      return { writes, result: { ok: true, id, kind, coins: price, returned: kind === "refund" ? price : 0 } };
+    });
+  }
+  return {
+    "revenue/overview": { fn: overview, perm: "wallets.view" },
+    "revenue/lives": { fn: lives, perm: "wallets.view" },
+    "revenue/live": { fn: live, perm: "wallets.view" },
+    "revenue/transactions": { fn: transactions, perm: "wallets.view" },
+    "revenue/reverse": { fn: reverse, perm: "wallets.correct" }
+  };
+}
 
 // legends/worker/media-api.js
 var KIND_FOLDER = { replay: "replays", clip: "clips" };
@@ -335,12 +636,12 @@ var AUTH_SCOPES = "https://www.googleapis.com/auth/identitytoolkit";
 var SECURITY_DEFAULTS = { require2fa: false, idleMinutes: 30, maxHours: 12 };
 var fail = (status, code, extra = {}) => Object.assign(new Error(code), { status, code, extra });
 var str = (v, n) => String(v ?? "").trim().slice(0, n);
-var num = (v) => typeof v === "number" && Number.isFinite(v) ? v : 0;
+var num2 = (v) => typeof v === "number" && Number.isFinite(v) ? v : 0;
 var hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 var sha256 = async (s) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
 var randToken = (n) => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(n)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 var autoId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 20);
-var byDesc = (f) => (a, b) => num(b[f]) - num(a[f]);
+var byDesc = (f) => (a, b) => num2(b[f]) - num2(a[f]);
 var chunk = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
 var safeEq = (a, b) => {
   a = String(a);
@@ -444,10 +745,10 @@ function makeDb(env, c, H, bearer) {
       return res.filter((r) => r.document).map((r) => fromDoc(r.document));
     },
     /** Aggregations over one collection: aggs { alias: ['count'] | ['sum', field] }. */
-    async agg(from, where, aggs, parent) {
+    async agg(from, where, aggs, parent, transaction) {
       const sq = { from: [{ collectionId: from }] };
       if (where) sq.where = where;
-      const res = await call("POST", `${parent ? `${root}/${parent}` : root}:runAggregationQuery`, { structuredAggregationQuery: {
+      const res = await call("POST", `${parent ? `${root}/${parent}` : root}:runAggregationQuery`, { ...transaction ? { transaction } : {}, structuredAggregationQuery: {
         structuredQuery: sq,
         aggregations: Object.entries(aggs).map(([alias, [kind, field]]) => kind === "sum" ? { alias, sum: { field: { fieldPath: field } } } : { alias, count: {} })
       } });
@@ -455,6 +756,16 @@ function makeDb(env, c, H, bearer) {
       return Object.fromEntries(Object.keys(aggs).map((k) => [k, f[k] ? Number(f[k].integerValue ?? f[k].doubleValue ?? 0) : 0]));
     },
     count: (from, where, parent) => db.agg(from, where, { n: ["count"] }, parent).then((r) => r.n),
+    /** fn(transaction) with everything it reads as of one moment. */
+    async snapshot(fn) {
+      const { transaction } = await call("POST", `${root}:beginTransaction`, { options: { readOnly: {} } });
+      try {
+        return await fn(transaction);
+      } finally {
+        await call("POST", `${root}:rollback`, { transaction }).catch(() => {
+        });
+      }
+    },
     async commit(writes) {
       for (const part2 of chunk(writes, 450)) if (part2.length) await call("POST", `${root}:commit`, { writes: part2 });
     },
@@ -610,8 +921,8 @@ async function securityConfig(db) {
   const d = await db.get("adminConfig/security");
   return {
     require2fa: d?.require2fa === true,
-    idleMinutes: Math.min(Math.max(num(d?.idleMinutes) || SECURITY_DEFAULTS.idleMinutes, 5), 240),
-    maxHours: Math.min(Math.max(num(d?.maxHours) || SECURITY_DEFAULTS.maxHours, 1), 24)
+    idleMinutes: Math.min(Math.max(num2(d?.idleMinutes) || SECURITY_DEFAULTS.idleMinutes, 5), 240),
+    maxHours: Math.min(Math.max(num2(d?.maxHours) || SECURITY_DEFAULTS.maxHours, 1), 24)
   };
 }
 var adminInfo = (A) => ({ uid: A.uid, role: A.role, label: ROLES[A.role].label, permissions: A.perms, name: A.name, username: A.username });
@@ -639,10 +950,10 @@ function rateWrite(db, A, D, cls) {
   const [max, win] = LIMITS[cls];
   const t = Date.now();
   const cur = D(`adminRate/${A.uid}`)?.[cls];
-  const fresh = !cur || t - num(cur.start) > win;
-  const n = fresh ? 1 : num(cur.n) + 1;
-  if (n > max) throw fail(429, "rate_limited", { retryAfter: Math.ceil((num(cur.start) + win - t) / 1e3) });
-  return db.set(`adminRate/${A.uid}`, { [cls]: { start: fresh ? t : num(cur.start), n } }, { mask: [cls] });
+  const fresh = !cur || t - num2(cur.start) > win;
+  const n = fresh ? 1 : num2(cur.n) + 1;
+  if (n > max) throw fail(429, "rate_limited", { retryAfter: Math.ceil((num2(cur.start) + win - t) / 1e3) });
+  return db.set(`adminRate/${A.uid}`, { [cls]: { start: fresh ? t : num2(cur.start), n } }, { mask: [cls] });
 }
 var deniedLog = /* @__PURE__ */ new Map();
 async function logDenied(db, A, op, why) {
@@ -689,13 +1000,13 @@ async function authenticate(env, c, H, db, request, body, op, spec) {
     const hash = await sha256(token);
     const s = await db.get(`adminSessions/${hash}`);
     const t = Date.now();
-    if (!s || s.uid !== uid || s.revoked || t > num(s.expiresAt) || t > num(s.idleExpiresAt)) throw fail(401, "session_expired");
+    if (!s || s.uid !== uid || s.revoked || t > num2(s.expiresAt) || t > num2(s.idleExpiresAt)) throw fail(401, "session_expired");
     if (s.limited === "enroll" && !spec.limitedOk) throw fail(403, "mfa_enrollment_required");
     A.session = s;
     A.sessionId = hash;
     A.sessionTag = hash.slice(0, 10);
-    if (t - num(s.lastSeenAt) > 6e4) {
-      await db.commit([db.set(`adminSessions/${hash}`, { lastSeenAt: t, idleExpiresAt: Math.min(num(s.expiresAt), t + (num(s.idleMs) || 30 * 6e4)) }, { merge: true })]).catch(() => {
+    if (t - num2(s.lastSeenAt) > 6e4) {
+      await db.commit([db.set(`adminSessions/${hash}`, { lastSeenAt: t, idleExpiresAt: Math.min(num2(s.expiresAt), t + (num2(s.idleMs) || 30 * 6e4)) }, { merge: true })]).catch(() => {
       });
     }
   }
@@ -748,10 +1059,10 @@ function publicUser(u) {
     bio: u.bio ? String(u.bio).slice(0, 300) : "",
     createdAt: u.createdAt || null,
     lastActiveAt: u.lastActiveAt || null,
-    followerCount: num(u.followerCount),
-    followingCount: num(u.followingCount),
-    postCount: num(u.postCount),
-    giftCoinsReceived: num(u.giftCoinsReceived),
+    followerCount: num2(u.followerCount),
+    followingCount: num2(u.followingCount),
+    postCount: num2(u.postCount),
+    giftCoinsReceived: num2(u.giftCoinsReceived),
     isLive: !!u.isLive,
     isPrivate: !!u.isPrivate,
     moderation: u.moderation || null,
@@ -789,10 +1100,10 @@ async function secondFactor(db, A, code) {
   return db.tx([`adminSecurity/${A.uid}`], async (D) => {
     const sec = D(`adminSecurity/${A.uid}`) || {};
     const t = Date.now();
-    if (num(sec.lockedUntil) > t) throw fail(429, "mfa_locked", { retryAfter: Math.ceil((sec.lockedUntil - t) / 1e3) });
+    if (num2(sec.lockedUntil) > t) throw fail(429, "mfa_locked", { retryAfter: Math.ceil((sec.lockedUntil - t) / 1e3) });
     let ok = false;
     const patch = {};
-    const step = sec.totpSecret ? await totpStep(sec.totpSecret, clean, num(sec.totpLastStep) || -1, t) : null;
+    const step = sec.totpSecret ? await totpStep(sec.totpSecret, clean, num2(sec.totpLastStep) || -1, t) : null;
     if (step != null) {
       ok = true;
       patch.totpLastStep = step;
@@ -810,11 +1121,11 @@ async function secondFactor(db, A, code) {
       patch.lockedUntil = 0;
       return { writes: [db.set(`adminSecurity/${A.uid}`, patch, { merge: true })], result: { usedRecovery: !!patch.recoveryHashes, recoveryLeft: patch.recoveryHashes?.length } };
     }
-    const fresh = t - num(sec.failStart) > 15 * 6e4;
-    const failures = (fresh ? 0 : num(sec.failures)) + 1;
+    const fresh = t - num2(sec.failStart) > 15 * 6e4;
+    const failures = (fresh ? 0 : num2(sec.failures)) + 1;
     const lock = failures >= 5 ? t + 15 * 6e4 : 0;
     return { writes: [
-      db.set(`adminSecurity/${A.uid}`, { failures, failStart: fresh ? t : num(sec.failStart), lockedUntil: lock }, { merge: true }),
+      db.set(`adminSecurity/${A.uid}`, { failures, failStart: fresh ? t : num2(sec.failStart), lockedUntil: lock }, { merge: true }),
       audit(db, A, "mfa_failed", { details: { failures, locked: !!lock }, ok: false })
     ], result: { failed: true, locked: !!lock } };
   }).then((r) => {
@@ -837,7 +1148,7 @@ async function opSessionStart({ A, db, body, f }) {
   const token = randToken(32), hash = await sha256(token), t = Date.now();
   const idleMs = cfg.idleMinutes * 6e4, maxMs = cfg.maxHours * 36e5;
   const old = await db.query({ from: "adminSessions", where: f.eq("uid", A.uid), limit: 50 }).catch(() => []);
-  const stale = old.filter((s) => s.revoked || t > num(s.expiresAt) || t > num(s.idleExpiresAt));
+  const stale = old.filter((s) => s.revoked || t > num2(s.expiresAt) || t > num2(s.idleExpiresAt));
   A.sessionTag = hash.slice(0, 10);
   await db.commit([
     db.set(`adminSessions/${hash}`, { uid: A.uid, role: A.role, name: A.name, createdAt: t, lastSeenAt: t, idleExpiresAt: t + idleMs, expiresAt: t + maxMs, idleMs, mfa: verified, limited, ua: A.ua, revoked: false }, { mustNotExist: true }),
@@ -854,14 +1165,14 @@ async function opSessions({ A, db, f }) {
   const all = A.perms.includes("security.manage");
   const rows = await db.query({ from: "adminSessions", ...all ? { orderBy: [["lastSeenAt", "DESCENDING"]], limit: 200 } : { where: f.eq("uid", A.uid), limit: 100 } });
   const t = Date.now();
-  return { sessions: rows.filter((s) => !s.revoked && t < num(s.expiresAt) && t < num(s.idleExpiresAt)).sort(byDesc("lastSeenAt")).map((s) => ({
+  return { sessions: rows.filter((s) => !s.revoked && t < num2(s.expiresAt) && t < num2(s.idleExpiresAt)).sort(byDesc("lastSeenAt")).map((s) => ({
     id: s._id,
     uid: s.uid,
     name: s.name || "",
     role: s.role,
     createdAt: s.createdAt,
     lastSeenAt: s.lastSeenAt,
-    expiresAt: Math.min(num(s.expiresAt), num(s.idleExpiresAt)),
+    expiresAt: Math.min(num2(s.expiresAt), num2(s.idleExpiresAt)),
     mfa: !!s.mfa,
     limited: s.limited || null,
     ua: s.ua || "",
@@ -895,7 +1206,7 @@ async function op2faEnable({ A, db, body }) {
   await db.tx([`adminSecurity/${A.uid}`], async (D) => {
     const sec = D(`adminSecurity/${A.uid}`) || {};
     if (sec.totpEnabled) throw fail(409, "already_enabled");
-    if (!sec.pendingSecret || Date.now() - num(sec.pendingAt) > 20 * 6e4) throw fail(409, "setup_expired");
+    if (!sec.pendingSecret || Date.now() - num2(sec.pendingAt) > 20 * 6e4) throw fail(409, "setup_expired");
     const step = await totpStep(sec.pendingSecret, String(body.code || "").replace(/\s+/g, ""));
     if (step == null) throw fail(401, "mfa_invalid");
     return { writes: [
@@ -953,7 +1264,7 @@ async function presenceCounts(svc) {
 async function liveRoomsNow(db, f) {
   const rows = await db.query({ from: "liveRooms", where: f.eq("status", "live"), limit: 300 });
   const t = Date.now();
-  return rows.map((r) => ({ ...r, stale: !!r.heartbeatAt && t - num(r.heartbeatAt) > 18e4 }));
+  return rows.map((r) => ({ ...r, stale: !!r.heartbeatAt && t - num2(r.heartbeatAt) > 18e4 }));
 }
 async function safe(p) {
   try {
@@ -986,7 +1297,7 @@ async function opDashboard({ db, f, svc }) {
   const viewers = live ? await pool(live.slice(0, 60), 10, (r) => svc.rtdb(`livePresence/${r._id}`, { shallow: true }).then((v) => Object.keys(v || {}).length).catch(() => 0)) : null;
   return {
     generatedAt: t,
-    users: { registered, newToday, activeToday: dayDoc?.error ? dayDoc : num(dayDoc?.count), active7d: active7, active30d: active30, online: presence?.error ? presence : presence.online, onlineInLegends: presence?.error ? null : presence.legends },
+    users: { registered, newToday, activeToday: dayDoc?.error ? dayDoc : num2(dayDoc?.count), active7d: active7, active30d: active30, online: presence?.error ? presence : presence.online, onlineInLegends: presence?.error ? null : presence.legends },
     live: live ? { active: live.length, cohosts: live.reduce((s, r) => s + Object.keys(r.seats || {}).length, 0), viewers: viewers.reduce((a, b) => a + b, 0), battling: live.filter((r) => r.battleId).length } : rooms,
     battles: { active: battles },
     coins: coins?.error ? coins : { circulation: coins.coins, wallets: coins.n, creatorAvailable: earnings?.error ? null : earnings.available, creatorLifetime: earnings?.error ? null : earnings.lifetime },
@@ -1080,7 +1391,7 @@ async function opUsersGet({ A, db, body, f, svc }) {
       lastRefreshAt: auth.lastRefreshAt ? Date.parse(auth.lastRefreshAt) : null,
       providers: (auth.providerUserInfo || []).map((p) => p.providerId)
     } : { unavailable: true, reason: auth?.error || "not found" },
-    wallet: A.perms.includes("wallets.view") ? { coins: num(w?.shadowCoins), totalSpent: num(w?.totalSpent), earningsAvailable: num(e?.availableCoins), earningsLifetime: num(e?.lifetimeCoins), testCoins: m.get(`testEntitlements/${uid}`)?.unlimitedGiftCoins === true } : null,
+    wallet: A.perms.includes("wallets.view") ? { coins: num2(w?.shadowCoins), totalSpent: num2(w?.totalSpent), earningsAvailable: num2(e?.availableCoins), earningsLifetime: num2(e?.lifetimeCoins), testCoins: m.get(`testEntitlements/${uid}`)?.unlimitedGiftCoins === true } : null,
     adminRole: rec ? { role: rec.role, label: ROLES[rec.role].label, permissions: permissionsFor(rec), twoFactor: !!m.get(`adminSecurity/${uid}`)?.totpEnabled, permanent: !!rec.permanent } : null,
     reportsAgainst,
     reportsFiled,
@@ -1219,7 +1530,7 @@ async function opWarn({ A, db, body }) {
       notice(db, uid, { title: "A warning from the LEGENDS team", body: message2, kind: "admin_warning", extra: { caseId } }),
       ...reportId ? [reportDone(db, A, reportId, "warning", caseId)] : [],
       audit(db, A, "user_warn", { targetType: "user", targetId: uid, targetUid: uid, reason, details: { caseId } })
-    ], result: { ok: true, caseId, warnings: num(u.moderation?.warnings) + 1 } };
+    ], result: { ok: true, caseId, warnings: num2(u.moderation?.warnings) + 1 } };
   });
 }
 async function opRolesList({ db }) {
@@ -1279,16 +1590,18 @@ var txRow = (x) => ({
   recipientName: x.recipientName || "",
   giftId: x.giftId,
   giftName: x.giftName,
-  coins: num(x.coinAmount),
-  creatorCoins: num(x.creatorCoins),
-  platformCoins: num(x.platformCoins),
+  coins: num2(x.coinAmount),
+  creatorCoins: num2(x.creatorCoins),
+  platformCoins: num2(x.platformCoins),
+  hostCoins: num2(x.hostCoins),
+  box: x.box || null,
   context: x.contentType,
   contextId: x.contentId,
   battleId: x.battleId || null,
   side: x.side || null,
   status: x.status || "completed"
 });
-var adjRow = (x) => ({ id: x._id, uid: x.uid, name: x.name || "", username: x.username || "", type: x.type, amount: num(x.amount), before: x.before ?? null, after: x.after ?? null, reason: x.reason, userMessage: x.userMessage || "", status: x.status, by: x.by, byName: x.byName || "", byRole: x.byRole || "", at: x.createdAt || null, decidedBy: x.decidedByName || null, decidedAt: x.decidedAt || null, decisionNote: x.decisionNote || "" });
+var adjRow = (x) => ({ id: x._id, uid: x.uid, name: x.name || "", username: x.username || "", type: x.type, amount: num2(x.amount), before: x.before ?? null, after: x.after ?? null, reason: x.reason, userMessage: x.userMessage || "", status: x.status, by: x.by, byName: x.byName || "", byRole: x.byRole || "", at: x.createdAt || null, decidedBy: x.decidedByName || null, decidedAt: x.decidedAt || null, decisionNote: x.decisionNote || "" });
 async function opWalletGet({ db, body, f }) {
   const uid = needUid(body.uid);
   const m = await db.getMany([`users/${uid}`, `wallets/${uid}`, `creatorEarnings/${uid}`, `testEntitlements/${uid}`]);
@@ -1304,14 +1617,14 @@ async function opWalletGet({ db, body, f }) {
   const w = m.get(`wallets/${uid}`), e = m.get(`creatorEarnings/${uid}`);
   return {
     user: publicUser(m.get(`users/${uid}`)),
-    wallet: { coins: num(w?.shadowCoins), totalSpent: num(w?.totalSpent), totalPromo: num(w?.totalPromo), totalCorrections: num(w?.totalCorrections), lastGiftAt: w?.lastGiftAt || null, exists: !!w },
-    earnings: { available: num(e?.availableCoins), pending: num(e?.pendingCoins), lifetime: num(e?.lifetimeCoins) },
+    wallet: { coins: num2(w?.shadowCoins), totalSpent: num2(w?.totalSpent), totalPromo: num2(w?.totalPromo), totalCorrections: num2(w?.totalCorrections), lastGiftAt: w?.lastGiftAt || null, exists: !!w },
+    earnings: { available: num2(e?.availableCoins), pending: num2(e?.pendingCoins), lifetime: num2(e?.lifetimeCoins) },
     testCoins: m.get(`testEntitlements/${uid}`)?.unlimitedGiftCoins === true,
     testGifts,
     sent: sent.sort(byDesc("createdAt")).slice(0, 100).map(txRow),
     received: received.sort(byDesc("createdAt")).slice(0, 100).map(txRow),
-    totals: { sentCoins: sent.reduce((s, x) => s + num(x.coinAmount), 0), receivedCoins: received.reduce((s, x) => s + num(x.coinAmount), 0), sentCount: sent.length, receivedCount: received.length },
-    purchases: purchases.sort(byDesc("createdAt")).slice(0, 50).map((p) => ({ id: p._id, at: p.createdAt || p.timestamp || null, coins: num(p.coins ?? p.coinAmount ?? p.shadowCoins), usd: p.usdAmount ?? p.amount ?? null, status: p.status || "" })),
+    totals: { sentCoins: sent.reduce((s, x) => s + num2(x.coinAmount), 0), receivedCoins: received.reduce((s, x) => s + num2(x.coinAmount), 0), sentCount: sent.length, receivedCount: received.length },
+    purchases: purchases.sort(byDesc("createdAt")).slice(0, 50).map((p) => ({ id: p._id, at: p.createdAt || p.timestamp || null, coins: num2(p.coins ?? p.coinAmount ?? p.shadowCoins), usd: p.usdAmount ?? p.amount ?? null, status: p.status || "" })),
     adjustments: adjustments.sort(byDesc("createdAt")).map(adjRow)
   };
 }
@@ -1320,11 +1633,11 @@ async function opTransactions({ db, body }) {
   const limit = Math.min(Math.max(Math.floor(Number(body.limit) || 60), 1), 200);
   const from = { gifts: "giftTransactions", adjustments: "walletAdjustments", purchases: "coinPurchases" }[kind];
   const rows = await db.query({ from, orderBy: [["createdAt", "DESCENDING"]], limit });
-  return { kind, rows: kind === "gifts" ? rows.map(txRow) : kind === "adjustments" ? rows.map(adjRow) : rows.map((p) => ({ id: p._id, uid: p.uid, at: p.createdAt || null, coins: num(p.coins ?? p.coinAmount ?? p.shadowCoins), usd: p.usdAmount ?? p.amount ?? null, status: p.status || "" })) };
+  return { kind, rows: kind === "gifts" ? rows.map(txRow) : kind === "adjustments" ? rows.map(adjRow) : rows.map((p) => ({ id: p._id, uid: p.uid, at: p.createdAt || null, coins: num2(p.coins ?? p.coinAmount ?? p.shadowCoins), usd: p.usdAmount ?? p.amount ?? null, status: p.status || "" })) };
 }
 function applyAdjustment(db, A, D, adj, adjId, { approval = null } = {}) {
   const wallet = D(`wallets/${adj.uid}`);
-  const before = num(wallet?.shadowCoins), after = before + adj.amount;
+  const before = num2(wallet?.shadowCoins), after = before + adj.amount;
   if (after < 0) throw fail(409, "insufficient_balance", { balance: before });
   const writes = [
     db.set(`wallets/${adj.uid}`, { uid: adj.uid, shadowCoins: after }, { merge: true, serverTime: ["updatedAt"], inc: adj.type === "promo" ? { totalPromo: adj.amount } : { totalCorrections: adj.amount } }),
@@ -1351,7 +1664,7 @@ async function opWalletAdjust({ A, db, body }) {
     if (!u) throw fail(404, "user_not_found");
     const lim = D(`adminLimits/${A.uid}_${day}`);
     const overOp = type === "promo" ? amount > WALLET_LIMITS.promoPerOp : Math.abs(amount) > WALLET_LIMITS.correctionPerOp;
-    const overDay = type === "promo" && num(lim?.promo) + amount > WALLET_LIMITS.promoPerDay;
+    const overDay = type === "promo" && num2(lim?.promo) + amount > WALLET_LIMITS.promoPerDay;
     const adj = { uid, type, amount, reason, userMessage: str(body.userMessage, 300), by: A.uid, byName: A.name, byRole: A.role, name: u.displayName || "", username: handleOf(u) };
     const writes = [rateWrite(db, A, D, "sensitive")];
     if (!owner && (overOp || overDay)) {
@@ -1384,7 +1697,7 @@ async function opWalletDecide({ A, db, body }) {
     const writes = [rateWrite(db, A, D, "sensitive")];
     let result = { ok: true, approved: approve };
     if (approve) {
-      const clean = { uid: adj.uid, type: adj.type, amount: num(adj.amount), reason: adj.reason, userMessage: adj.userMessage || "", by: adj.by, byName: adj.byName, byRole: adj.byRole, name: adj.name || "", username: adj.username || "" };
+      const clean = { uid: adj.uid, type: adj.type, amount: num2(adj.amount), reason: adj.reason, userMessage: adj.userMessage || "", by: adj.by, byName: adj.byName, byRole: adj.byRole, name: adj.name || "", username: adj.username || "" };
       const r = applyAdjustment(db, A, D, clean, id, { approval: decided });
       writes.push(...r.writes);
       result = { ...result, before: r.before, after: r.after };
@@ -1402,7 +1715,7 @@ async function opGiftsList({ db, f }) {
     const o = byId.get(g.id) || {};
     return { ...g, builtIn: true, name: o.name || g.name, coins: typeof o.coins === "number" && o.coins > 0 ? o.coins : g.coins, defaultCoins: g.coins, enabled: o.enabled !== false, category: o.category || "", order: typeof o.order === "number" ? o.order : i, image: o.image || "", animation: o.animation || "", description: o.description || "" };
   });
-  const custom = docs.filter((d) => d.custom === true && !GIFTS.some((g) => g.id === d._id) && !d.deleted).map((d) => ({ id: d._id, builtIn: false, name: d.name, coins: num(d.coins), enabled: d.enabled !== false, category: d.category || "", tier: num(d.tier) || 1, order: typeof d.order === "number" ? d.order : 100, image: d.image || "", animation: d.animation || "", description: d.description || "", createdAt: d.createdAt || null }));
+  const custom = docs.filter((d) => d.custom === true && !GIFTS.some((g) => g.id === d._id) && !d.deleted).map((d) => ({ id: d._id, builtIn: false, name: d.name, coins: num2(d.coins), enabled: d.enabled !== false, category: d.category || "", tier: num2(d.tier) || 1, order: typeof d.order === "number" ? d.order : 100, image: d.image || "", animation: d.animation || "", description: d.description || "", createdAt: d.createdAt || null }));
   const gifts = [...builtIn, ...custom].sort((a, b) => a.order - b.order);
   const sent = await pool(gifts, 8, (g) => db.count("giftTransactions", f.eq("giftId", g.id)).catch(() => null));
   gifts.forEach((g, i) => {
@@ -1498,12 +1811,12 @@ function roomRow(r, names, viewers) {
     heartbeatAt: r.heartbeatAt || null,
     stale: !!r.stale,
     viewers: viewers ?? null,
-    viewerCounter: num(r.viewers),
+    viewerCounter: num2(r.viewers),
     cohosts: seats.map((u) => ({ uid: u, name: r.seats[u]?.name || names[u]?.name || "", username: names[u]?.username || "" })),
     battleId: r.battleId || null,
     battleKind: r.battleKind || null,
-    giftCount: num(r.giftCount),
-    flames: num(r.flames),
+    giftCount: num2(r.giftCount),
+    flames: num2(r.flames),
     link: r.link?.with || r.link?.uid || (typeof r.link === "string" ? r.link : null),
     recording: r.recording?.state || null,
     layout: r.layout || null
@@ -1517,7 +1830,7 @@ async function opLiveList({ db, f, svc }) {
     db.query({ from: "reports", where: f.eq("type", "live"), limit: 300 }).catch(() => [])
   ]);
   const open = (r) => ["open", "pending", "reviewing"].includes(r.status);
-  return { lives: rooms.map((r, i) => ({ ...roomRow(r, names, viewers[i]), reports: openReports.filter((x) => open(x) && String(x.targetId || "").split("/")[0] === r._id).length })).sort((a, b) => num(b.viewers) - num(a.viewers)) };
+  return { lives: rooms.map((r, i) => ({ ...roomRow(r, names, viewers[i]), reports: openReports.filter((x) => open(x) && String(x.targetId || "").split("/")[0] === r._id).length })).sort((a, b) => num2(b.viewers) - num2(a.viewers)) };
 }
 async function opLiveGet({ db, body, f, svc }) {
   const host = needUid(body.host);
@@ -1532,7 +1845,7 @@ async function opLiveGet({ db, body, f, svc }) {
   ]);
   const watching = Object.entries(viewers || {}).map(([uid, v]) => ({ uid, name: v?.name || "", at: v?.at || null }));
   return {
-    live: { ...roomRow({ ...r, stale: !!r.heartbeatAt && Date.now() - num(r.heartbeatAt) > 18e4 }, names, watching.length), status: r.status || (r.isLive ? "live" : "ended"), endedBy: r.endedBy || null, mutedUids: r.mutedUids || [] },
+    live: { ...roomRow({ ...r, stale: !!r.heartbeatAt && Date.now() - num2(r.heartbeatAt) > 18e4 }, names, watching.length), status: r.status || (r.isLive ? "live" : "ended"), endedBy: r.endedBy || null, mutedUids: r.mutedUids || [] },
     viewers: watching.slice(0, 200),
     battle: battle ? battleRow(battle, {}) : null,
     chat: chat.map((m) => ({ id: m._id, type: m.type || "chat", userId: m.userId, name: m.name || "", text: m.text || "", at: m.createdAt || null, giftName: m.giftName || null })),
@@ -1569,7 +1882,7 @@ function battleRow(b, names) {
   const teams = {};
   if (stage) for (const u of people) {
     const t = String(b.teamOf?.[u] ?? "");
-    (teams[t] ||= []).push({ uid: u, name: nm(u), taps: num(b.points?.[u]) });
+    (teams[t] ||= []).push({ uid: u, name: nm(u), taps: num2(b.points?.[u]) });
   }
   return {
     id: b._id,
@@ -1579,12 +1892,12 @@ function battleRow(b, names) {
     room: b.room || null,
     startsAt: b.startsAt || null,
     endsAt: b.endsAt || null,
-    durationSec: num(b.durationSec),
+    durationSec: num2(b.durationSec),
     createdAt: b.createdAt || null,
-    round: num(b.round) || 1,
-    participants: people.map((u) => ({ uid: u, name: nm(u), username: names[u]?.username || "", team: stage ? String(b.teamOf?.[u] ?? "") : u === b.a ? "A" : "B", taps: stage ? num(b.points?.[u]) : null })),
-    teams: stage ? Object.entries(teams).map(([t, members]) => ({ team: t, members, taps: num(b.scores?.[`t${t}`] ?? b.scores?.[t]) })) : [{ team: "A", taps: num(b.scoreA), members: [{ uid: b.a, name: nm(b.a) }] }, { team: "B", taps: num(b.scoreB), members: [{ uid: b.b, name: nm(b.b) }] }],
-    scores: stage ? b.scores || {} : { A: num(b.scoreA), B: num(b.scoreB) },
+    round: num2(b.round) || 1,
+    participants: people.map((u) => ({ uid: u, name: nm(u), username: names[u]?.username || "", team: stage ? String(b.teamOf?.[u] ?? "") : u === b.a ? "A" : "B", taps: stage ? num2(b.points?.[u]) : null })),
+    teams: stage ? Object.entries(teams).map(([t, members]) => ({ team: t, members, taps: num2(b.scores?.[`t${t}`] ?? b.scores?.[t]) })) : [{ team: "A", taps: num2(b.scoreA), members: [{ uid: b.a, name: nm(b.a) }] }, { team: "B", taps: num2(b.scoreB), members: [{ uid: b.b, name: nm(b.b) }] }],
+    scores: stage ? b.scores || {} : { A: num2(b.scoreA), B: num2(b.scoreB) },
     winner: b.winner ?? null,
     cancelledBy: b.cancelledBy || null
   };
@@ -1603,7 +1916,7 @@ async function opBattleGet({ db, body, f }) {
     namesFor(db, b.kind === "stage" ? b.participants || [] : [b.a, b.b]),
     db.query({ from: "giftTransactions", where: f.eq("battleId", id), limit: 300 }).catch(() => [])
   ]);
-  return { battle: battleRow(b, names), gifts: { count: gifts.length, coins: gifts.reduce((s, g) => s + num(g.coinAmount), 0), rows: gifts.sort(byDesc("createdAt")).slice(0, 50).map(txRow), note: "Gifts never count toward battle scores. Scores are viewers' taps only." } };
+  return { battle: battleRow(b, names), gifts: { count: gifts.length, coins: gifts.reduce((s, g) => s + num2(g.coinAmount), 0), rows: gifts.sort(byDesc("createdAt")).slice(0, 50).map(txRow), note: "Gifts never count toward battle scores. Scores are viewers' taps only." } };
 }
 var OPEN = ["open", "pending", "reviewing"];
 function reportRow(r) {
@@ -1624,7 +1937,7 @@ async function reportTarget(db, r) {
   try {
     if ((r.type === "post" || r.type === "clip") && ID.test(a || "")) {
       const p = await db.get(`videos/${a}`);
-      return p && { kind: "post", id: a, caption: p.caption || p.title || "", mediaType: p.mediaType || "video", thumbnailUrl: p.thumbnailUrl || "", videoUrl: p.videoUrl || "", photoUrls: p.photoUrls || [], status: p.status || "published", creatorId: p.creatorId, flames: num(p.flames), comments: num(p.comments) };
+      return p && { kind: "post", id: a, caption: p.caption || p.title || "", mediaType: p.mediaType || "video", thumbnailUrl: p.thumbnailUrl || "", videoUrl: p.videoUrl || "", photoUrls: p.photoUrls || [], status: p.status || "published", creatorId: p.creatorId, flames: num2(p.flames), comments: num2(p.comments) };
     }
     if (r.type === "comment" && ID.test(a || "") && ID.test(b || "")) {
       const cm = await db.get(`videos/${a}/comments/${b}`);
@@ -1800,8 +2113,8 @@ async function opAppealDecideAndRestore(ctx) {
 }
 var LEVELS = ["info", "success", "warning", "critical"];
 var linkOk = (l) => !l || /^#\/[A-Za-z0-9/_?=&.-]{0,200}$/.test(l) || /^https:\/\/[^\s"'<>]{1,300}$/.test(l);
-var annRow = (a) => ({ id: a._id, title: a.title, body: a.body || "", level: a.level || "info", link: a.link || null, active: a.active !== false, startsAt: a.startsAt || null, endsAt: a.endsAt || null, createdAt: a.createdAt || null, updatedAt: a.updatedAt || null, byName: a.byName || "", seenCount: num(a.seenCount) });
-var annLive = (a, t = Date.now()) => a.active !== false && (!a.startsAt || num(a.startsAt) <= t) && (!a.endsAt || num(a.endsAt) > t);
+var annRow = (a) => ({ id: a._id, title: a.title, body: a.body || "", level: a.level || "info", link: a.link || null, active: a.active !== false, startsAt: a.startsAt || null, endsAt: a.endsAt || null, createdAt: a.createdAt || null, updatedAt: a.updatedAt || null, byName: a.byName || "", seenCount: num2(a.seenCount) });
+var annLive = (a, t = Date.now()) => a.active !== false && (!a.startsAt || num2(a.startsAt) <= t) && (!a.endsAt || num2(a.endsAt) > t);
 async function opAnnList({ db }) {
   const rows = await db.query({ from: "announcements", orderBy: [["createdAt", "DESCENDING"]], limit: 100 });
   return { announcements: rows.map((a) => ({ ...annRow(a), live: annLive(a) })) };
@@ -1892,7 +2205,7 @@ async function opNotifySend({ A, db, body }) {
 var opNotifyPush = ({ A, body, env, c, H, request }) => H.pushBroadcast(env, c, H, request, needId(body.id), { everyone: A.perms.includes("notify.announce") });
 async function opNotifyList({ db }) {
   const rows = await db.query({ from: "adminBroadcasts", orderBy: [["createdAt", "DESCENDING"]], limit: 60 });
-  return { broadcasts: rows.map((b) => ({ id: b._id, title: b.title, body: b.body || "", link: b.link || null, audience: b.audience, targets: num(b.targetCount), delivered: num(b.delivered), failed: num(b.failedCount), notFound: b.notFound || [], capped: !!b.capped, byName: b.byName || "", createdAt: b.createdAt || null })) };
+  return { broadcasts: rows.map((b) => ({ id: b._id, title: b.title, body: b.body || "", link: b.link || null, audience: b.audience, targets: num2(b.targetCount), delivered: num2(b.delivered), failed: num2(b.failedCount), notFound: b.notFound || [], capped: !!b.capped, byName: b.byName || "", createdAt: b.createdAt || null })) };
 }
 async function opNotifyStatus({ db, body }) {
   const id = needId(body.id);
@@ -1905,7 +2218,7 @@ async function opNotifyStatus({ db, body }) {
     present++;
     if (v.read) read++;
   }
-  return { id, targets: num(b.targetCount), delivered: num(b.delivered), checked: targets.length, stillInInbox: present, read, removedByUser: Math.max(0, num(b.delivered) - present - (num(b.targetCount) - targets.length)) };
+  return { id, targets: num2(b.targetCount), delivered: num2(b.delivered), checked: targets.length, stillInInbox: present, read, removedByUser: Math.max(0, num2(b.delivered) - present - (num2(b.targetCount) - targets.length)) };
 }
 var STATS_V = 1;
 async function dayMetrics(db, f, day) {
@@ -1921,7 +2234,7 @@ async function dayMetrics(db, f, day) {
     db.get(`activityDays/${day}`).catch(() => null),
     db.agg("giftTransactions", range("createdAt"), { count: ["count"], coins: ["sum", "coinAmount"] }).catch(() => c("giftTransactions").then((n) => ({ count: n, coins: null })))
   ]);
-  return { day, newUsers, posts, follows, flames, battles, active: num(act2?.count), lives: num(act2?.lives), gifts: gifts?.count ?? null, giftCoins: gifts?.coins ?? null };
+  return { day, newUsers, posts, follows, flames, battles, active: num2(act2?.count), lives: num2(act2?.lives), gifts: gifts?.count ?? null, giftCoins: gifts?.coins ?? null };
 }
 async function opAnalytics({ db, body, f }) {
   const days = [7, 30, 90].includes(Number(body.days)) ? Number(body.days) : 30;
@@ -1949,15 +2262,15 @@ async function opAnalytics({ db, body, f }) {
     db.count("liveRooms", f.eq("status", "live")).catch(() => null)
   ]);
   const clean = series.map(({ day, newUsers, posts, follows, flames, battles, active, lives, gifts, giftCoins }) => ({ day, date: new Date(day * DAY).toISOString().slice(0, 10), newUsers, posts, follows, flames, battles, active, lives, gifts, giftCoins }));
-  const sum = (k) => clean.reduce((s, x) => s + num(x[k]), 0);
-  const first = clean.findIndex((x) => num(x.active) > 0), avgDays = first < 0 ? 0 : clean.length - first;
+  const sum = (k) => clean.reduce((s, x) => s + num2(x[k]), 0);
+  const first = clean.findIndex((x) => num2(x.active) > 0), avgDays = first < 0 ? 0 : clean.length - first;
   return {
     days,
     series: clean,
     totalUsers,
     mau,
     liveNow,
-    monthly: months.map((m) => ({ month: m, active: num(mDocs.get(`activityMonths/${m}`)?.count), lives: num(mDocs.get(`activityMonths/${m}`)?.lives) })),
+    monthly: months.map((m) => ({ month: m, active: num2(mDocs.get(`activityMonths/${m}`)?.count), lives: num2(mDocs.get(`activityMonths/${m}`)?.lives) })),
     totals: { newUsers: sum("newUsers"), posts: sum("posts"), follows: sum("follows"), flames: sum("flames"), battles: sum("battles"), gifts: sum("gifts"), giftCoins: sum("giftCoins"), lives: sum("lives"), avgDailyActive: avgDays ? Math.round(sum("active") / avgDays * 10) / 10 : 0, avgDays },
     notes: { activity: "Daily and monthly activity are counted from the app's daily check-in, from when the Admin Control Center was deployed." }
   };
@@ -1974,7 +2287,7 @@ async function opSettingsGet({ A, db }) {
   return {
     features,
     maintenanceMessage: feat.maintenanceMessage || "",
-    app: { defaultBattleSeconds: BATTLE_LENGTHS.includes(num(app.defaultBattleSeconds)) ? num(app.defaultBattleSeconds) : 180, testCoinsEnabled: m.get("platformSettings/gifts")?.testCoinsEnabled !== false },
+    app: { defaultBattleSeconds: BATTLE_LENGTHS.includes(num2(app.defaultBattleSeconds)) ? num2(app.defaultBattleSeconds) : 180, testCoinsEnabled: m.get("platformSettings/gifts")?.testCoinsEnabled !== false },
     security: A.perms.includes("security.manage") ? await securityConfig(db) : null,
     updatedAt: feat.updatedAt || null
   };
@@ -2093,6 +2406,8 @@ var OPS = {
   // + wallets.promo / wallets.correct, checked inside
   "wallets/pending": { fn: opWalletPending, perm: "wallets.view" },
   "wallets/decide": { fn: opWalletDecide, perm: "wallets.approve" },
+  // Creator revenue sharing: totals, per-live breakdowns, refunds and chargebacks (revenue-api.js)
+  ...revenueOps({ fail, needId, needReason, confirmWord, rateWrite, audit, notice, WALLET_LIMITS }),
   "gifts/list": { fn: opGiftsList, perm: "gifts.manage" },
   "gifts/save": { fn: opGiftSave, perm: "gifts.manage" },
   "gifts/delete": { fn: opGiftDelete, perm: "gifts.manage" },
@@ -2177,7 +2492,7 @@ async function activeAnnouncements(db, f) {
 }
 async function recordActivity(db, uid, u) {
   const t = Date.now(), day = utcDay(t), month = monthOf(t);
-  if (u && num(u.lastActiveDay) === day) return false;
+  if (u && num2(u.lastActiveDay) === day) return false;
   const once = async (marker, counter, extra = {}) => {
     try {
       await db.commit([db.set(marker, { uid, at: new Date(t) }, { mustNotExist: true }), db.set(counter, extra, { merge: true, inc: { count: 1 } })]);
@@ -2203,7 +2518,7 @@ async function handlePing(request, env, c, H, db, f) {
   const [counted, announcements] = await Promise.all([recordActivity(db, uid, u).catch(() => false), activeAnnouncements(db, f)]);
   if (body.live && u) {
     const room = await db.get(`liveRooms/${uid}`).catch(() => null);
-    const started = num(room?.startedAt);
+    const started = num2(room?.startedAt);
     if (liveOn(room) && started && Date.now() - started < 15 * 6e4) {
       const day = utcDay(), month = monthOf();
       try {
@@ -2292,9 +2607,16 @@ async function handleSeen(request, env, c, H, db) {
   }
   return H.json(c, 200, { ok: true });
 }
+async function handleEarnings(request, env, c, H, db, f) {
+  const body = await request.json().catch(() => null) || {};
+  const claims = await H.verify(env, c, body.idToken);
+  if (!claims) return H.json(c, 401, { error: "unauthenticated" });
+  memRate(claims.sub, "read");
+  return H.json(c, 200, await myEarnings({ db, f, uid: claims.sub, body, fail }));
+}
 async function handleMemberEndpoints(request, env, c, H) {
   const path = new URL(request.url).pathname;
-  const fn = { "/legends/ping": handlePing, "/legends/account/status": handleAccountStatus, "/legends/appeal": handleAppeal, "/legends/announcement/seen": handleSeen }[path];
+  const fn = { "/legends/ping": handlePing, "/legends/account/status": handleAccountStatus, "/legends/appeal": handleAppeal, "/legends/announcement/seen": handleSeen, "/legends/earnings": handleEarnings }[path];
   if (!fn) return null;
   let bearer;
   try {
@@ -2348,7 +2670,7 @@ var REPEAT_AT = 3;
 var JUST_HANDLED_MS = 1e4;
 var MAX_REASON = 300;
 var MAX_TEAM_TEXT = 500;
-var liveKeyOf = (room) => {
+var liveKeyOf2 = (room) => {
   const t = room?.startedAt;
   return typeof t === "number" ? t : t?.toMillis ? t.toMillis() : null;
 };
@@ -2388,7 +2710,7 @@ function check(D, uid, body, { perm = null, hostOnly = false, emergency = false,
   const u = D(`users/${uid}`);
   if (restrictionOf(u).blocked) throw fail(403, "account_restricted");
   const room = D(roomPath(host));
-  const live = liveOn(room) && room.engine === "livekit" ? liveKeyOf(room) : null;
+  const live = liveOn(room) && room.engine === "livekit" ? liveKeyOf2(room) : null;
   if (needsLive && (!live || live !== body.live)) throw fail(409, "not_live");
   const rec = isHost ? null : D(modPath(host, uid));
   if (!isHost && (!modActive(rec, live) || D(`waveBlocks/${host}_${uid}`))) throw fail(403, "not_a_moderator");
@@ -2454,12 +2776,12 @@ function target(ctx, t) {
   return {
     who: { uid: t, name: nameOf(u), username: handleOf2(u) },
     avatar: picOf(u.avatar),
-    st: { warnings: num(s?.warnings), problems: num(s?.problems), deleted: num(s?.deleted), mute: s?.mute || null, block: s?.block || null, last: s?.last || null }
+    st: { warnings: num2(s?.warnings), problems: num2(s?.problems), deleted: num2(s?.deleted), mute: s?.mute || null, block: s?.block || null, last: s?.last || null }
   };
 }
 function notJustHandled(ctx, T) {
   const l = T.st.last;
-  if (l && l.by?.uid !== ctx.uid && ctx.now - num(l.at) < JUST_HANDLED_MS && !ctx.again) {
+  if (l && l.by?.uid !== ctx.uid && ctx.now - num2(l.at) < JUST_HANDLED_MS && !ctx.again) {
     throw fail(409, "just_handled", { action: l.action, by: str(l.by?.name, 60), detail: l.detail || null });
   }
 }
@@ -2695,7 +3017,7 @@ var needMsg = (v) => {
   return String(v);
 };
 var isChat = (m) => m.type === "chat" && !!m.userId;
-var keep = (m, id) => ({ id, uid: m.userId, name: str(m.name, 80), avatar: picOf(m.avatar), text: str(m.text, 300), at: num(m.createdAt), ...m.dfLevel ? { dfLevel: m.dfLevel } : {} });
+var keep = (m, id) => ({ id, uid: m.userId, name: str(m.name, 80), avatar: picOf(m.avatar), text: str(m.text, 300), at: num2(m.createdAt), ...m.dfLevel ? { dfLevel: m.dfLevel } : {} });
 var putBack = (ctx, k) => ctx.db.set(msgPath(ctx.host, k.id), {
   type: "chat",
   userId: k.uid,
@@ -2734,7 +3056,7 @@ function sweep(c, { action, pick, paths = [], subject = () => null }) {
       isHost ? [] : db.query({ from: "mods", parent: teamPath(host), limit: 200 })
     ]);
     const theirs = new Set(isHost ? [] : [host, ...mods.filter((m) => modActive(m, live)).map((m) => m._id)].filter((u) => u !== uid));
-    return { gone: chat.filter((m) => isChat(m) && num(m.createdAt) >= live - 5e3 && pick(m) && !theirs.has(m.userId)) };
+    return { gone: chat.filter((m) => isChat(m) && num2(m.createdAt) >= live - 5e3 && pick(m) && !theirs.has(m.userId)) };
   } }, (ctx) => {
     const { gone } = ctx.pre, T = subject(ctx), reason = reasonOf(c.body), count = gone.length;
     if (!count) return { writes: [], result: { count: 0 } };
@@ -2939,7 +3261,7 @@ async function opShutdown(c) {
       history(ctx, "shutdown", { who: who2, reason, detail: {
         title: str(room.title, 80),
         guests: Object.keys(room.seats || {}).length,
-        viewers: num(room.viewers),
+        viewers: num2(room.viewers),
         battles: stop.length,
         recording: !!room.recording,
         startedAt: ctx.live
@@ -3369,7 +3691,7 @@ async function serverKey({ db }) {
     }
   }
   server = { publicKey: doc.publicKey, mark: doc.publicKey.slice(-12), key: await importServerKey(doc), statements: /* @__PURE__ */ new Map() };
-  for (const st of Object.values(doc.statements || {})) if (st?.origin && st.t) server.statements.set(st.origin, { exp: num(st.exp), t: st.t });
+  for (const st of Object.values(doc.statements || {})) if (st?.origin && st.t) server.statements.set(st.origin, { exp: num2(st.exp), t: st.t });
   return server;
 }
 async function statement(ctx, origin) {
@@ -3439,7 +3761,7 @@ var message = (ctx, type, n, to, { icon = "", badge = null } = {}) => ({
   ...badge === null ? {} : { badge }
 });
 var isOff = (prefs, kind) => Array.isArray(prefs?.off) && prefs.off.includes(kind);
-var hosting = (room, now) => liveOn(room) && !(num(room.awayAt) > 0) && Math.abs(now - num(room.heartbeatAt)) < 12e4;
+var hosting = (room, now) => liveOn(room) && !(num2(room.awayAt) > 0) && Math.abs(now - num2(room.heartbeatAt)) < 12e4;
 async function mayRing({ db }, to, kind, prefs) {
   const { most, per } = PUSH_KINDS.find((k) => k.id === kind);
   if (!most) return true;
@@ -3456,13 +3778,13 @@ var CHECKS = {
     const conv = `waveDMs/${[from, to].sort().join("_")}`, msg = `${conv}/msgs/${need(n.msgId)}`;
     return { paths: [conv, msg], facts: (D, fresh) => {
       const m = D(msg);
-      return m && m.senderUid === from && m.receiverUid === to && fresh(m.createdAt) && !m.deleted && !m.read && { text: m.text || (m.mediaType === "video" ? "\u{1F3AC} Video" : "\u{1F5BC} Photo"), count: num(D(conv)?.unread?.[to]) };
+      return m && m.senderUid === from && m.receiverUid === to && fresh(m.createdAt) && !m.deleted && !m.read && { text: m.text || (m.mediaType === "video" ? "\u{1F3AC} Video" : "\u{1F5BC} Photo"), count: num2(D(conv)?.unread?.[to]) };
     } };
   },
   follow: (n, from, to) => ({ paths: [`follows/${from}_${to}`], facts: (D, fresh) => fresh(D(`follows/${from}_${to}`)?.createdAt) && {} }),
   flame: (n, from, to) => {
     const post = `videos/${need(n.postId)}`, flame = `flames/${from}_${n.postId}`;
-    return { paths: [post, flame], facts: (D, fresh) => D(post)?.creatorId === to && fresh(D(flame)?.createdAt) && { total: num(D(post).flames) } };
+    return { paths: [post, flame], facts: (D, fresh) => D(post)?.creatorId === to && fresh(D(flame)?.createdAt) && { total: num2(D(post).flames) } };
   },
   daily_flame: (n, from, to, now) => {
     const post = need(n.postId), day = Math.floor(now / 864e5) * 864e5, days = [day, day - 864e5].map((d) => `dailyFlames/${from}_${d}`);
@@ -3490,7 +3812,7 @@ var CHECKS = {
     return { paths: [b], facts: (D, fresh) => D(b)?.a === from && D(b).b === to && D(b).status === "invited" && fresh(D(b).createdAt) && {} };
   },
   df_milestone: (n, from, to) => {
-    const level = num(n.level), up = `dailyFlameCommunities/${to}/levelUps/${from}_${level}`;
+    const level = num2(n.level), up = `dailyFlameCommunities/${to}/levelUps/${from}_${level}`;
     return { paths: [up], facts: (D, fresh) => isMilestone(level) && fresh(D(up)?.at) && { level, tier: tierFor(level).name } };
   },
   ...Object.fromEntries([["clip_request", "pending"], ["clip_new", "published"]].map(([type, status]) => [type, (n, from, to) => {
@@ -3511,7 +3833,7 @@ async function fromLegend(ctx, to, id) {
   if (!how) return "nothing to send";
   if (n.fromUid !== from) return "not theirs";
   if (n.pushed) return "told already";
-  if (Math.abs(ctx.now - num(n.ts)) > FRESH) return "too old";
+  if (Math.abs(ctx.now - num2(n.ts)) > FRESH) return "too old";
   let check2;
   try {
     check2 = CHECKS[n.type](n, from, to, ctx.now);
@@ -3575,13 +3897,13 @@ async function opLive(ctx) {
   const { db, f, uid, now } = ctx, state = `pushLives/${uid}`;
   const m = await db.getMany([`liveRooms/${uid}`, `users/${uid}`, state, `pushPrefs/${uid}`]);
   const room = m.get(`liveRooms/${uid}`), me = m.get(`users/${uid}`), was = m.get(state);
-  if (!liveOn(room) || !num(room?.startedAt)) throw fail(409, "not_live");
+  if (!liveOn(room) || !num2(room?.startedAt)) throw fail(409, "not_live");
   if (restrictionOf(me).blocked) throw fail(403, "account_restricted");
   if (m.get(`pushPrefs/${uid}`)?.tell === false) return { done: true };
   const live = room.startedAt, same = was?.live === live;
   if (same && was.done) return { done: true };
   if (!same && now - live > LIVE_START) return { done: true };
-  if (!same && was && now - num(was.at) < LIVE_QUIET) {
+  if (!same && was && now - num2(was.at) < LIVE_QUIET) {
     await db.commit([db.set(state, { live, at: was.at, after: null, done: true })]);
     return { done: true };
   }
@@ -3599,7 +3921,7 @@ async function opLive(ctx) {
   const done = n === people.length && page.length < FOLLOWERS;
   const mineNow = await db.tx([state], (D) => {
     const s = D(state), moved = [s, was].map((x) => x ? [x.live, x.at, x.after || null, !!x.done].join() : "");
-    return moved[0] !== moved[1] ? { writes: [], result: false } : { writes: [db.set(state, { live, at: same ? num(was.at) : now, after: n ? page[n - 1]._id : after, done })], result: true };
+    return moved[0] !== moved[1] ? { writes: [], result: false } : { writes: [db.set(state, { live, at: same ? num2(was.at) : now, after: n ? page[n - 1]._id : after, done })], result: true };
   });
   if (!mineNow) return { done: false };
   const title = str(room.title, 100), name = str(me?.displayName || room.hostName || "A Legend", 60);
@@ -3625,7 +3947,7 @@ async function pushBroadcast(env, c, H, request, id, { everyone }) {
   if (b.audience === "all" && !everyone) throw fail(403, "forbidden", { perm: "notify.announce" });
   const at2 = b.push?.at ?? (b.audience === "all" ? "" : 0);
   if (b.push?.done) return { done: true };
-  if (ctx.now - num(b.createdAt) > 36e5) return { done: true };
+  if (ctx.now - num2(b.createdAt) > 36e5) return { done: true };
   let send, next, done;
   if (b.audience === "all") {
     const rows = await db.query({ from: "pushDevices", orderBy: [["__name__", "ASCENDING"]], limit: SENDS, ...at2 ? { startAfter: [{ ref: devicePath(at2) }] } : {} });
@@ -3652,8 +3974,8 @@ var choices = (prefs) => ({ off: (prefs?.off || []).filter((k) => KIND_IDS.inclu
 async function opStatus(ctx) {
   const { db, uid, body } = ctx, here = body.endpoint ? await deviceId(String(body.endpoint)) : null;
   const [s, prefs, devices] = await Promise.all([serverKey(ctx), db.get(`pushPrefs/${uid}`), devicesOf(ctx, [uid])]);
-  const list = (devices.get(uid) || []).sort((a, b) => num(b.seen) - num(a.seen));
-  return { key: s.publicKey, ...choices(prefs), devices: list.map((d) => ({ id: d._id, name: d.name, at: num(d.at), seen: num(d.seen), here: d._id === here })) };
+  const list = (devices.get(uid) || []).sort((a, b) => num2(b.seen) - num2(a.seen));
+  return { key: s.publicKey, ...choices(prefs), devices: list.map((d) => ({ id: d._id, name: d.name, at: num2(d.at), seen: num2(d.seen), here: d._id === here })) };
 }
 async function opDevice(ctx) {
   const { db, uid, now, body } = ctx, sub = body.sub || {};
@@ -3664,9 +3986,9 @@ async function opDevice(ctx) {
   const s = await serverKey(ctx), id = await deviceId(sub.endpoint), old = body.old ? await deviceId(String(body.old)) : null;
   const mine = (await devicesOf(ctx, [uid])).get(uid) || [], known = mine.find((d) => d._id === id);
   if (body.renew === true && !known) return { gone: true, key: s.publicKey };
-  const others = mine.filter((d) => d._id !== id && d._id !== old).sort((a, b) => num(b.seen) - num(a.seen));
+  const others = mine.filter((d) => d._id !== id && d._id !== old).sort((a, b) => num2(b.seen) - num2(a.seen));
   await db.commit([
-    db.set(devicePath(id), { uid, e: sub.endpoint, ...keys, vk: s.mark, name: str(body.name, 40) || "This device", at: num(known?.at) || now, seen: now, ...body.app === true ? { b: true } : {} }),
+    db.set(devicePath(id), { uid, e: sub.endpoint, ...keys, vk: s.mark, name: str(body.name, 40) || "This device", at: num2(known?.at) || now, seen: now, ...body.app === true ? { b: true } : {} }),
     ...[...mine.filter((d) => d._id === old && d._id !== id), ...others.slice(MAX_DEVICES - 1)].map((d) => db.del(devicePath(d._id)))
   ]);
   return { id, key: s.publicKey, ...choices(await db.get(`pushPrefs/${uid}`)) };
@@ -3993,15 +4315,20 @@ async function handleGift(request, env, c) {
     blockA: `waveBlocks/${recipientUid}_${uid}`,
     blockB: `waveBlocks/${uid}_${recipientUid}`,
     settings: "platformSettings/gifts",
+    earnR: `creatorEarnings/${recipientUid}`,
     ent: `testEntitlements/${uid}`,
     testTx: `testGiftTransactions/${uid}/gifts/${testTxId}`
   };
   if (context2.type === "post") paths.post = `videos/${context2.id}`;
   if (context2.type === "live" || context2.type === "battle") paths.room = `liveRooms/${context2.id}`;
+  if (paths.room && recipientUid !== context2.id) paths.earnH = `creatorEarnings/${context2.id}`;
   if (context2.type === "battle") paths.battle = `battles/${context2.battleId}`;
   if (context2.type === "battle" && recipientUid !== context2.id) paths.recipientRoom = `liveRooms/${recipientUid}`;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const { transaction } = await fs(env, c, "POST", `${root}:beginTransaction`, {}, bearer);
+  let retryOf = null;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, Math.min(1500, 60 * 2 ** attempt) * Math.random()));
+    const { transaction } = await fs(env, c, "POST", `${root}:beginTransaction`, retryOf ? { options: { readWrite: { retryTransaction: retryOf } } } : {}, bearer);
+    retryOf = transaction;
     const got = await fs(env, c, "POST", `${root}:batchGet`, { documents: Object.values(paths).map((p) => `${root}/${p}`), transaction }, bearer);
     const byName = new Map(got.filter((x) => x.found).map((x) => [x.found.name, decFields(x.found.fields)]));
     const D = Object.fromEntries(Object.entries(paths).map(([k, p]) => [k, byName.get(`${root}/${p}`) || null]));
@@ -4026,7 +4353,7 @@ async function handleGift(request, env, c) {
     const catName = typeof D.cat?.name === "string" && D.cat.name.trim() ? D.cat.name.trim().slice(0, 40) : null;
     const base = builtIn ? { ...builtIn, name: catName || builtIn.name } : { id: giftId, name: catName || giftId, coins: Math.floor(D.cat.coins), tier: D.cat.tier || 1 };
     if (restrictionOf(D.sender).blocked) return fail2(403, "account_restricted");
-    const price = typeof D.cat?.coins === "number" && D.cat.coins > 0 ? Math.floor(D.cat.coins) : base.coins;
+    const price = typeof D.cat?.coins === "number" && D.cat.coins > 0 ? Math.max(1, Math.floor(D.cat.coins)) : base.coins;
     if (!D.recipient) return fail2(404, "recipient_not_found");
     if (D.blockA || D.blockB) return fail2(403, "blocked");
     if (isBlocked(D.room, uid)) return fail2(403, "blocked");
@@ -4091,15 +4418,38 @@ async function handleGift(request, env, c) {
         note: "TEST gift: no coins were spent and the recipient received no coins or earnings."
       }, { mustNotExist: true, serverTime: ["createdAt"] }));
     } else {
-      const creatorCoins = Math.floor(price * CREATOR_PCT / 100), platformCoins = price - creatorCoins;
+      const duel = context2.type === "battle" && !stage;
+      const roomId = duel ? recipientUid : context2.id, room = duel && recipientUid !== context2.id ? D.recipientRoom : D.room;
+      const hostUid = duel ? recipientUid : isLive ? room.hostId || context2.id : null;
+      const box = !isLive ? "direct" : recipientUid === hostUid ? "host" : "guest";
+      let earnH = D.earnH;
+      if (box === "guest" && hostUid !== context2.id) {
+        const path = `${root}/creatorEarnings/${hostUid}`;
+        const x = (await fs(env, c, "POST", `${root}:batchGet`, { documents: [path], transaction }, bearer)).find((y) => y.found);
+        earnH = x ? decFields(x.found.fields) : null;
+      }
+      const share = giftWrites((path, data, opts) => setDoc(env, c, path, data, opts), {
+        txId,
+        box,
+        price,
+        uid,
+        senderName,
+        recipientUid,
+        recipientName,
+        hostUid,
+        hostName: box === "host" ? recipientName : room?.hostName || "",
+        roomId,
+        liveTitle: room?.title || "",
+        liveStartedAt: room?.startedAt || null,
+        slot: room?.seats?.[recipientUid]?.slot,
+        giftId,
+        giftName: base.name,
+        battleId: context2.battleId || null
+      }, D.earnR, earnH);
       newBalance = balance - price;
       writes.push(
         setDoc(env, c, paths.wallet, { uid, shadowCoins: newBalance }, { merge: true, inc: { totalSpent: price }, serverTime: ["lastGiftAt"] }),
-        setDoc(env, c, `creatorEarnings/${recipientUid}`, { uid: recipientUid }, {
-          merge: true,
-          inc: { pendingCoins: creatorCoins, availableCoins: creatorCoins, lifetimeCoins: creatorCoins, platformCoins },
-          serverTime: ["lastGiftAt"]
-        }),
+        ...share.writes,
         setDoc(env, c, paths.tx, {
           txId,
           senderId: uid,
@@ -4111,10 +4461,7 @@ async function handleGift(request, env, c) {
           giftId,
           giftName: base.name,
           coinAmount: price,
-          creatorCoins,
-          platformCoins,
-          creatorPct: CREATOR_PCT,
-          platformPct: 100 - CREATOR_PCT,
+          ...share.tx,
           contentType: context2.type,
           contentId: context2.id,
           postId: context2.type === "post" ? context2.id : null,
@@ -4241,7 +4588,7 @@ async function handleIce(request, env, c) {
 }
 var MEDIA_HELPERS = { json, verify, getAsUser, fs, dbRoot, apiBase, decFields, isEmu };
 var ADMIN_HELPERS = { json, verify, fs, dbRoot, apiBase, enc, encFields, decFields, isEmu, serviceToken, serviceTokenFor, pushNotices, pushBroadcast };
-var MEMBER_PATHS = /* @__PURE__ */ new Set(["/legends/ping", "/legends/account/status", "/legends/appeal", "/legends/announcement/seen"]);
+var MEMBER_PATHS = /* @__PURE__ */ new Set(["/legends/ping", "/legends/account/status", "/legends/appeal", "/legends/announcement/seen", "/legends/earnings"]);
 var checkMediaAccess2 = (request, env, key, c) => checkMediaAccess(request, env, key, c, MEDIA_HELPERS);
 async function handleLegends(request, env, c) {
   const path = new URL(request.url).pathname;

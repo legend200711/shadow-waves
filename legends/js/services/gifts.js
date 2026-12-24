@@ -96,20 +96,23 @@ export async function testGiftHistory(uid, max = 50) {
  * test: the panel shows TEST coins, so the Worker must send a TEST gift or refuse; it never
  * falls back to spending real coins.
  */
-export async function sendGift(giftId, recipientUid, context, { test = false } = {}) {
+export async function sendGift(giftId, recipientUid, context, { test = false, clientTxId = crypto.randomUUID() } = {}) {
   const user = auth.currentUser; if (!user) throw Object.assign(new Error('auth'), { userMessage: 'Sign in to send gifts.' });
   // One id per gift: the Worker treats a repeat of the same id as the same gift, so a retry can't send twice.
-  const clientTxId = crypto.randomUUID();
   const post = async (freshToken) => fetch(`${WORKER_URL}/legends/gift`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ idToken: await user.getIdToken(freshToken), giftId, recipientUid, context, clientTxId, ...(test ? { mode: 'test' } : {}) }),
   });
   let res;
   try {
-    res = await post(false);
+    // A lost connection or a busy server: try again with the same id, so the gift is paid once however often it arrives.
+    for (let i = 0; ; i++) {
+      try { res = await post(false); if (res.status !== 503 || i >= 2) break; } catch (e) { if (i >= 2) throw e; }
+      await new Promise(r => setTimeout(r, 700 * (i + 1)));
+    }
     if (res.status === 401) res = await post(true); // sign-in refused: retry once with a freshly issued token
   } catch {
-    throw Object.assign(new Error('network'), { userMessage: 'Gift service unreachable. The Legends Worker may not be deployed yet.' });
+    throw Object.assign(new Error('network'), { uncertain: true, userMessage: 'The gift server can\'t be reached. Check your connection, then tap Send again: this gift can\'t be charged twice.' });
   }
   const data = await res.json().catch(() => ({}));
   if (res.status === 404) throw Object.assign(new Error('nf'), { userMessage: 'Gift service not deployed yet — redeploy the Worker (see LEGENDS_PLAN.md).' });
@@ -138,7 +141,7 @@ export async function sendGift(giftId, recipientUid, context, { test = false } =
     // Always name the server's code, so an unexpected refusal can be traced.
     const code = data.error || `http_${res.status}`;
     const text = (data.error === 'bad_context' && reasons[data.reason]) || map[data.error] || data.message || 'Gift could not be sent.';
-    throw Object.assign(new Error(code), { userMessage: `${text} (${code}${data.reason ? `: ${data.reason}` : ''})`, code: data.error });
+    throw Object.assign(new Error(code), { uncertain: res.status >= 500, userMessage: `${text} (${code}${data.reason ? `: ${data.reason}` : ''})`, code: data.error });
   }
   return data; // { ok, txId, test, balance (null for TEST gifts), coins }
 }

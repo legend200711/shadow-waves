@@ -154,6 +154,7 @@ the limitations. In short:
 | `battleStats/{uid}` | a Legend's Host vs Host record: wins, losses, draws, total, streak (the current run of wins), best (the longest run ever), lastBattle, lastAt, updatedAt | written only in the same write that finishes a duel the Legend was in, by exactly that battle's result (rules `battleRecordOk`); never deleted; any signed-in Legend reads |
 | `battleStats/{uid}/modes/guests` | a Legend's Host vs Guests record, the same fields as the Host vs Host one, kept apart | written only in the same write that finishes a guest battle the Legend competed in to the end (rules `guestRecordOk`); a host who only hosts, and anyone taken out, gets nothing; never deleted; any signed-in Legend reads |
 | `giftCatalog`, `wallets`, `giftTransactions`, `creatorEarnings` | existing monetisation collections | backend only |
+| `creatorEarnings/{uid}/ledger`, `liveRevenue`, `giftReversals` | creator revenue sharing (`LEGENDS_REVENUE.md`) | Worker only, no app access |
 | `testEntitlements/{uid}` | TEST coins grant: `unlimitedGiftCoins` (true), `username` (section 7) | Firebase console only; the account and founders can read it |
 | `testGiftTransactions/{uid}/gifts/{id}` | the TEST gift ledger: one record per TEST gift, labelled TEST | backend only; the account and founders can read it |
 | `reports` | user, post, live, message reports | any signed-in user |
@@ -329,7 +330,7 @@ a valid grant always sends TEST gifts and never spends its real coins.
 | | Paid gift | TEST gift |
 |---|---|---|
 | Sender | wallet debited | wallet untouched; the gift panel shows ∞ TEST coins and hides "Get coins" |
-| Recipient | `creatorEarnings` (90%), `giftCoinsReceived`, post `giftCoins` | nothing: no coins, no earnings, nothing withdrawable |
+| Recipient | `creatorEarnings` (their share: `LEGENDS_REVENUE.md`), `giftCoinsReceived`, post `giftCoins` | nothing: no coins, no earnings, nothing withdrawable |
 | Record | `giftTransactions/lg_…` | only `testGiftTransactions/{sender}/gifts/test_…`, see below |
 | In the live | animation, chat line with the coins | the same animation and chat line, with the sender's @username and a TEST tag in place of coins |
 | Live gift count (`liveRooms.giftCount`) | +1 | +1 |

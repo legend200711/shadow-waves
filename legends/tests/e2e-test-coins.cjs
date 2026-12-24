@@ -160,7 +160,7 @@ const fxLog = page => page.evaluate(() => window.__gfx);
   ok((await viewer.page.textContent('[data-send-gift]')) === 'Send Wolf · 100', 'their send button shows the coin price');
   await viewer.page.click('[data-send-gift]');
   ok(await until(async () => (await H.adminGet(`wallets/${viewer.uid}`)).shadowCoins === 400), 'the paid gift costs them 100 coins');
-  ok(await until(async () => (await H.adminGet(`creatorEarnings/${host.uid}`))?.lifetimeCoins === 90), 'the host earns 90 coins from the paid gift');
+  ok(await until(async () => (await H.adminGet(`creatorEarnings/${host.uid}`))?.lifetimeCoins === 80), 'the host earns 80 coins from the paid gift');
   const paidLine = await until(() => host.page.evaluate(() => {
     const l = [...document.querySelectorAll('.chat-line.gift')].find(e => e.innerText.includes('Vic Viewer'));
     return l ? { text: l.innerText.replace(/\s+/g, ' '), test: l.classList.contains('test') || !!l.querySelector('.test-pill') } : null;

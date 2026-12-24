@@ -9,6 +9,7 @@ import { pageHeader, loader, empty, avatar } from '../ui/components.js';
 import { giftArt, buyCoinsSheet } from '../ui/gifts-ui.js';
 import { fmtNum, timeAgo } from '../core/format.js';
 import { errMsg } from '../ui/toast.js';
+import { renderEarnings } from '../ui/earnings-ui.js';
 import { renderCommunity } from '../ui/daily-flame-ui.js';
 
 export async function render(root, { query }) {
@@ -17,10 +18,10 @@ export async function render(root, { query }) {
   const tabs = h('div.tabs'); const body = h('div', { style: { marginTop: '14px' } });
   root.append(h('div.page', pageHeader('Insights', { back: true }), tabs, body));
   let unsubWallet = null, unsubTest = null, stopCommunity = null;
-  const paintTabs = () => mount(tabs, ...[['flames', 'Flames'], ['gifts', 'Gifts'], ['dailyflame', 'Daily Flame']].map(([t, l]) => h(`button.tab${t === tab ? '.active' : ''}`, { 'data-tab': t, onclick: () => { tab = t; load(); } }, l)));
+  const paintTabs = () => mount(tabs, ...[['flames', 'Flames'], ['earnings', 'Earnings'], ['gifts', 'Gifts'], ['dailyflame', 'Daily Flame']].map(([t, l]) => h(`button.tab${t === tab ? '.active' : ''}`, { 'data-tab': t, onclick: () => { tab = t; load(); } }, l)));
   async function load() {
     paintTabs(); unsubWallet?.(); unsubTest?.(); unsubTest = null; stopCommunity?.(); stopCommunity = null; mount(body, loader());
-    try { tab === 'flames' ? await flames() : tab === 'gifts' ? await gifts() : (stopCommunity = renderCommunity(body, uid)); }
+    try { tab === 'flames' ? await flames() : tab === 'gifts' ? await gifts() : tab === 'earnings' ? (stopCommunity = renderEarnings(body, uid)) : (stopCommunity = renderCommunity(body, uid)); }
     catch (e) { mount(body, empty({ icon: 'shield', title: 'Couldn\'t load insights', text: errMsg(e) })); }
   }
   async function flames() {

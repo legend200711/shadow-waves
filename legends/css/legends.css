@@ -1128,6 +1128,23 @@ img.gift-art, video.gift-art { object-fit: contain; display: block; user-select:
 @keyframes giftIn { 0% { transform: scale(.2) translateY(80px); opacity: 0; } 20% { transform: scale(1.12); opacity: 1; } 35% { transform: scale(1); } 80% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(1.05) translateY(-60px); } }
 .gfx-ring { position: absolute; width: 240px; height: 240px; clip-path: var(--hex); border: 0; background: conic-gradient(from 0deg, transparent, rgba(127,227,255,.5), transparent 40%); animation: spin 1.6s linear infinite, fadeOut 2.6s forwards; }
 .tx-row { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid rgba(110,170,255,.06); }
+.gift-to { display: flex; align-items: center; gap: 6px; overflow-x: auto; margin: 0 0 12px; padding-bottom: 2px; scrollbar-width: none; }
+.gift-to .chip { flex: none; }
+/* Creator earnings (ui/earnings-ui.js) */
+.earn-card { margin-top: 12px; }
+.earn-kv { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; font-size: 14px; border-top: 1px solid rgba(110,170,255,.06); }
+.earn-kv span { color: var(--muted); }
+.earn-kv.strong { font-size: 15px; }
+.earn-kv.strong span { color: inherit; font-weight: 700; }
+.earn-kv.strong b { color: var(--gold); }
+.coin.neg { color: #ff8fa3; }
+.earn-live { width: 100%; background: none; border-width: 0 0 1px; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.split-card { display: grid; gap: 14px; }
+.split-row { display: grid; gap: 5px; }
+.split-bar { display: flex; gap: 2px; height: 8px; }
+.split-bar i { border-radius: 3px; background: var(--blue, #2e7dff); }
+.split-bar i.guest { background: var(--cyan); }
+.split-bar i.app { background: var(--gold); }
 /* TEST gifts: free gifts from admin-granted TEST coins. Always tagged, never shown as real coins. */
 .test-pill { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 6px; border: 1px dashed #7fe3ff; color: #7fe3ff; background: rgba(127,227,255,.1); font-size: 10px; font-weight: 900; letter-spacing: .12em; vertical-align: middle; }
 .test-note { margin: -6px 0 12px; padding: 8px 10px; border-radius: 10px; border: 1px dashed rgba(127,227,255,.45); color: #bfefff; background: rgba(127,227,255,.06); line-height: 1.4; }

@@ -7,6 +7,7 @@ import { getCatalog, loadCatalog, watchWallet, sendGift, giftById, startCoinPurc
 import * as G from '../services/gifts.js';
 import { store } from '../core/store.js';
 import { fmtNum } from '../core/format.js';
+import { boxOf } from '../../shared/revenue.js';
 
 /* Original line-art for each gift glyph (neon stroke style). */
 const ART = {
@@ -47,8 +48,9 @@ export function playGiftFx(giftOrId, senderName = '', { username = '', test = fa
 /**
  * Open the gift panel.
  * target: { uid, name }  context: { type, id, battleId?, side? }
+ * people() → [{ uid, name, host? }], contextFor(uid): in a live with guests, whose box the gift goes to.
  */
-export async function openGiftPanel(target, context, { onSent } = {}) {
+export async function openGiftPanel(target, context, { onSent, people = null, contextFor = null } = {}) {
   const me = store.get().user;
   if (!me) return toast('Sign in to send gifts.');
   if (target.uid === me.uid) return toast('You can\'t gift yourself.');
@@ -67,16 +69,31 @@ export async function openGiftPanel(target, context, { onSent } = {}) {
   const sendBtn = h('button.btn.btn-gold.btn-block', { disabled: true, 'data-send-gift': '1' }, 'Select a gift');
   const status = h('div.error-text');
   const foot = h('p.tiny.muted', { style: { textAlign: 'center', marginTop: '10px' } });
+  const toRow = h('div.gift-to.hidden', { role: 'radiogroup', 'aria-label': 'Who gets this gift' });
+  let retry = null; // a gift that may have arrived although no answer came back: { key, id }
   let unsub = null, unsubTest = null, catalog = getCatalog();
   const s = openSheet({ title: `Gift ${target.name}`, onClose: () => { unsub?.(); unsubTest?.(); }, content: [
     h('div.wallet-row', h('div', balLabel, balEl), getCoins),
-    testNote, catRow, grid, h('div', { style: { height: '14px' } }), status, sendBtn, foot,
+    toRow, testNote, catRow, grid, h('div', { style: { height: '14px' } }), status, sendBtn, foot,
   ] });
   unsub = watchWallet(me.uid, b => { balance = b; paint(); });
   unsubTest = G.watchTestCoins?.(me.uid, on => { testCoins = on; testKnown = true; paint(); }) || null;
 
   loadCatalog().then(c => { catalog = c; paint(); }).catch(() => {});
+  function paintTo() {
+    const list = people?.() || [];
+    toRow.classList.toggle('hidden', list.length < 2);
+    if (list.length > 1) mount(toRow, h('span.label', 'To'), list.map(p => h(`button.chip${p.uid === target.uid ? '.active' : ''}`, { type: 'button', role: 'radio', 'aria-checked': String(p.uid === target.uid), 'data-gift-to': p.uid, disabled: sending,
+      onclick: () => { target = p; status.textContent = ''; const t = s.panel.querySelector('.sheet-title'); if (t) t.textContent = `Gift ${p.name}`; paint(); } }, p.name, p.host ? h('small', ' Host') : null)));
+  }
+  /** Where the coins go, for this recipient. */
+  function shares() {
+    const box = boxOf(context, target.uid);
+    return box === 'host' ? `80% goes to ${target.name || 'the host'} and 20% to LEGENDS.` : box === 'guest' ? `80% goes to ${target.name || 'the guest'} and 20% to the host. LEGENDS takes nothing.` : '90% of this gift goes to the creator and 10% to LEGENDS.';
+  }
   function paint() {
+    if (contextFor) context = contextFor(target.uid);
+    paintTo();
     if (!testKnown) {
       mount(balEl, raw(icon('coin', 16)), '…');
     } else if (testCoins) {
@@ -92,7 +109,7 @@ export async function openGiftPanel(target, context, { onSent } = {}) {
     // Battles are scored by viewers' taps only: say so on a battle gift, so nobody pays for points.
     foot.textContent = testCoins
       ? (context.type === 'battle' ? 'TEST gift: it shows in the live like any gift. It doesn\'t change the battle score (only taps do). The creator receives no coins.' : 'TEST gift: it shows in the live like any gift. The creator receives no coins.')
-      : (context.type === 'battle' ? '90% of every gift goes to the creator. Gifts don\'t change the battle score: only taps do.' : '90% of every gift goes to the creator.');
+      : (context.type === 'battle' ? `${shares()} Gifts don\'t change the battle score: only taps do.` : shares());
     const short = g => testKnown && !testCoins && balance != null && balance < g.coins;
     const cats = getGiftCategories().filter(c => catalog.some(g => g.category === c.id));
     if (cat && !cats.some(c => c.id === cat)) cat = '';
@@ -109,14 +126,22 @@ export async function openGiftPanel(target, context, { onSent } = {}) {
   sendBtn.addEventListener('click', async () => {
     if (!selected || !testKnown) return;
     if (!testCoins && balance != null && balance < selected.coins) { status.textContent = 'Not enough Shadow Coins — get more to send this gift.'; return; }
+    if (contextFor) context = contextFor(target.uid);
+    const key = `${selected.id}|${target.uid}|${testCoins}`;
+    const txId = retry?.key === key ? retry.id : crypto.randomUUID();
     sending = true; status.textContent = ''; paint();
     try {
-      const res = await sendGift(selected.id, target.uid, context, { test: testCoins });
+      const res = await sendGift(selected.id, target.uid, context, { test: testCoins, clientTxId: txId });
+      retry = null;
       const p = store.get().profile;
       playGiftFx(selected, p?.displayName, { username: p?.username, test: !!res?.test });
       onSent?.(selected, res);
       s.close();
-    } catch (e) { status.textContent = errMsg(e); }
+    } catch (e) {
+      // No clear answer: sending the same gift again uses the same id, so it can't be charged twice.
+      retry = e.uncertain ? { key, id: txId } : null;
+      status.textContent = errMsg(e);
+    }
     sending = false; paint();
   });
 }
