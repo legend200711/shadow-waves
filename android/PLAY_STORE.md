@@ -43,10 +43,6 @@ KEEP THE BEST MOMENTS
 LIGHT THE DAILY FLAME
 • Support your favourite creators once a day, build a streak and climb 60 levels
 
-SUPPORT CREATORS
-• Send gifts in lives and on posts with Shadow Coins
-• Creators can follow their gifts and earnings in Insights
-
 STAY IN TOUCH
 • Send messages to other Legends
 • Turn on notifications for the things you care about

@@ -5,6 +5,7 @@ import { initials, fmtNum } from '../core/format.js';
 import { store } from '../core/store.js';
 import { navigate } from '../core/router.js';
 import { toast, errMsg } from './toast.js';
+import { giftingOpen } from '../core/android-app.js';
 
 export function avatar(user, size = 'md', { ring = false, live = false } = {}) {
   const name = user?.displayName || user?.name || user?.hostName || '';
@@ -18,6 +19,10 @@ export function loader() { return h('div.loader', h('div.spinner', { role: 'prog
 export function empty({ icon: ic = 'sparkle', title, text, action }) {
   return h('div.empty', h('div.empty-ico', raw(icon(ic, 30))), h('h3', title), text ? h('p', text) : null, action || null);
 }
+/** Until gifting opens: what is shown about gifts and percentages is a preview of the plan. */
+export const giftingSoon = () => giftingOpen() ? null : h('div.notice.info.gifting-soon', { role: 'note', 'data-gifting-soon': '1' }, h('div',
+  h('b', 'Gifting coming soon'),
+  h('div.small', 'The gifts and percentages here are a preview, so you know what to look forward to over the next couple of months to a year. They may change before gifting opens.')));
 export function renderError(e) {
   return h('div.page', empty({ icon: 'shield', title: 'Something went wrong', text: errMsg(e),
     action: h('button.btn', { onclick: () => location.reload() }, 'Reload') }));

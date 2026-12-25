@@ -37,7 +37,7 @@
  * talk to the Firestore emulator and accept the Auth emulator's unsigned tokens.
  * Never set LEGENDS_EMULATOR on a deployed Worker.
  */
-import { GIFTS } from '../shared/gift-catalog.js';
+import { GIFTS, GIFTING_OPEN } from '../shared/gift-catalog.js';
 import { giftWrites } from './revenue-api.js';
 import { handleMedia, checkMediaAccess as mediaAccess, isProtectedMediaKey } from './media-api.js';
 import { handleAdmin, handleMemberEndpoints } from './admin-api.js';
@@ -324,6 +324,8 @@ async function handleGift(request, env, c) {
     if (isBlocked(D.room, uid)) return fail(403, 'blocked'); // from this live, by its host or their moderators (live-mod-api.js)
     const test = await testCoinsActive(env, c, root, transaction, bearer, uid, D);
     if (wantTest && !test) return fail(403, 'test_coins_unavailable');
+    // Not open yet: only TEST gifts, which move no coins. The local tests open it (GIFTING_OPEN_FOR_TESTS).
+    if (!test && !GIFTING_OPEN && env.GIFTING_OPEN_FOR_TESTS !== '1') return fail(403, 'gifting_disabled');
     const balance = typeof D.wallet?.shadowCoins === 'number' ? D.wallet.shadowCoins : 0;
     if (!test && balance < price) return fail(402, 'insufficient_coins', { balance, price });
 

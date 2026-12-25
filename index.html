@@ -24,13 +24,14 @@
 <link rel="modulepreload" href="legends/js/ui/icons.js">
 <link rel="modulepreload" href="legends/js/core/store.js">
 <link rel="modulepreload" href="legends/js/core/android-app.js">
+<link rel="modulepreload" href="legends/shared/gift-catalog.js">
+<link rel="modulepreload" href="legends/js/core/config.js">
+<link rel="modulepreload" href="snw-config.js">
 <link rel="modulepreload" href="legends/js/core/router.js">
 <link rel="modulepreload" href="legends/js/services/auth.js">
 <link rel="modulepreload" href="legends/js/core/firebase.js">
 <link rel="modulepreload" href="firebase-config-wave.js">
 <link rel="modulepreload" href="legends/js/core/fb.js">
-<link rel="modulepreload" href="legends/js/core/config.js">
-<link rel="modulepreload" href="snw-config.js">
 <link rel="modulepreload" href="legends/js/services/platform.js">
 <link rel="modulepreload" href="legends/js/core/push-open.js">
 <link rel="modulepreload" href="legends/js/services/notifications.js">
@@ -52,7 +53,7 @@
 <script>
 /* The first screen's own modules: Home if this device was signed in last time, else sign-in. */
 (function () {
-  var home = ["legends/js/views/home.js","legends/js/ui/reel.js","legends/js/ui/components.js","legends/js/core/format.js","legends/js/ui/flame.js","legends/js/services/flames.js","legends/js/services/posts.js","legends/js/ui/sheet.js","legends/js/ui/comments-ui.js","legends/js/services/comments.js","legends/js/ui/post-actions.js","legends/js/services/reports.js","legends/js/ui/gifts-ui.js","legends/js/services/gifts.js","legends/shared/gift-catalog.js","legends/shared/revenue.js","legends/js/ui/clip-credit.js"];
+  var home = ["legends/js/views/home.js","legends/js/ui/reel.js","legends/js/ui/components.js","legends/js/core/format.js","legends/js/ui/flame.js","legends/js/services/flames.js","legends/js/services/posts.js","legends/js/ui/sheet.js","legends/js/ui/comments-ui.js","legends/js/services/comments.js","legends/js/ui/post-actions.js","legends/js/services/reports.js","legends/js/ui/gifts-ui.js","legends/js/services/gifts.js","legends/shared/revenue.js","legends/js/ui/clip-credit.js"];
   var auth = ["legends/js/views/auth.js"];
   var path = (location.hash.slice(1) || '/home').split('?')[0], list;
   try { list = localStorage.getItem('legends.signedIn') === '1' ? (path === '/home' ? home : []) : auth; } catch (e) { list = auth; }

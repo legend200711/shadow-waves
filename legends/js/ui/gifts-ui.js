@@ -1,9 +1,10 @@
 /** gifts-ui.js — gift panel, original neon gift art, and gift animations. */
-import { canBuyCoins } from '../core/android-app.js';
+import { canBuyCoins, giftingOpen } from '../core/android-app.js';
 import { h, raw, mount } from '../core/dom.js';
 import { icon } from './icons.js';
 import { openSheet } from './sheet.js';
 import { toast, errMsg } from './toast.js';
+import { giftingSoon } from './components.js';
 import { getCatalog, loadCatalog, watchWallet, sendGift, giftById, startCoinPurchase, getGiftCategories } from '../services/gifts.js';
 import * as G from '../services/gifts.js';
 import { store } from '../core/store.js';
@@ -74,7 +75,7 @@ export async function openGiftPanel(target, context, { onSent, people = null, co
   let retry = null; // a gift that may have arrived although no answer came back: { key, id }
   let unsub = null, unsubTest = null, catalog = getCatalog();
   const s = openSheet({ title: `Gift ${target.name}`, onClose: () => { unsub?.(); unsubTest?.(); }, content: [
-    h('div.wallet-row', h('div', balLabel, balEl), getCoins),
+    giftingSoon(), h('div.wallet-row', h('div', balLabel, balEl), getCoins),
     toRow, testNote, catRow, grid, h('div', { style: { height: '14px' } }), status, sendBtn, foot,
   ] });
   unsub = watchWallet(me.uid, b => { balance = b; paint(); });
@@ -111,7 +112,7 @@ export async function openGiftPanel(target, context, { onSent, people = null, co
     foot.textContent = testCoins
       ? (context.type === 'battle' ? 'TEST gift: it shows in the live like any gift. It doesn\'t change the battle score (only taps do). The creator receives no coins.' : 'TEST gift: it shows in the live like any gift. The creator receives no coins.')
       : (context.type === 'battle' ? `${shares()} Gifts don\'t change the battle score: only taps do.` : shares());
-    const short = g => testKnown && !testCoins && balance != null && balance < g.coins;
+    const short = g => giftingOpen() && testKnown && !testCoins && balance != null && balance < g.coins;
     const cats = getGiftCategories().filter(c => catalog.some(g => g.category === c.id));
     if (cat && !cats.some(c => c.id === cat)) cat = '';
     catRow.classList.toggle('hidden', !cats.length);
@@ -120,12 +121,13 @@ export async function openGiftPanel(target, context, { onSent, people = null, co
     mount(grid, ...catalog.filter(g => !cat || g.category === cat).map(g => h(`button.gift-item${selected?.id === g.id ? '.selected' : ''}${short(g) ? '.unaffordable' : ''}`,
       { 'data-gift': g.id, onclick: () => { selected = g; paint(); } },
       giftArt(g), h('span.g-name', g.name), h('span.coin.g-cost', raw(icon('coin', 12)), g.coins))));
-    sendBtn.disabled = !selected || sending || !testKnown;
-    sendBtn.textContent = sending ? 'Sending…' : selected ? `Send ${selected.name} · ${testCoins ? 'TEST' : selected.coins}` : 'Select a gift';
+    const closed = !giftingOpen() && !testCoins; // TEST gifts move no coins, so they can be tried before gifting opens
+    sendBtn.disabled = closed || !selected || sending || !testKnown;
+    sendBtn.textContent = closed ? 'Gifting coming soon' : sending ? 'Sending…' : selected ? `Send ${selected.name} · ${testCoins ? 'TEST' : selected.coins}` : 'Select a gift';
   }
   paint();
   sendBtn.addEventListener('click', async () => {
-    if (!selected || !testKnown) return;
+    if (!selected || !testKnown || (!giftingOpen() && !testCoins)) return;
     if (!testCoins && balance != null && balance < selected.coins) { status.textContent = canBuyCoins() ? 'Not enough Shadow Coins — get more to send this gift.' : 'Not enough Shadow Coins for this gift.'; return; }
     if (contextFor) context = contextFor(target.uid);
     const key = `${selected.id}|${target.uid}|${testCoins}`;

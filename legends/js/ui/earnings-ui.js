@@ -2,7 +2,7 @@
 import { h, mount } from '../core/dom.js';
 import { openSheet } from './sheet.js';
 import { toast, errMsg } from './toast.js';
-import { empty, loader } from './components.js';
+import { empty, giftingSoon, loader } from './components.js';
 import { toDate, timeAgo } from '../core/format.js';
 import * as E from '../services/earnings.js';
 import { coinsText as c } from '../../shared/revenue.js';
@@ -18,7 +18,7 @@ export function splitCard() {
     h('p.tiny.muted', 'The same in every battle, layout and co-hosted live: winning or losing never changes it. Gifts on posts and Legend Files: 90% creator / 10% LEGENDS.'),
     h('p.tiny.muted', 'Percentages apply to the gift\'s full value in Shadow Coins. No processing fees or taxes are taken out of a gift. If a gift is refunded or charged back, everyone\'s share of it is taken back. Shadow Coins are virtual coins, not money.'));
 }
-export const openSplitSheet = () => openSheet({ title: 'How gifts are shared', content: splitCard() });
+export const openSplitSheet = () => openSheet({ title: 'How gifts are shared', content: [giftingSoon(), splitCard()] });
 
 const KIND = {
   personal: l => ['Personal gift', `from ${l.senderName || 'a Legend'}`],
@@ -56,7 +56,7 @@ export function renderEarnings(el, uid) {
   };
   function paint(d) {
     const t = d.totals, total = t.personalEarned + t.boxCommission + t.guestEarned + t.directEarned;
-    mount(top,
+    mount(top, giftingSoon(),
       h('div.stat-cards', h('div.stat-card', h('b', { 'data-earn': 'total' }, c(total)), h('span', 'Coins earned')), h('div.stat-card', h('b', { 'data-earn': 'available' }, c(d.balance.available * 100)), h('span', 'Available balance (whole coins)'))),
       h('div.card.earn-card', { 'data-earn-host': '1' }, h('div.label', 'As a host'),
         kv('Personal gifts received', t.personalGross, { id: 'personalGross' }), kv('LEGENDS commission (20%)', t.personalPlatform, { id: 'personalPlatform', minus: true }),

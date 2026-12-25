@@ -14,6 +14,7 @@
  * free TEST gifts. They show in lives like any gift, but move no coins: the Worker records
  * them only in testGiftTransactions/{uid}/gifts, never in wallets, earnings or giftTransactions.
  */
+import { canBuyCoins } from '../core/android-app.js';
 import { db, auth } from '../core/firebase.js';
 import { doc, onSnapshot, collection, query, where, orderBy, limit, getDocs, getDoc } from '../core/fb.js';
 import { COL, WORKER_URL } from '../core/config.js';
@@ -121,7 +122,7 @@ export async function sendGift(giftId, recipientUid, context, { test = false, cl
       insufficient_coins: 'Not enough Shadow Coins.',
       not_configured: 'Gifting isn\'t configured on the server yet (service account secrets missing).',
       self_gift: 'You can\'t gift yourself.',
-      gifting_disabled: 'Gifting is currently disabled by the platform.',
+      gifting_disabled: 'Gifting isn\'t open right now. Nothing was sent or charged.',
       test_coins_unavailable: 'TEST coins aren\'t available for this account right now. Nothing was sent or charged.',
       blocked: 'You can\'t send gifts to this Legend.',
       unauthenticated: 'Your sign-in has expired. Sign out and back in, then try again.',
@@ -158,6 +159,7 @@ export async function giftHistory(uid, dir = 'received', max = 50) {
 /** Buying coins reuses the existing PayPal worker contract from snx-gifts.js. */
 export const PAYPAL_WORKER = 'https://snx-paypal-worker.nthntjrn.workers.dev/paypal';
 export async function startCoinPurchase(usdAmount) {
+  if (!canBuyCoins()) throw Object.assign(new Error('gifting_closed'), { userMessage: 'Coins aren\'t on sale right now.' });
   const user = auth.currentUser; if (!user) throw new Error('Sign in first.');
   const idToken = await user.getIdToken();
   sessionStorage.setItem('snxg_paypal_idtoken', idToken);

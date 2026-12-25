@@ -121,7 +121,7 @@ const WRAPPER = `
 import worker from './worker.js';
 import { createMemoryBucket } from './r2-memory.mjs';
 const BUCKET = createMemoryBucket();
-export default { fetch: (req, env, ctx) => worker.fetch(req, { ...env, BUCKET }, ctx) };`;
+export default { fetch: (req, env, ctx) => worker.fetch(req, { ...env, BUCKET, GIFTING_OPEN_FOR_TESTS: new URL(req.url).searchParams.has('giftingClosed') ? undefined : '1' }, ctx) };`;
 
 async function buildBundle(out) {
   if (process.env.BUNDLE) { fs.copyFileSync(path.resolve(process.env.BUNDLE), out); return `bundle ${process.env.BUNDLE}`; }
@@ -221,6 +221,10 @@ const googleWorker :Workerd.Worker = (
   ok(g1.status === 200 && g1.body.ok && g1.body.test === true && g1.body.balance === null, `a signed token sends a TEST gift (${g1.status} ${JSON.stringify(g1.body)})`);
   const ledger = await adminList(`testGiftTransactions/${T}/gifts`);
   ok(ledger.length === 1 && ledger[0].label === 'TEST' && ledger[0].recipientId === H, 'the TEST gift is recorded in the tester\'s TEST ledger');
+  const shut = await json('/legends/gift?giftingClosed=1', { idToken: tV, giftId: 'black_cat', recipientUid: H, context: { type: 'live', id: H }, clientTxId: `wp-${randomUUID()}` });
+  ok(shut.status === 403 && shut.body.error === 'gifting_disabled' && (await adminGet(`wallets/${V}`))?.shadowCoins === 500, `before gifting opens the Worker refuses a paid gift and takes no coins (${shut.status} ${JSON.stringify(shut.body)})`);
+  const testShut = await json('/legends/gift?giftingClosed=1', { idToken: tT, giftId: 'black_cat', recipientUid: H, context: { type: 'live', id: H }, clientTxId: `wp-${randomUUID()}`, mode: 'test' });
+  ok(testShut.status === 200 && testShut.body.test === true, 'a TEST gift still works before gifting opens');
   const g2 = await gift(tV);
   ok(g2.status === 200 && g2.body.ok && g2.body.test === false && g2.body.balance === 490, `a signed token sends a paid gift (${g2.status} ${JSON.stringify(g2.body)})`);
   ok((await adminGet(`wallets/${V}`))?.shadowCoins === 490 && !!(await adminGet(`creatorEarnings/${H}`)), 'the paid gift moved 10 real coins and credited the creator');
@@ -269,7 +273,7 @@ const googleWorker :Workerd.Worker = (
     const r = await gift(tok, { mode: 'test' });
     ok(r.status === 401 && r.body.error === 'unauthenticated', `gift: ${label} → 401 (${r.status})`);
   }
-  ok((await adminList(`testGiftTransactions/${T}/gifts`)).length === 1 && (await adminGet(`wallets/${V}`))?.shadowCoins === 490, 'nothing was written for the refused tokens');
+  ok((await adminList(`testGiftTransactions/${T}/gifts`)).length === 2 && (await adminGet(`wallets/${V}`))?.shadowCoins === 490, 'nothing was written for the refused tokens');
   ok((await json('/legends/ice', { idToken: bad['a token signed with the wrong key'] })).status === 401, 'ICE refuses a forged token');
   ok((await upload('/legends/upload', bad['an expired token'], { folder: 'posts' })).status === 401, '/legends/upload refuses an expired token');
   ok((await upload('/', bad['a token for another Firebase project'])).status === 401, 'the generic upload refuses a wrong-project token');
@@ -341,7 +345,7 @@ const googleWorker :Workerd.Worker = (
   await setMock({ down: false });
   const g7 = await gift(tB, { mode: 'test' });
   ok(g7.status === 200, 'once Google answers again, gifts keep working');
-  ok((await adminList(`testGiftTransactions/${T}/gifts`)).length === 4, 'the TEST ledger holds exactly the 4 accepted TEST gifts');
+  ok((await adminList(`testGiftTransactions/${T}/gifts`)).length === 5, 'the TEST ledger holds exactly the 5 accepted TEST gifts');
 
   const log = fs.readFileSync(logFile, 'utf8');
   ok(!/Uncaught|TypeError|ReferenceError/.test(log), 'workerd logged no uncaught errors');
