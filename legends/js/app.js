@@ -4,6 +4,7 @@
 import { h, raw, $ } from './core/dom.js';
 import { icon, logo } from './ui/icons.js';
 import { store } from './core/store.js';
+import './core/android-app.js'; // first: it reads who opened the page
 import { route, setOutlet, setGuard, startRouter, resolve, navigate, currentPath } from './core/router.js';
 import { initAuth, needsOnboarding } from './services/auth.js';
 import { watchMyGraph } from './services/social.js';
@@ -41,6 +42,7 @@ route('/legend/:uid', v('legend'), { nav: 'legend' });
 route('/legend/:uid/legends', v('connections'), { nav: 'legend' });
 route('/edit-profile', v('edit-profile'), { nav: 'legend' });
 route('/settings', v('settings'), { nav: 'legend' });
+route('/delete-account', v('delete-account'), { nav: 'legend', restricted: true, onboarding: true }); // for everybody who can sign in
 route('/insights', v('insights'), { nav: 'legend' });
 route('/live-feed', v('live-feed'), { nav: 'live' });
 route('/live/:hostUid', v('live-room'), { nav: 'live', bare: true });
@@ -118,7 +120,7 @@ document.addEventListener('legends:route', e => {
   document.body.dataset.bare = opts.bare ? '1' : '0';
   paintAnnouncements();
   app.dataset.immersive = opts.immersive ? '1' : '0';
-  const active = r.startsWith('/live') || ['/replay/:id', '/clip/:id', '/moments'].includes(r) ? 'live' : r.startsWith('/legend') || ['/edit-profile', '/settings', '/insights', '/replays'].includes(r) ? 'legend'
+  const active = r.startsWith('/live') || ['/replay/:id', '/clip/:id', '/moments'].includes(r) ? 'live' : r.startsWith('/legend') || ['/edit-profile', '/settings', '/delete-account', '/insights', '/replays'].includes(r) ? 'legend'
     : r.startsWith('/create') || r === '/go-live' ? 'create' : ['/home', '/post/:id', '/search'].includes(r) ? 'home' : null;
   nav.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.nav === active));
   topbar.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('on', r.startsWith('/' + b.dataset.nav)));
@@ -231,6 +233,8 @@ initAuth();
 let started = false, lastAuthKey = null;
 // What the route guard last decided on: restricted account | maintenance mode (see gateCheck).
 let gateKey = null;
+/** The page somebody asked for before signing in. Kept here: a profile still on its way takes them past /onboarding first. */
+let wanted = '';
 const gateNow = () => `${accountBlocked()}|${maintenanceFor()}`;
 store.subscribe(s => {
   if (!s.authReady) return;
@@ -240,11 +244,12 @@ store.subscribe(s => {
     lastAuthKey = key;
     gateKey = gateNow();
     const path = currentPath();
-    if (!s.user) navigate('/auth', { replace: true });
+    if (path.startsWith('/auth')) wanted = new URLSearchParams(location.hash.split('?')[1] || '').get('next') || '';
+    if (!s.user) { wanted = ''; navigate('/auth', { replace: true }); }
     else if (needsOnboarding()) navigate('/onboarding', { replace: true });
     else if (path.startsWith('/auth') || path === '/onboarding') {
-      const next = new URLSearchParams(location.hash.split('?')[1] || '').get('next');
-      navigate(next && next.startsWith('/') && !next.startsWith('/auth') ? next : '/home', { replace: true });
+      const next = wanted; wanted = '';
+      navigate(next.startsWith('/') && !next.startsWith('/auth') ? next : '/home', { replace: true });
     } else resolve();
   }
 });

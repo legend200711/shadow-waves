@@ -63,7 +63,7 @@ export function render(root, { params }) {
     form = h('form', { novalidate: true, onsubmit: async e => {
       e.preventDefault(); err.textContent = '';
       const pv = pw.querySelector('input').value;
-      const msg = (!name.value.trim() && 'Enter a display name.') || validateUsername(uname.value) || validateEmail(email.value) || validatePassword(pv) || (!terms.checked && 'Please accept the community guidelines.');
+      const msg = (!name.value.trim() && 'Enter a display name.') || validateUsername(uname.value) || validateEmail(email.value) || validatePassword(pv) || (!terms.checked && 'Please accept the Terms & community guidelines.');
       if (msg) return (err.textContent = msg);
       busy(btn, true);
       try { await register({ email: email.value, password: pv, displayName: name.value, username: uname.value }); toast('Welcome to LEGENDS.', { type: 'success' }); }
@@ -71,7 +71,7 @@ export function render(root, { params }) {
     } },
       field('Display name', name), field('Legend name', h('div.input-wrap', uname), unameHint),
       field('Email', email), field('Password', pw, h('div.hint', 'At least 8 characters with a letter and a number.')),
-      h('label.row.gap.small', { style: { margin: '4px 0 12px' } }, terms, h('span.muted', 'I agree to respect the LEGENDS community guidelines and to be 13 or older.')),
+      h('label.row.gap.small', { style: { margin: '4px 0 12px' } }, terms, h('span.muted', 'I am 13 or older and I agree to the ', h('a', { href: 'terms.html' }, 'Terms & community guidelines'), '. I have read the ', h('a', { href: 'privacy.html' }, 'Privacy Policy'), '.')),
       err, btn,
       h('div.row.center', { style: { marginTop: '12px' } }, h('a.small', { href: '#/auth/login' }, 'Already a Legend? Sign in')));
   } else {
@@ -106,6 +106,7 @@ export function render(root, { params }) {
     mode !== 'reset' ? h('div.seg', { style: { marginBottom: '18px' } },
       h(`button${mode === 'login' ? '.active' : ''}`, { type: 'button', onclick: () => navigate('/auth/login') }, 'Sign in'),
       h(`button${mode === 'register' ? '.active' : ''}`, { type: 'button', onclick: () => navigate('/auth/register') }, 'Join')) : null,
-    form, ...google)));
+    form, ...google,
+    h('p.tiny.muted', { style: { textAlign: 'center', marginTop: '14px' } }, h('a', { href: 'privacy.html' }, 'Privacy'), ' · ', h('a', { href: 'terms.html' }, 'Terms'), ' · ', h('a', { href: 'child-safety.html' }, 'Child safety')))));
   root.querySelector('input')?.focus();
 }

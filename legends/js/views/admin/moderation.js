@@ -6,7 +6,7 @@ import { panel, table, badge, userChip, kv, load, dateTime, dateOnly, words, tab
 import * as act from '../../ui/admin/actions.js';
 import { statusBadges } from './users.js';
 
-const TYPE_LABEL = { user: 'Account', post: 'Post', clip: 'Clip', comment: 'Comment', live: 'Livestream', message: 'Message', replay: 'Replay' };
+const TYPE_LABEL = { user: 'Account', post: 'Post', clip: 'Clip', comment: 'Comment', live: 'Livestream', message: 'Message', replay: 'Replay', account_deletion: 'Delete account' };
 
 export async function render(el, sctx) {
   const report = sctx.query.get('report');
@@ -74,26 +74,28 @@ function reportDetail(el, id, { go, can }) {
     const r = d.report, t = d.target, u = d.targetUser;
     const kind = removable(t);
     const after = x => { if (x) reload(); };
-    const open = r.status === 'open';
+    const open = r.status === 'open', deletion = r.type === 'account_deletion';
     return [
-      panel({ title: `${TYPE_LABEL[r.type] || r.type} report`, id: 'report', actions: [badge(r.status, open ? 'red' : 'green')] }, kv([
+      panel({ title: deletion ? 'Account deletion request' : `${TYPE_LABEL[r.type] || r.type} report`, id: 'report', actions: [badge(r.status, open ? 'red' : 'green')] }, kv([
         ['Reason', r.reason], ['Details', r.details || '—'], ['Reported', dateTime(r.createdAt)],
         ['Reported by', r.reporter ? `${r.reporter.name} (@${r.reporter.username})` : r.reporterUid || '—'],
         !open ? ['Outcome', `${r.outcome || r.status}${r.resolvedByName ? ` · ${r.resolvedByName}` : ''}${r.resolvedAt ? ` · ${dateTime(r.resolvedAt)}` : ''}`] : null,
         r.note ? ['Note', r.note] : null,
       ])),
-      panel({ title: 'Reported content', id: 'report-target' }, targetView(t)),
-      u ? panel({ title: 'Reported account', id: 'report-user' }, h('div.adm-hero-row', userChip(u), statusBadges(u)),
+      deletion ? panel({ title: 'What to do', id: 'report-deletion' }, h('p', `Delete this person's account and data within 30 days of ${dateOnly(r.createdAt)}, then mark this as resolved. The steps are in LEGENDS_ANDROID.md, "Deleting an account".`),
+        r.reporterUid !== r.targetUid ? h('p.error-text', 'Careful: somebody else sent this request, not the account\'s owner. Don\'t delete anything.') : null, h('p.tiny.muted', `Account ID: ${r.targetUid}`))
+        : panel({ title: 'Reported content', id: 'report-target' }, targetView(t)),
+      u ? panel({ title: deletion ? 'Account' : 'Reported account', id: 'report-user' }, h('div.adm-hero-row', userChip(u), statusBadges(u)),
         h('div.adm-actions.wrap',
-          can('users.warn') ? actionBtn('Warn', () => act.warnUser(u, { reportId: id }).then(after), { ic: 'flag', id: 'warn' }) : null,
-          can('users.suspend') ? actionBtn('Suspend', () => act.suspendUser(u, { reportId: id }).then(after), { ic: 'lock', tone: 'danger', id: 'suspend' }) : null,
-          can('users.ban') ? actionBtn('Ban', () => act.banUser(u, { reportId: id }).then(after), { ic: 'block', tone: 'danger', id: 'ban' }) : null,
+          can('users.warn') && !deletion ? actionBtn('Warn', () => act.warnUser(u, { reportId: id }).then(after), { ic: 'flag', id: 'warn' }) : null,
+          can('users.suspend') && !deletion ? actionBtn('Suspend', () => act.suspendUser(u, { reportId: id }).then(after), { ic: 'lock', tone: 'danger', id: 'suspend' }) : null,
+          can('users.ban') && !deletion ? actionBtn('Ban', () => act.banUser(u, { reportId: id }).then(after), { ic: 'block', tone: 'danger', id: 'ban' }) : null,
           can('live.manage') && r.type === 'live' ? actionBtn('Restrict live', () => act.restrictLive(u, { reportId: id }).then(after), { ic: 'live', id: 'live-restrict' }) : null,
           h('button.btn.btn-sm.btn-ghost', { onclick: () => go('users', { uid: u.uid }) }, 'Open account'))) : null,
       can('moderation.act') ? panel({ title: 'Decision', id: 'report-decision' }, h('div.adm-actions.wrap',
         kind ? actionBtn(`Remove ${words(kind)}`, () => removeContent(kind, r, id).then(after), { ic: 'trash', tone: 'danger', id: 'remove-content' }) : null,
-        open ? actionBtn('Mark resolved', () => resolve(id, 'resolved').then(after), { ic: 'check', tone: 'primary', id: 'resolve' }) : null,
-        open ? actionBtn('Dismiss', () => resolve(id, 'dismissed').then(after), { id: 'dismiss' }) : null)) : null,
+        open ? actionBtn('Mark resolved', () => resolve(id, 'resolved', deletion).then(after), { ic: 'check', tone: 'primary', id: 'resolve' }) : null,
+        open ? actionBtn('Dismiss', () => resolve(id, 'dismissed', deletion).then(after), { id: 'dismiss' }) : null)) : null,
       d.related.length ? panel({ title: 'Other reports about this account' }, table({ rows: d.related, onRow: x => go('moderation', { report: x.id }), columns: [
         { label: 'When', cell: x => dateTime(x.createdAt) }, { label: 'Type', cell: x => TYPE_LABEL[x.type] || x.type }, { label: 'Reason', cell: x => x.reason }, { label: 'Status', cell: x => x.status },
       ] })) : null,
@@ -101,11 +103,12 @@ function reportDetail(el, id, { go, can }) {
   });
   reload();
 }
-function resolve(id, outcome) {
+/** An account that was deleted gets no notice: it would be stored under its old ID. */
+function resolve(id, outcome, deletion = false) {
   return formSheet({
-    title: outcome === 'resolved' ? 'Mark resolved' : 'Dismiss report', submit: outcome === 'resolved' ? 'Resolve' : 'Dismiss', tone: 'primary',
-    fields: [{ name: 'note', label: 'Note (kept in the audit log)', type: 'textarea' }, { name: 'notifyReporter', label: 'Let the reporter know it was reviewed', type: 'checkbox', value: true }],
-    onSubmit: v => admin('reports/resolve', { id, outcome, note: v.note, notifyReporter: v.notifyReporter }),
+    title: outcome === 'resolved' ? 'Mark resolved' : deletion ? 'Dismiss request' : 'Dismiss report', submit: outcome === 'resolved' ? 'Resolve' : 'Dismiss', tone: 'primary',
+    fields: [{ name: 'note', label: 'Note (kept in the audit log)', type: 'textarea' }, ...(deletion ? [] : [{ name: 'notifyReporter', label: 'Let the reporter know it was reviewed', type: 'checkbox', value: true }])],
+    onSubmit: v => admin('reports/resolve', { id, outcome, note: v.note, notifyReporter: !deletion && v.notifyReporter }),
   });
 }
 function removeContent(kind, r, reportId) {
