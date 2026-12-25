@@ -1,0 +1,50 @@
+# LEGENDS on Google Play (LEGENDS_ANDROID.md). Only a person starts this, from the Actions tab.
+#   check   what Google Play has, and what the store page lacks; changes nothing
+#   draft   takes the newest signed bundle built on main and saves it on the Production track as a draft
+# It never sends anything for review and never rolls anything out: that is done in the Play Console.
+name: Google Play
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'check: change nothing. draft: save the newest bundle on Production as a draft (not published)'
+        type: choice
+        options: [check, draft]
+        default: check
+permissions:
+  contents: read
+  actions: read
+concurrency: { group: google-play }
+
+jobs:
+  google-play:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Google Play
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: node android/play-upload.mjs check
+      - uses: actions/setup-java@v4
+        if: inputs.action == 'draft'
+        with: { distribution: temurin, java-version: '17' }
+      - name: Newest signed bundle
+        if: inputs.action == 'draft'
+        id: aab
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list --workflow android.yml --branch main --status success --limit 1 --json databaseId,number --jq '.[0] | "\(.databaseId) \(.number)"')
+          read -r id number <<< "$run"
+          [ -n "${number:-}" ] || { echo "::error::There is no successful Android app run on main."; exit 1; }
+          gh run download "$id" --name "LEGENDS-google-play-1.$number" --dir bundle
+          bash android/check-aab.sh "bundle/LEGENDS-1.$number.aab" "$number"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+      - name: Save it as a draft on Production
+        if: inputs.action == 'draft'
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          NUMBER: ${{ steps.aab.outputs.number }}
+        run: node android/play-upload.mjs draft "bundle/LEGENDS-1.$NUMBER.aab" "$NUMBER"
