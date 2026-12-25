@@ -30,6 +30,7 @@ Android asks once to allow installing from the browser. Play Protect may warn ab
 |---|---|
 | `android/` | The app: a manifest, an icon and colours. There is no app code |
 | `.github/workflows/android.yml` | Builds it; on `main`, signs and publishes it |
+| `android/check-aab.sh` | Checks the bundle for Google Play, its certificate included |
 | `android/try.sh` | On other branches: opens the app in an emulator and checks the screen |
 | `.well-known/assetlinks.json` | On the website: says which app, with which key, belongs to it. Without it the app shows an address bar |
 | `_config.yml` | Makes GitHub Pages publish that file (it skips names that start with a dot), and keeps `android/` and this guide off the website |
@@ -37,5 +38,40 @@ Android asks once to allow installing from the browser. Play Protect may warn ab
 Links to `/` open in the app where it is installed; `paypal-return.html` always stays in the browser that
 started the payment.
 
-Google Play is not set up. It has its own rules, among them Google's billing for digital goods such as
-coins, which now go through PayPal.
+## Google Play
+
+Every run of the "Android app" workflow also builds `LEGENDS-1.N.aab`, the signed bundle Google Play asks for.
+It is under Artifacts on the run's page (`LEGENDS-google-play-1.N`, a zip, kept 90 days). **Nothing is ever sent
+to Google Play**: a person uploads it in the Play Console.
+
+- **Numbers.** `versionCode` is the run's number, so it rises with every new run; the APK and the bundle of one run
+  share it. Google Play takes each number once: for another upload start a new run ("Re-run" keeps the number).
+- **Checks.** `android/check-aab.sh` stops the run unless bundletool accepts the bundle, the package, version and
+  website are right, and its certificate is the one in `assetlinks.json` (repository and live site) and in the
+  published APK.
+- **The key, at the first upload.** In Play App Signing choose to use your own existing key (the Play Console
+  gives a tool that encrypts it), not a new one made by Google. With a new one the Play app would show an address
+  bar until its fingerprint is added to `assetlinks.json`, and phones with the APK couldn't update to it.
+
+### Coins and Google's payment rules (review, nothing was changed)
+
+`buyCoinsSheet()` (`legends/js/ui/gifts-ui.js`) sells Shadow Coins through PayPal, also inside the Android app.
+
+- Google's [Payments policy](https://support.google.com/googleplay/android-developer/answer/9858738) names virtual
+  currencies among the things that must be sold through Google Play's billing.
+- The [exception for tips](https://support.google.com/googleplay/android-developer/answer/10281818) needs the whole
+  amount to go to the creator and nothing digital in return. LEGENDS keeps 20% of gifts to a host and 10% on
+  posts, and gifts show effects: it doesn't fit.
+- For users in the US, Google [no longer requires its billing](https://support.google.com/googleplay/android-developer/answer/15582165),
+  under programs with their own enrolment, technical and reporting duties and fees. Other countries have other rules.
+
+So the app is not ready for production on Google Play while it sells coins with PayPal. Ways out: no coin sales inside
+the Play app; Google Play's billing there; or enrolling in Google's programs where they exist.
+
+### Other things Google asks for
+
+- **Missing in LEGENDS:** a privacy policy page; deleting one's account in the app and through a web page; published
+  terms (sign-up mentions community guidelines, but there is no page); published child safety standards with a contact.
+- **There already:** reporting content, users and lives; blocking; moderators; a "13 or older" box at sign-up.
+- **In the Play Console:** Data safety, content rating, target audience, a test account for the reviewers, store
+  texts and pictures. A personal account made after 13 November 2023 first needs a closed test: 12 testers for 14 days.
