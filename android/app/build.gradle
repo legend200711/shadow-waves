@@ -1,0 +1,28 @@
+plugins { id 'com.android.application' }
+
+// The key never lives in this (public) repository: the workflow writes it from a GitHub secret.
+def keyFile = System.getenv('LEGENDS_KEY_FILE')
+
+android {
+  namespace 'online.waveshadownexussocial.legends'
+  compileSdk 36
+  defaultConfig {
+    applicationId 'online.waveshadownexussocial.legends' // never change it: phones would see another app
+    minSdk 23
+    targetSdk 36
+    versionCode((System.getenv('LEGENDS_BUILD') ?: '1') as int)
+    versionName "1.${System.getenv('LEGENDS_BUILD') ?: '0'}"
+  }
+  signingConfigs {
+    if (keyFile) legends {
+      storeFile file(keyFile)
+      storeType 'pkcs12'
+      storePassword System.getenv('LEGENDS_KEY_PASSWORD')
+      keyAlias 'legends'
+      keyPassword System.getenv('LEGENDS_KEY_PASSWORD')
+    }
+  }
+  buildTypes { release { if (keyFile) signingConfig signingConfigs.legends } }
+}
+
+dependencies { implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.6.2' }
