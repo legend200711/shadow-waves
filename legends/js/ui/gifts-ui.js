@@ -1,4 +1,5 @@
 /** gifts-ui.js — gift panel, original neon gift art, and gift animations. */
+import { canBuyCoins } from '../core/android-app.js';
 import { h, raw, mount } from '../core/dom.js';
 import { icon } from './icons.js';
 import { openSheet } from './sheet.js';
@@ -59,7 +60,7 @@ export async function openGiftPanel(target, context, { onSent, people = null, co
   let testKnown = typeof G.watchTestCoins !== 'function'; // wait for the grant check before showing a balance
   const balLabel = h('div.label', 'Shadow Coins');
   const balEl = h('span.coin', { 'data-balance': '1' }, raw(icon('coin', 16)), '…');
-  const getCoins = h('button.btn.btn-sm', { onclick: () => buyCoinsSheet() }, raw(icon('plus', 14)), 'Get coins');
+  const getCoins = !canBuyCoins() ? null : h('button.btn.btn-sm', { 'data-get-coins': '1', onclick: () => buyCoinsSheet() }, raw(icon('plus', 14)), 'Get coins');
   const testNote = h('p.tiny.test-note.hidden', { 'data-test-note': '1' },
     'TEST coins are unlimited and free, for testing gifts. They are not real coins: the creator receives no coins or earnings from TEST gifts.');
   const grid = h('div.gift-grid');
@@ -104,7 +105,7 @@ export async function openGiftPanel(target, context, { onSent, people = null, co
       mount(balEl, raw(icon('coin', 16)), balance == null ? '—' : fmtNum(balance));
     }
     balEl.dataset.test = testCoins ? '1' : '';
-    getCoins.classList.toggle('hidden', testCoins);
+    getCoins?.classList.toggle('hidden', testCoins);
     testNote.classList.toggle('hidden', !testCoins);
     // Battles are scored by viewers' taps only: say so on a battle gift, so nobody pays for points.
     foot.textContent = testCoins
@@ -125,7 +126,7 @@ export async function openGiftPanel(target, context, { onSent, people = null, co
   paint();
   sendBtn.addEventListener('click', async () => {
     if (!selected || !testKnown) return;
-    if (!testCoins && balance != null && balance < selected.coins) { status.textContent = 'Not enough Shadow Coins — get more to send this gift.'; return; }
+    if (!testCoins && balance != null && balance < selected.coins) { status.textContent = canBuyCoins() ? 'Not enough Shadow Coins — get more to send this gift.' : 'Not enough Shadow Coins for this gift.'; return; }
     if (contextFor) context = contextFor(target.uid);
     const key = `${selected.id}|${target.uid}|${testCoins}`;
     const txId = retry?.key === key ? retry.id : crypto.randomUUID();
@@ -147,6 +148,7 @@ export async function openGiftPanel(target, context, { onSent, people = null, co
 }
 
 export function buyCoinsSheet() {
+  if (!canBuyCoins()) return;
   const packs = [1, 5, 10, 25, 50];
   let amt = 5;
   const list = h('div.chips.wrap');

@@ -44,4 +44,14 @@ check 'the app did not crash' '! grep -q "FATAL EXCEPTION" shots/log.txt'
 check 'Chrome shows it inside the app' 'grep -qi "chrome.*customtab" <<< "$top"'
 check 'LEGENDS is on the screen' 'grep -qi "legends" shots/ui.xml'
 check 'no address bar' '! grep -qE "id/(url_bar|title_url_container|custom_tabs_toolbar)|text=\"waveshadownexussocial" shots/ui.xml'
+# The website hides coin sales in the app (legends/js/core/android-app.js): it must be able to tell.
+adb forward tcp:9222 localabstract:chrome_devtools_remote > /dev/null
+from=$(SITE=$SITE node --input-type=module -e '
+const page = (await (await fetch("http://127.0.0.1:9222/json/list")).json()).find(p => p.url.startsWith(process.env.SITE));
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: "document.referrer" } }));
+ws.onmessage = m => { console.log(JSON.parse(m.data).result.result.value); process.exit(0); };
+setTimeout(() => process.exit(1), 10000);' || true)
+echo "Opened by: $from"
+check 'the website can tell that it is in the app' '[ "$from" = "android-app://$APP/" ]'
 exit $fail

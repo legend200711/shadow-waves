@@ -88,11 +88,16 @@ export async function render(root, { query }) {
       row('shield', 'Admin Control Center', `${store.get().admin.label} access`, null, () => navigate('/admin'))) : null,
     restrictionOf(p).live ? h('div.label', 'Account status') : null,
     restrictionOf(p).live ? h('div.set-group', row('live', 'Live restriction', 'See why and appeal', null, () => navigate('/restricted?type=live'))) : null,
+    h('div.label', 'About LEGENDS'),
+    h('div.set-group', { 'data-legal': '1' },
+      ...[['Privacy Policy', 'privacy.html'], ['Terms & community guidelines', 'terms.html'], ['Child safety', 'child-safety.html']]
+        .map(([t, to]) => row('shield', t, null, null, () => { location.href = to; }))),
     h('div.label', 'Session'),
     h('div.set-group',
       row('logout', 'Sign out', 'You can sign back in anytime', null, async () => {
         if (await confirmSheet({ title: 'Sign out of LEGENDS?', message: 'You\'ll need your email and password (or Google) to sign back in.', confirm: 'Sign out' })) await logout();
-      })),
+      }),
+      row('trash', 'Delete account', 'What is deleted, and how to ask for it', null, () => navigate('/delete-account'))),
     h('p.tiny.muted', { style: { textAlign: 'center' } }, 'LEGENDS · built on the Shadow Nexus Wave platform')));
   // In the next frame: only then is the top bar in its place (it floats over the Home page).
   if (query.get('show') === 'notifications') requestAnimationFrame(() => document.getElementById('setNotifications')?.scrollIntoView());

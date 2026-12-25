@@ -7,6 +7,7 @@ import { giftHistory, watchWallet, giftById } from '../services/gifts.js';
 import * as G from '../services/gifts.js';
 import { pageHeader, loader, empty, avatar } from '../ui/components.js';
 import { giftArt, buyCoinsSheet } from '../ui/gifts-ui.js';
+import { canBuyCoins } from '../core/android-app.js';
 import { fmtNum, timeAgo } from '../core/format.js';
 import { errMsg } from '../ui/toast.js';
 import { renderEarnings } from '../ui/earnings-ui.js';
@@ -75,7 +76,7 @@ export async function render(root, { query }) {
     paintTests(false);
     unsubTest = G.watchTestCoins?.(uid, paintTests) || null;
     mount(body, 
-      h('div.wallet-row', h('div', h('div.label', 'Wallet balance'), bal), h('button.btn.btn-sm.btn-gold', { onclick: buyCoinsSheet }, 'Get coins')),
+      h('div.wallet-row', h('div', h('div.label', 'Wallet balance'), bal), canBuyCoins() ? h('button.btn.btn-sm.btn-gold', { 'data-get-coins': '1', onclick: buyCoinsSheet }, 'Get coins') : null),
       h('div.stat-cards', h('div.stat-card', h('b', fmtNum(total)), h('span', 'Coins earned from gifts')), h('div.stat-card', h('b', String(recv.length)), h('span', 'Gifts received')), h('div.stat-card', h('b', String(sent.length)), h('span', 'Gifts sent'))),
       h('div.section', h('div.label', 'Received')), recv.length ? h('div', recv.map(t => row(t, 'in'))) : h('p.muted.small', 'No gifts received yet.'),
       h('div.section', h('div.label', 'Sent')), sent.length ? h('div', sent.map(t => row(t, 'out'))) : h('p.muted.small', 'No gifts sent yet.'),

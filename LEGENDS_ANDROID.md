@@ -75,25 +75,38 @@ Once, before that:
 4. GitHub → Settings → Secrets and variables → Actions: save the whole JSON file as
    `PLAY_SERVICE_ACCOUNT_JSON`. Never put it in the repository or in a chat.
 
-### Coins and Google's payment rules (review, nothing was changed)
+### Coins
 
-`buyCoinsSheet()` (`legends/js/ui/gifts-ui.js`) sells Shadow Coins through PayPal, also inside the Android app.
+Google's [Payments policy](https://support.google.com/googleplay/android-developer/answer/9858738) names virtual
+currencies among the things that must be sold through Google Play's billing, and the
+[exception for tips](https://support.google.com/googleplay/android-developer/answer/10281818) needs the whole amount
+to go to the creator. So inside the Android app LEGENDS doesn't sell coins and doesn't say where to buy them
+(`legends/js/core/android-app.js`; the APK and the Play app alike). Coins bought on the website work in the app. The
+website and PayPal are as they were. Selling coins in the app would need Google Play's billing.
 
-- Google's [Payments policy](https://support.google.com/googleplay/android-developer/answer/9858738) names virtual
-  currencies among the things that must be sold through Google Play's billing.
-- The [exception for tips](https://support.google.com/googleplay/android-developer/answer/10281818) needs the whole
-  amount to go to the creator and nothing digital in return. LEGENDS keeps 20% of gifts to a host and 10% on
-  posts, and gifts show effects: it doesn't fit.
-- For users in the US, Google [no longer requires its billing](https://support.google.com/googleplay/android-developer/answer/15582165),
-  under programs with their own enrolment, technical and reporting duties and fees. Other countries have other rules.
+### Policy pages
 
-So the app is not ready for production on Google Play while it sells coins with PayPal. Ways out: no coin sales inside
-the Play app; Google Play's billing there; or enrolling in Google's programs where they exist.
+`privacy.html`, `terms.html`, `child-safety.html` and `delete-account.html`, linked from sign-in, sign-up and
+Settings. In the Play Console: `https://waveshadownexussocial.online/privacy.html` (privacy policy), `/delete-account.html`
+(account deletion) and `/child-safety.html` (child safety standards).
+
+### Deleting an account
+
+Somebody asks in Settings → Delete account. The request is in the Control Center → Moderation → Delete account. **The
+pages promise deletion within 30 days, and it is done by hand** (Firebase console, Cloudflare R2):
+
+1. Check that the request came from the account itself (the Control Center warns if not), and pay out open earnings.
+2. Delete the person's files in R2 and Firebase Storage, and their posts (`videos` with `creatorId`), replays, clips,
+   comments and messages.
+3. Delete what is kept under their ID: `users` (with everything below it), `usernames`, `notifications`, `follows`, `flames`,
+   `dailyFlames`, `dailyFlameCommunities`, `battleStats`, `waveBlocks`, `liveRooms`, `liveTeams`, profile music, their
+   notification devices, and their entries in the Realtime Database.
+4. Keep `giftTransactions`, `coinPurchases`, `creatorEarnings`, `creatorPayouts`, the revenue ledger and safety records.
+5. Delete the sign-in: Firebase console → Authentication. Last, because it can't be undone.
+6. Mark the request as resolved.
 
 ### Other things Google asks for
 
-- **Missing in LEGENDS:** a privacy policy page; deleting one's account in the app and through a web page; published
-  terms (sign-up mentions community guidelines, but there is no page); published child safety standards with a contact.
 - **There already:** reporting content, users and lives; blocking; moderators; a "13 or older" box at sign-up.
 - **In the Play Console:** Data safety, content rating, target audience, a test account for the reviewers, store
   texts and pictures. A personal account made after 13 November 2023 first needs a closed test: 12 testers for 14 days.

@@ -41,6 +41,7 @@ export function render(root) {
     h('div.auth-brand', raw(Icons.logoArt ? Icons.logoArt(132) : Icons.logo(48)), h('h2', 'Claim your Legend name'), h('div.auth-tag', 'One last step before you enter.')),
     h('label.field', h('span', 'Display name'), name),
     h('label.field', h('span', 'Legend name'), uname, hint),
+    h('p.tiny.muted', { 'data-agree': '1' }, 'By claiming your name you confirm that you are 13 or older and agree to the ', h('a', { href: 'terms.html' }, 'Terms & community guidelines'), ' and the ', h('a', { href: 'privacy.html' }, 'Privacy Policy'), '.'),
     err, btn,
     h('button.btn.btn-ghost.btn-block', { type: 'button', style: { marginTop: '8px' }, onclick: () => logout() }, 'Sign out'))));
   return unsub;
