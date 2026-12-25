@@ -20,11 +20,13 @@ async function launch({ headless = true } = {}) {
   });
 }
 
-async function newUser(browser, { viewport = { width: 390, height: 844 }, name = 'u' } = {}) {
-  return prepare(await browser.newContext({ viewport, permissions: ['camera', 'microphone', 'clipboard-read', 'clipboard-write'] }), name);
+async function newUser(browser, { viewport = { width: 390, height: 844 }, name = 'u', giftingOpen = true } = {}) {
+  return prepare(await browser.newContext({ viewport, permissions: ['camera', 'microphone', 'clipboard-read', 'clipboard-write'] }), name, { giftingOpen });
 }
 /** Serves the Firebase SDK to a browser context and opens its first page. */
-async function prepare(ctx, name) {
+async function prepare(ctx, name, { giftingOpen = true } = {}) {
+  // Gifting is closed until it opens (shared/gift-catalog.js): the suites open it, so gifts stay tested.
+  if (giftingOpen) await ctx.addInitScript(() => { try { localStorage.setItem('legends.test.giftingOpen', '1'); } catch {} });
   await ctx.route('https://www.gstatic.com/firebasejs/12.18.0/**', route => {
     const file = path.join(FIREBASE_DIR, path.basename(new URL(route.request().url()).pathname));
     if (!fs.existsSync(file)) return route.fulfill({ status: 404, body: 'missing ' + file });
@@ -128,7 +130,12 @@ async function adminSet(docPath, data) {
 /** Writes these fields and leaves the rest of the document as it is. */
 async function adminPatch(docPath, data) {
   const mask = Object.keys(data).map(k => `updateMask.fieldPaths=${encodeURIComponent(k)}`).join('&');
-  const r = await fetch(`${FS}/${docPath}?${mask}`, { method: 'PATCH', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: toFs(data).mapValue.fields }) });
+  // A document held by a transaction answers 409 ABORTED: try again, as every Firestore client does.
+  let r;
+  for (let i = 0; i < 4; i++) {
+    r = await fetch(`${FS}/${docPath}?${mask}`, { method: 'PATCH', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: toFs(data).mapValue.fields }) });
+    if (r.status !== 409) break;
+  }
   if (!r.ok) throw new Error(await r.text());
 }
 async function adminGet(docPath) {

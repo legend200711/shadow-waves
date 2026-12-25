@@ -7,9 +7,14 @@
  * Android names the app that opened the page as the referrer of its first page. sessionStorage belongs to that
  * one window, so the same phone's browser never counts as the app.
  */
+import { GIFTING_OPEN } from '../../shared/gift-catalog.js';
+import { EMULATOR } from './config.js';
+
 const APP = 'android-app://online.waveshadownexussocial.legends', KEY = 'legends.androidApp';
 let inApp = document.referrer === APP || document.referrer.startsWith(`${APP}/`);
 try { if (inApp) sessionStorage.setItem(KEY, '1'); else inApp = sessionStorage.getItem(KEY) === '1'; } catch { /* this page only */ }
 
 export const inAndroidApp = () => inApp;
-export const canBuyCoins = () => !inApp;
+/** Gifts can be sent for coins (shared/gift-catalog.js). The local tests open it to check that gifts still work. */
+export const giftingOpen = () => GIFTING_OPEN || (EMULATOR && localStorage.getItem('legends.test.giftingOpen') === '1');
+export const canBuyCoins = () => giftingOpen() && !inApp;

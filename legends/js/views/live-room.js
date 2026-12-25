@@ -5,6 +5,7 @@
  * (viewers' once-a-day loyalty flame for the host, with 60 levels per creator).
  * Moderators (badges, warnings, mutes, removals, the Moderator Dashboard) are in ui/live-mod.js.
  */
+import { giftingOpen } from '../core/android-app.js';
 import { h, raw, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { navigate } from '../core/router.js';
@@ -658,7 +659,7 @@ export async function render(root, { params }) {
     if (!myInvite || myInvite.kind !== 'invite' || myInvite.status !== 'pending' || role !== 'viewer') return;
     inviteBanner = h('div.invite-banner', { 'data-stage-invite': '1' },
       h('div.row.gap', avatar({ displayName: room?.hostName, avatar: room?.hostAvatar }, 'md'),
-        h('div.grow', h('b', `${room?.hostName || 'The host'} invited you on stage`), h('div.small.muted', 'Your camera and microphone will go live.'), h('div.tiny.muted', { 'data-guest-split': '1' }, 'Gifts to your box: 80% you / 20% host / 0% LEGENDS (gifting coming soon)'))),
+        h('div.grow', h('b', `${room?.hostName || 'The host'} invited you on stage`), h('div.small.muted', 'Your camera and microphone will go live.'), h('div.tiny.muted', { 'data-guest-split': '1' }, `Gifts to your box: 80% you / 20% host / 0% LEGENDS${giftingOpen() ? '' : ' (gifting coming soon)'}`))),
       h('div.row.gap.end', { style: { marginTop: '10px' } },
         h('button.btn.btn-sm', { 'data-decline': '1', onclick: () => L.respondInvite(hostUid, me, 'declined').catch(e => toast(errMsg(e))) }, 'Decline'),
         h('button.btn.btn-sm.btn-primary', { 'data-accept': '1', onclick: () => L.respondInvite(hostUid, me, 'accepted').catch(e => toast(errMsg(e))) }, 'Join stage')));

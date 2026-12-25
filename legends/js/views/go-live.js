@@ -6,6 +6,7 @@ import { startRoom, goLiveRefusal } from '../services/live.js';
 import { ping } from '../services/presence.js';
 import { LIVE_CATEGORIES } from '../core/config.js';
 import { toast, errMsg } from '../ui/toast.js';
+import { giftingOpen } from '../core/android-app.js';
 import { toggle } from '../ui/components.js';
 import { replaySettings, saveReplaySettings } from '../services/replays.js';
 import { recordingSupported } from '../media/stage-recorder.js';
@@ -50,7 +51,7 @@ export async function render(root) {
     h('span.grow', h('span.small', { style: { fontWeight: 700, display: 'block' } }, 'Moderators'), h('span.tiny.muted', { style: { display: 'block' } }, 'Trusted people who help in every live of yours.')), raw(icon('back', 15, 'mod-chev')));
   // The revenue split, before anyone earns.
   const splitRow = h('button.ls-record.ls-mods.ls-split', { type: 'button', 'data-split-info': '1', onclick: openSplitSheet }, raw(icon('gift', 18)),
-    h('span.grow', h('span.small', { style: { fontWeight: 700, display: 'block' } }, 'Your gifts: 80% you / 20% LEGENDS'), h('span.tiny.muted', { style: { display: 'block' } }, 'Guest boxes: 80% guest / 20% you / 0% LEGENDS'), h('span.tiny.gifting-soon-tag', 'Gifting coming soon')), raw(icon('back', 15, 'mod-chev')));
+    h('span.grow', h('span.small', { style: { fontWeight: 700, display: 'block' } }, 'Your gifts: 80% you / 20% LEGENDS'), h('span.tiny.muted', { style: { display: 'block' } }, 'Guest boxes: 80% guest / 20% you / 0% LEGENDS'), giftingOpen() ? null : h('span.tiny.gifting-soon-tag', 'Gifting coming soon')), raw(icon('back', 15, 'mod-chev')));
   // A phone lying down has no room for that row: the same button, on one line at the top.
   const splitTop = h('button.pill.pill-dark.ls-split-top', { type: 'button', 'data-split-top': '1', onclick: openSplitSheet }, 'Gifts 80% you / 20% LEGENDS · Guest boxes 80% guest / 20% you');
   root.append(h('div.live-setup', video,

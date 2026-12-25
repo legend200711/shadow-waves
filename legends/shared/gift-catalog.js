@@ -14,4 +14,11 @@ export const GIFTS = [
   { id: 'grim_reaper',      name: 'Grim Reaper',      coins: 200, tier: 3, fx: 'shroud',    glyph: 'scythe' },
   { id: 'stay_legendary',   name: 'STAY LEGENDARY',   coins: 300, tier: 3, fx: 'legendary', glyph: 'crown' },
 ];
+/**
+ * Is gifting open? false: the app shows gifts and percentages as a preview ("coming soon") and sells no coins,
+ * and the Worker refuses gifts. Coins somebody has stay theirs, and TEST gifts (which move no coins) still work.
+ * To open gifting: set this to true, rebuild the Worker bundle and raise the version. The Gifts switch in the
+ * Admin Control Center can still pause gifting after that.
+ */
+export const GIFTING_OPEN = false;
 /* How a gift's coins are shared: shared/revenue.js. */

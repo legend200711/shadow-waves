@@ -6,11 +6,12 @@ import { panel, table, badge, userChip, load, dateTime, words, tabs, actionBtn, 
 import { ROLES, ROLE_PERMISSIONS, PERMISSIONS, OWNER_ONLY } from '../../../shared/admin-roles.js';
 import * as act from '../../ui/admin/actions.js';
 import { toast } from '../../ui/toast.js';
+import { GIFTING_OPEN } from '../../../shared/gift-catalog.js';
 
 const FEATURES = [
   ['live', 'Going live', 'Legends can start livestreams.'],
   ['battles', 'Battles', 'Hosts can start battles (scored by taps only).'],
-  ['gifts', 'Gifts', 'Viewers can send gifts.'],
+  ['gifts', 'Gifts', GIFTING_OPEN ? 'Viewers can send gifts.' : 'Gifting isn\'t open yet ("coming soon"), so gifts stay off even when this is on.'],
   ['dailyFlame', 'Daily Flame', 'The Daily Flame streaks and rewards.'],
   ['uploads', 'Posting & uploads', 'Legends can create new posts (photos, videos and text). Live replays and clips are not affected.'],
   ['registrations', 'New sign-ups', 'New accounts can claim a Legend name.'],

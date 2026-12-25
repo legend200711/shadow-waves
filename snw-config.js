@@ -26,7 +26,7 @@
 // ── Application version ────────────────────────────────────────────────────────
 // sw.js CACHE_VERSION must be 'snw-v' + this version (legends/tools/version.mjs sets and checks
 // both). A new version makes installed devices refresh their cached files.
-export const SHADOW_WAVE_VERSION = '2026.12.25-gifting-soon';
+export const SHADOW_WAVE_VERSION = '2026.12.25-gifting-off';
 
 // ── Cloudflare Worker URL ──────────────────────────────────────────────────────
 // Wave-only worker (shadow-nexus-wave). DO NOT use yellow-term-11e6 (Social worker).

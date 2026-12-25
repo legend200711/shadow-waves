@@ -1,6 +1,6 @@
 // GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/worker/media-api.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/shared/live-mod.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
 // For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild with `npm run build:worker`.
-// esbuild 0.28.2 · sources sha256 311cdeacedc33c9c251da349935a87ea95e2897385f5ffb49ccc85f36633ea4d
+// esbuild 0.28.2 · sources sha256 645d6e57d5b8c92376eb676bf89ad00be4cb83b5a19ed9c7b9f0cf47fb0c2cf2
 
 // legends/shared/gift-catalog.js
 var GIFTS = [
@@ -11,6 +11,7 @@ var GIFTS = [
   { id: "grim_reaper", name: "Grim Reaper", coins: 200, tier: 3, fx: "shroud", glyph: "scythe" },
   { id: "stay_legendary", name: "STAY LEGENDARY", coins: 300, tier: 3, fx: "legendary", glyph: "crown" }
 ];
+var GIFTING_OPEN = false;
 
 // legends/shared/revenue.js
 var UNIT = 100;
@@ -4359,6 +4360,7 @@ async function handleGift(request, env, c) {
     if (isBlocked(D.room, uid)) return fail2(403, "blocked");
     const test = await testCoinsActive(env, c, root, transaction, bearer, uid, D);
     if (wantTest && !test) return fail2(403, "test_coins_unavailable");
+    if (!test && !GIFTING_OPEN && env.GIFTING_OPEN_FOR_TESTS !== "1") return fail2(403, "gifting_disabled");
     const balance = typeof D.wallet?.shadowCoins === "number" ? D.wallet.shadowCoins : 0;
     if (!test && balance < price) return fail2(402, "insufficient_coins", { balance, price });
     let side = null;

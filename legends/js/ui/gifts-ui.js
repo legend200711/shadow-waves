@@ -1,5 +1,5 @@
 /** gifts-ui.js — gift panel, original neon gift art, and gift animations. */
-import { canBuyCoins } from '../core/android-app.js';
+import { canBuyCoins, giftingOpen } from '../core/android-app.js';
 import { h, raw, mount } from '../core/dom.js';
 import { icon } from './icons.js';
 import { openSheet } from './sheet.js';
@@ -112,7 +112,7 @@ export async function openGiftPanel(target, context, { onSent, people = null, co
     foot.textContent = testCoins
       ? (context.type === 'battle' ? 'TEST gift: it shows in the live like any gift. It doesn\'t change the battle score (only taps do). The creator receives no coins.' : 'TEST gift: it shows in the live like any gift. The creator receives no coins.')
       : (context.type === 'battle' ? `${shares()} Gifts don\'t change the battle score: only taps do.` : shares());
-    const short = g => testKnown && !testCoins && balance != null && balance < g.coins;
+    const short = g => giftingOpen() && testKnown && !testCoins && balance != null && balance < g.coins;
     const cats = getGiftCategories().filter(c => catalog.some(g => g.category === c.id));
     if (cat && !cats.some(c => c.id === cat)) cat = '';
     catRow.classList.toggle('hidden', !cats.length);
@@ -121,12 +121,13 @@ export async function openGiftPanel(target, context, { onSent, people = null, co
     mount(grid, ...catalog.filter(g => !cat || g.category === cat).map(g => h(`button.gift-item${selected?.id === g.id ? '.selected' : ''}${short(g) ? '.unaffordable' : ''}`,
       { 'data-gift': g.id, onclick: () => { selected = g; paint(); } },
       giftArt(g), h('span.g-name', g.name), h('span.coin.g-cost', raw(icon('coin', 12)), g.coins))));
-    sendBtn.disabled = !selected || sending || !testKnown;
-    sendBtn.textContent = sending ? 'Sending…' : selected ? `Send ${selected.name} · ${testCoins ? 'TEST' : selected.coins}` : 'Select a gift';
+    const closed = !giftingOpen() && !testCoins; // TEST gifts move no coins, so they can be tried before gifting opens
+    sendBtn.disabled = closed || !selected || sending || !testKnown;
+    sendBtn.textContent = closed ? 'Gifting coming soon' : sending ? 'Sending…' : selected ? `Send ${selected.name} · ${testCoins ? 'TEST' : selected.coins}` : 'Select a gift';
   }
   paint();
   sendBtn.addEventListener('click', async () => {
-    if (!selected || !testKnown) return;
+    if (!selected || !testKnown || (!giftingOpen() && !testCoins)) return;
     if (!testCoins && balance != null && balance < selected.coins) { status.textContent = canBuyCoins() ? 'Not enough Shadow Coins — get more to send this gift.' : 'Not enough Shadow Coins for this gift.'; return; }
     if (contextFor) context = contextFor(target.uid);
     const key = `${selected.id}|${target.uid}|${testCoins}`;
@@ -157,7 +158,6 @@ export function buyCoinsSheet() {
   paint();
   const note = h('div.error-text');
   openSheet({ title: 'Get Shadow Coins', content: [
-    giftingSoon(),
     h('p.muted.small', '100 Shadow Coins = $1.00. Payments are processed by PayPal and coins are credited only after the payment is verified on the server.'),
     list, h('div', { style: { height: '14px' } }), note,
     h('button.btn.btn-gold.btn-block', { onclick: async e => {

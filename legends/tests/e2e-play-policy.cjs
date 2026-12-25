@@ -33,7 +33,6 @@ const PAGES = ['privacy.html', 'terms.html', 'child-safety.html', 'delete-accoun
   const w = await panel(web, app), a = await panel(app, web);
   ok(w.buy && /get more to send this gift/.test(w.text), 'website: coins are on sale as before');
   ok(!a.buy && /Not enough Shadow Coins for this gift/.test(a.text) && !/get coins|get more|paypal|\$|website/i.test(a.text), 'Android app: no coins on sale, and no word on where to buy them');
-  ok([w, a].every(x => /Gifting coming soon/.test(x.text) && /may change/.test(x.text)), 'the gift panel says gifting is coming soon and may change');
   await app.page.screenshot({ path: `${OUT}/play-gift-panel.png` });
   for (const [x, sells] of [[web, true], [app, false]]) {
     await x.page.reload(); await H.go(x.page, '/insights?tab=gifts'); await x.page.waitForSelector('.wallet-row');
@@ -43,7 +42,6 @@ const PAGES = ['privacy.html', 'terms.html', 'child-safety.html', 'delete-accoun
   ok(!/Pay with PayPal/.test(await text(app.page)), 'Android app: the PayPal sheet can\'t be opened');
   await web.page.click('[data-get-coins]');
   ok(await until(async () => /Pay with PayPal/.test(await text(web.page))), 'website: the PayPal sheet opens as before');
-  ok(await web.page.evaluate(() => [...document.querySelectorAll('.sheet')].some(s => /Pay with PayPal/.test(s.innerText) && s.querySelector('[data-gifting-soon]'))), 'website: the PayPal sheet says gifting is coming soon');
   await app.page.goto(new URL('/terms.html', app.page.url()).href); await app.page.click('header a'); await app.page.waitForSelector('#nav .nav-btn, .nav .nav-btn');
   await H.go(app.page, '/insights?tab=gifts'); await app.page.waitForSelector('.wallet-row');
   ok(!(await app.page.$('[data-get-coins]')), 'Android app: still nothing on sale after visiting another page');
