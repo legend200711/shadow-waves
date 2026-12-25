@@ -80,6 +80,7 @@ const PAGES = ['privacy.html', 'terms.html', 'child-safety.html', 'delete-accoun
   await web.page.fill('#delWord', 'DELETE'); await web.page.click('[data-delete-send]');
   ok(await until(() => web.page.$('[data-delete-done]')), '… and the database takes it');
 
+  ok(await P.evaluate(async () => (await import('/legends/js/services/reports.js')).REPORT_REASONS.includes('Child sexual exploitation')) && /Child sexual exploitation/.test(fs.readFileSync(path.join(ROOT, 'child-safety.html'), 'utf8')), 'the Report menu has the reason the child safety page names');
   // The Control Center.
   const own = await H.newUser(browser, { name: 'owner', viewport: { width: 1280, height: 900 } });
   await H.registerWithUid(own.page, 'roEBXk6T5UYYo3P97Qy48Hg1LEC3', { name: 'Olga Owner', username: 'olgaowner', email: 'olga@test.dev' });
