@@ -107,6 +107,6 @@ pages promise deletion within 30 days, and it is done by hand** (Firebase consol
 
 ### Other things Google asks for
 
-- **There already:** reporting content, users and lives; blocking; moderators; a "13 or older" box at sign-up.
+- **There already:** reporting content, users and lives; blocking; moderators; an "18 or older" box at sign-up.
 - **In the Play Console:** Data safety, content rating, target audience, a test account for the reviewers, store
   texts and pictures. A personal account made after 13 November 2023 first needs a closed test: 12 testers for 14 days.

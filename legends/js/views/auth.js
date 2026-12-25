@@ -71,7 +71,7 @@ export function render(root, { params }) {
     } },
       field('Display name', name), field('Legend name', h('div.input-wrap', uname), unameHint),
       field('Email', email), field('Password', pw, h('div.hint', 'At least 8 characters with a letter and a number.')),
-      h('label.row.gap.small', { style: { margin: '4px 0 12px' } }, terms, h('span.muted', 'I am 13 or older and I agree to the ', h('a', { href: 'terms.html' }, 'Terms & community guidelines'), '. I have read the ', h('a', { href: 'privacy.html' }, 'Privacy Policy'), '.')),
+      h('label.row.gap.small', { style: { margin: '4px 0 12px' } }, terms, h('span.muted', 'I am 18 or older and I agree to the ', h('a', { href: 'terms.html' }, 'Terms & community guidelines'), '. I have read the ', h('a', { href: 'privacy.html' }, 'Privacy Policy'), '.')),
       err, btn,
       h('div.row.center', { style: { marginTop: '12px' } }, h('a.small', { href: '#/auth/login' }, 'Already a Legend? Sign in')));
   } else {

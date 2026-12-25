@@ -56,12 +56,12 @@ YOU'RE IN CONTROL
 • Block and report people, posts, comments, messages and lives
 • Ask for your account to be deleted at any time in Settings
 
-You must be 13 or older to use LEGENDS. Sexual content, harassment, hate and anything that harms children are not allowed. Read our Terms & community guidelines and Child safety standards in the app.
+You must be 18 or older to use LEGENDS. Sexual content, harassment, hate and anything that harms children are not allowed. Read our Terms & community guidelines and Child safety standards in the app.
 
 Stay legendary.
 ```
 
-**Category:** Social. **Contains ads:** No. **In-app purchases:** No (the app sells nothing).
+**Category:** Social. **Target age:** 18 and over only. **Contains ads:** No. **In-app purchases:** No (the app sells nothing).
 **Privacy policy:** `https://waveshadownexussocial.online/privacy.html`
 
 ## 2. Data safety
