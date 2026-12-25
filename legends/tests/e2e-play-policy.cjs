@@ -51,6 +51,7 @@ const PAGES = ['privacy.html', 'terms.html', 'child-safety.html', 'delete-accoun
   for (const f of PAGES) {
     const r = await P.goto(`${base}/${f}`);
     const s = await P.evaluate(() => ({ h1: document.querySelector('h1')?.innerText, wide: document.documentElement.scrollWidth > innerWidth, links: [...document.querySelectorAll('a[href]')].map(a => a.getAttribute('href')) }));
+    ok(!/\[[A-Z][A-Z ]+\]/.test(await text(P)) && !/\b13\b/.test(await text(P)), `${f}: no blanks, and no other age than 18`);
     const dead = s.links.filter(l => !/^(mailto:|\.\/)/.test(l) && !fs.existsSync(path.join(ROOT, l)));
     ok(r.ok() && s.h1 && !s.wide && !dead.length, `${f}: opens signed out, fits a small phone, its links work${dead.length ? ` (${dead})` : ''}`);
   }
@@ -59,6 +60,7 @@ const PAGES = ['privacy.html', 'terms.html', 'child-safety.html', 'delete-accoun
   for (const mode of ['login', 'register']) {
     await P.goto(H.appUrl(`/auth/${mode}`)); await P.waitForSelector('.auth-card'); await wait(500);
     const l = await P.$$eval('.auth-card a', x => x.map(y => y.getAttribute('href')));
+    if (mode === 'register') ok(/I am 18 or older/.test(await text(P)), 'sign-up is for 18 or older');
     ok(['privacy.html', 'terms.html'].every(f => l.includes(f)), `${mode === 'login' ? 'sign-in' : 'sign-up'} links to the Terms and the Privacy Policy`);
   }
   await P.screenshot({ path: `${OUT}/play-signup.png`, fullPage: true });
