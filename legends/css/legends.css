@@ -281,6 +281,8 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 .notice { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: rgba(255, 200, 97, .08); border: 1px solid rgba(255, 200, 97, .3); color: #ffe2a8; font-size: 13px; }
 .notice.info { background: rgba(79, 180, 255, .08); border-color: rgba(79, 180, 255, .3); color: #cfe9ff; }
+.gifting-soon { margin-bottom: 14px; }
+.gifting-soon-tag { display: block; color: #7fe3ff; font-weight: 700; }
 .notice.error { background: rgba(255, 79, 110, .08); border-color: rgba(255, 79, 110, .35); color: #ffc2cf; }
 
 /* ── Toasts ── */

@@ -4,6 +4,7 @@ import { h, raw, mount } from '../core/dom.js';
 import { icon } from './icons.js';
 import { openSheet } from './sheet.js';
 import { toast, errMsg } from './toast.js';
+import { giftingSoon } from './components.js';
 import { getCatalog, loadCatalog, watchWallet, sendGift, giftById, startCoinPurchase, getGiftCategories } from '../services/gifts.js';
 import * as G from '../services/gifts.js';
 import { store } from '../core/store.js';
@@ -74,7 +75,7 @@ export async function openGiftPanel(target, context, { onSent, people = null, co
   let retry = null; // a gift that may have arrived although no answer came back: { key, id }
   let unsub = null, unsubTest = null, catalog = getCatalog();
   const s = openSheet({ title: `Gift ${target.name}`, onClose: () => { unsub?.(); unsubTest?.(); }, content: [
-    h('div.wallet-row', h('div', balLabel, balEl), getCoins),
+    giftingSoon(), h('div.wallet-row', h('div', balLabel, balEl), getCoins),
     toRow, testNote, catRow, grid, h('div', { style: { height: '14px' } }), status, sendBtn, foot,
   ] });
   unsub = watchWallet(me.uid, b => { balance = b; paint(); });
@@ -156,6 +157,7 @@ export function buyCoinsSheet() {
   paint();
   const note = h('div.error-text');
   openSheet({ title: 'Get Shadow Coins', content: [
+    giftingSoon(),
     h('p.muted.small', '100 Shadow Coins = $1.00. Payments are processed by PayPal and coins are credited only after the payment is verified on the server.'),
     list, h('div', { style: { height: '14px' } }), note,
     h('button.btn.btn-gold.btn-block', { onclick: async e => {

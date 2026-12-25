@@ -35,6 +35,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   ok(/80% you \/ 20% LEGENDS/.test(row) && /80% guest \/ 20% you \/ 0% LEGENDS/.test(row), 'Go Live shows both splits before the live starts');
   await wait(700); await shot(host.page, 'revenue-golive');
   await host.page.click('[data-split-info]'); await host.page.waitForSelector('.sheet [data-split-card]');
+  ok(/Gifting coming soon/.test(row) && !!(await host.page.$('.sheet [data-gifting-soon]')), 'Go Live and the split sheet say gifting is coming soon');
+  await host.page.screenshot({ path: path.join(__dirname, 'output/gifting-soon-split.png') });
   await shot(host.page, 'revenue-split'); await host.page.click('.sheet-x'); await wait(400);
   await host.page.click('[data-start-live]');
   await host.page.waitForFunction(u => location.hash === `#/live/${u}`, host.uid, { timeout: 20000 });
