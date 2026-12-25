@@ -15,6 +15,7 @@ check 'package' "$(attr ' package')" "$app"
 check 'versionCode' "$(attr 'android:versionCode')" "$build"
 check 'versionName' "$(attr 'android:versionName')" "1.$build"
 check 'target Android API' "$(attr 'android:targetSdkVersion')" 36
+check 'oldest Android API' "$(attr 'android:minSdkVersion')" 24
 check 'debuggable' "$(attr 'android:debuggable')" ''
 check 'opens the website' "$(grep -A1 'trusted.DEFAULT_URL\|DEFAULT_URL' "$tmp/manifest.xml" | grep -oP 'https://[^"]+' | head -1 || true)" "$site/"
 

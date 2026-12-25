@@ -8,7 +8,7 @@ android {
   compileSdk 36
   defaultConfig {
     applicationId 'online.waveshadownexussocial.legends' // never change it: phones would see another app
-    minSdk 23
+    minSdk 24 // Google Play's automatic protection refuses less
     targetSdk 36
     versionCode((System.getenv('LEGENDS_BUILD') ?: '1') as int)
     versionName "1.${System.getenv('LEGENDS_BUILD') ?: '0'}"
