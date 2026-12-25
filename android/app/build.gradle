@@ -22,7 +22,17 @@ android {
       keyPassword System.getenv('LEGENDS_KEY_PASSWORD')
     }
   }
+  lint { textReport true; checkReleaseBuilds true; abortOnError true }
   buildTypes { release { if (keyFile) signingConfig signingConfigs.legends } }
 }
 
 dependencies { implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.6.2' }
+
+// Google's own bundletool, to look into the finished .aab: `gradlew bundletool -PbtArgs="validate --bundle=…"`
+configurations { bundletool }
+dependencies { bundletool 'com.android.tools.build:bundletool:1.18.1' }
+tasks.register('bundletool', JavaExec) {
+  classpath = configurations.bundletool
+  mainClass = 'com.android.tools.build.bundletool.BundleToolMain'
+  args((findProperty('btArgs') ?: 'version').toString().split(' '))
+}
