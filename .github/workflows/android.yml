@@ -1,6 +1,8 @@
 # LEGENDS for Android (LEGENDS_ANDROID.md). It never touches the website or the Worker.
 #   main        builds, signs and publishes LEGENDS.apk as a GitHub release, once the key is saved
 #   elsewhere   builds, and tries the app in an Android emulator; nothing is published
+#   everywhere  builds the signed LEGENDS.aab for Google Play and keeps it as an artifact of the run.
+#               It is never sent to Google Play: a person uploads it in the Play Console.
 name: Android app
 on:
   workflow_dispatch:
@@ -27,6 +29,42 @@ jobs:
           name: test-build
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 3
+
+  play:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - name: Signed bundle
+        id: aab
+        env:
+          KEY: ${{ secrets.LEGENDS_ANDROID_KEY }}
+          LEGENDS_BUILD: ${{ github.run_number }}
+        run: |
+          if [ -z "$KEY" ]; then echo "::error::No bundle: the LEGENDS_ANDROID_KEY secret is not saved."; exit 1; fi
+          KEY=$(printf %s "$KEY" | tr -d '[:space:]')
+          export LEGENDS_KEY_FILE="$RUNNER_TEMP/legends.p12" LEGENDS_KEY_PASSWORD="${KEY%%:*}"
+          trap 'rm -f "$LEGENDS_KEY_FILE"' EXIT
+          echo "::add-mask::$LEGENDS_KEY_PASSWORD"
+          printf %s "${KEY#*:}" | base64 -d > "$LEGENDS_KEY_FILE"
+          unset KEY
+          (cd android && sh ./gradlew --no-daemon lintRelease bundleRelease)
+          cp android/app/build/outputs/bundle/release/app-release.aab "LEGENDS-1.$LEGENDS_BUILD.aab"
+          echo "file=LEGENDS-1.$LEGENDS_BUILD.aab" >> "$GITHUB_OUTPUT"
+      - name: Check the bundle
+        env:
+          AAB: ${{ steps.aab.outputs.file }}
+          BUILD: ${{ github.run_number }}
+        run: bash android/check-aab.sh "$AAB" "$BUILD"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LEGENDS-google-play-1.${{ github.run_number }}
+          path: ${{ steps.aab.outputs.file }}
+          if-no-files-found: error
+          retention-days: 90
 
   try:
     if: github.ref != 'refs/heads/main'
