@@ -190,8 +190,11 @@ const shot = (page, name) => page.screenshot({ path: `${OUT}/${name}.png` }).cat
   await v1.page.keyboard.press('Enter');
   ok(await until(() => host.page.evaluate(() => document.querySelector('.room-chat').innerText.includes('Still chatting'))), 'regular chat still works');
   const flamesBefore = (await H.adminGet(`liveRooms/${host.uid}`)).flames || 0;
-  for (let i = 0; i < 3; i++) await v1.page.click('.stage .tile-live', { position: { x: 60, y: 90 } });
-  ok(await until(async () => ((await H.adminGet(`liveRooms/${host.uid}`)).flames || 0) >= flamesBefore + 3), 'tap flames still count');
+  const tapScreen = () => v1.page.click('.stage .tile-live', { position: { x: 60, y: 90 } });
+  await tapScreen(); // still in the chat box: this one only puts the keyboard away
+  ok(await v1.page.evaluate(() => document.activeElement.id !== 'liveChatInput'), 'the first tap after typing puts the keyboard away');
+  for (let i = 0; i < 3; i++) await tapScreen();
+  ok(await until(async () => ((await H.adminGet(`liveRooms/${host.uid}`)).flames || 0) === flamesBefore + 3), 'tap flames still count');
   await v1.page.click('[data-live-gift]');
   ok(await until(() => v1.page.$('.gift-grid, [data-gift]')), 'gift panel still opens');
   await v1.page.keyboard.press('Escape');
