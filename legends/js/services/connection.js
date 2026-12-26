@@ -8,6 +8,7 @@
  */
 import { rtdb } from '../core/firebase.js';
 import { dbRef, onValue } from '../core/fb.js';
+import { startClock } from '../core/clock.js';
 
 const state = { online: navigator.onLine !== false, realtime: null, ever: false, changedAt: Date.now() };
 const subs = new Set();
@@ -27,6 +28,7 @@ function emit() {
 /** Watch the realtime connection while a Legend is signed in (app.js turns it on and off). */
 export function watchRealtime(on) {
   if (on && !unwatch) {
+    startClock(); // the same connection tells how far this phone's clock is off
     unwatch = onValue(dbRef(rtdb, '.info/connected'), s => {
       const up = s.val() === true;
       if (up) state.ever = true;

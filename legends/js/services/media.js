@@ -185,6 +185,7 @@ export class LiveStage {
     }));
     this._unsubs.push(onChildAdded(dbRef(rtdb, `${base}/signals/${me}`), s => {
       const m = s.val(); dbRemove(s.ref).catch(() => {});
+      if (m) m.got = Date.now(); // by this phone's clock: the sender's own (m.t) can be minutes off
       this.enqueue(m);
     }, e => console.warn('[mesh] inbox', e.message)));
     this.onState('connected');
@@ -283,7 +284,7 @@ export class LiveStage {
   replayEarly() {
     const now = Date.now(), early = this.early; this.early = [];
     const done = [];
-    for (const m of early) if (now - (m.t || 0) < 30000) done.push(this.enqueue(m));
+    for (const m of early) if (now - m.got < 30000) done.push(this.enqueue(m));
     Promise.all(done).then(() => {
       if (this.active && this.early.length && !this._earlyTimer) {
         this._earlyTimer = setTimeout(() => { this._earlyTimer = null; if (this.active) this.reconcile(); }, 2000);

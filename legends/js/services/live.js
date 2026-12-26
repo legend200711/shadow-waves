@@ -19,7 +19,7 @@ import { notify } from './notifications.js';
 import { watchIndexed, desc } from '../core/index-fallback.js';
 import { restrictionOf } from '../../shared/admin-roles.js';
 import { featureOn } from './platform.js';
-import { serverNow } from '../core/clock.js';
+import { serverNow, clockSettled, onClock } from '../core/clock.js';
 import { savedBadges } from './live-mod.js';
 import { mutedUntil } from '../../shared/live-mod.js';
 
@@ -103,13 +103,17 @@ export const liveMode = r => r?.battleId ? 'battle' : (Object.keys(r?.seats || {
  * heartbeat, if the page couldn't even say it was leaving).
  */
 export const AWAY_GRACE_MS = 45000;
-export const isStale = r => r.engine === 'livekit' && (
-  (r.heartbeatAt && Date.now() - r.heartbeatAt > 180000) || (r.awayAt > 0 && serverNow() - r.awayAt > AWAY_GRACE_MS));
+/* Always the server's time, on both sides: a phone whose own clock is minutes off must not see a running
+   live as ended, nor make its own live look that way to everyone else. */
+const quiet = r => r.engine === 'livekit' && (
+  (r.heartbeatAt > 0 && serverNow() - r.heartbeatAt > 180000) || (r.awayAt > 0 && serverNow() - r.awayAt > AWAY_GRACE_MS));
+/** Whether the host is gone. Never said before the server's time is known. */
+export const isStale = r => clockSettled() && quiet(r);
 /** The host's page is closing or reloading (best effort: the page may be gone before it's sent). */
 export const markAway = hostUid => updateDoc(roomRef(hostUid), { awayAt: serverNow() }).catch(() => {});
 /** The host is back on their live (after a reload): it carries on as if nothing happened. */
-export const markBack = hostUid => updateDoc(roomRef(hostUid), { awayAt: 0, heartbeatAt: Date.now() }).catch(() => {});
-export const heartbeat = hostUid => updateDoc(roomRef(hostUid), { heartbeatAt: Date.now() }).catch(() => {});
+export const markBack = hostUid => updateDoc(roomRef(hostUid), { awayAt: 0, heartbeatAt: serverNow() }).catch(() => {});
+export const heartbeat = hostUid => updateDoc(roomRef(hostUid), { heartbeatAt: serverNow() }).catch(() => {});
 /** The host picks the layout of battles with another live (everyone on this live sees it). */
 export const setBattleLayout = (hostUid, key) => updateDoc(roomRef(hostUid), { battleLayout: String(key).slice(0, 20) });
 export const setGuestLayout = (hostUid, key) => updateDoc(roomRef(hostUid), { guestLayout: String(key).slice(0, 20) });
@@ -120,9 +124,13 @@ export const roomHref = r => r.engine === 'livekit' ? `#/live/${r.hostId}` : `li
 
 export function watchLiveRooms(cb, max = 60) {
   const live = [collection(db, COL.liveRooms), where('status', '==', 'live')];
-  return watchIndexed('Live feed', query(...live, orderBy('viewers', 'desc'), limit(max)), query(...live, limit(max * 3)), desc('viewers', { missingFirst: false }),
-    docs => cb(docs.slice(0, max).map(d => normalizeRoom(d.id, d.data())).filter(r => !store.get().blocked.has(r.hostId) && !isStale(r))),
-    e => { console.error('[live] rooms', e); cb([], e); });
+  let last = null;
+  const give = () => cb(last.filter(r => !store.get().blocked.has(r.hostId) && !quiet(r)));
+  const stop = watchIndexed('Live feed', query(...live, orderBy('viewers', 'desc'), limit(max)), query(...live, limit(max * 3)), desc('viewers', { missingFirst: false }),
+    docs => { last = docs.slice(0, max).map(d => normalizeRoom(d.id, d.data())); give(); },
+    e => { console.error('[live] rooms', e); last = null; cb([], e); });
+  const cancel = onClock(() => { if (last) give(); }); // sorted out again once the server's time is known
+  return () => { cancel(); stop(); };
 }
 export function watchRoom(hostUid, cb) {
   return onSnapshot(roomRef(hostUid), s => cb(s.exists() ? normalizeRoom(s.id, s.data()) : null),
@@ -151,7 +159,7 @@ export async function startRoom({ title, category, recordReplay = false }) {
     hostId: user.uid, hostName: profile.displayName, hostAvatar: profile.avatar || '', hostUsername: profile.username || '',
     title: t, titleLower: t.toLowerCase(), category: category || 'Just Chatting',
     engine: 'livekit', roomName: roomNameFor(user.uid),
-    status: 'live', isLive: true, viewers: 0, flames: 0, likes: 0, heartbeatAt: Date.now(),
+    status: 'live', isLive: true, viewers: 0, flames: 0, likes: 0, heartbeatAt: serverNow(),
     seats: {}, mutedUids: [], mutes: {}, removed: {}, pinned: null, mods, battleId: null, battleKind: null, link: null, layout: 'auto', spotlight: null, recordReplay: !!recordReplay, recording: null, awayAt: 0,
     startedAt: serverTimestamp(), createdAt: serverTimestamp(),
   });
