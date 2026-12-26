@@ -11,6 +11,7 @@ import { icon } from '../ui/icons.js';
 import { navigate } from '../core/router.js';
 import { store } from '../core/store.js';
 import { APP } from '../core/config.js';
+import { keepAwake } from '../core/keep-awake.js';
 import * as L from '../services/live.js';
 // By name: an app that was open during the update still holds an older live.js without it, and then
 // reloads itself once (core/router.js) instead of missing this.
@@ -156,6 +157,9 @@ export async function render(root, { params }) {
     recorder?.sync(r);
   });
   cleanups.push(stopRoom);
+  // The screen stays on while the live does, for the host, the co-hosts and whoever watches.
+  const letSleep = keepAwake();
+  cleanups.push(letSleep);
 
   /* ── "X is live", to everyone who follows me ── a moment after the start, so nobody is called to a live
      that was ended at once. The Worker keeps who has heard it: a reload carries on where it was. */
@@ -1315,7 +1319,7 @@ export async function render(root, { params }) {
 
   /* ── End / leave ── */
   function showEnded(r) {
-    if (ended) return; ended = true; wrap.dataset.myRole = '';
+    if (ended) return; ended = true; wrap.dataset.myRole = ''; letSleep();
     mod.clear();
     recorder?.close({ sheet: true });
     stage?.disconnect(); battleCtl?.destroy();
