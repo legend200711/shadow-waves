@@ -32,8 +32,8 @@
  *
  * Required Worker secrets: LIVEKIT_API_KEY, LIVEKIT_API_SECRET (+ LIVEKIT_URL var),
  * WAVE_SA_CLIENT_EMAIL, WAVE_SA_PRIVATE_KEY (gifts). R2 binding BUCKET (uploads).
- * Optional: TURN_KEY_ID, TURN_KEY_API_TOKEN (Cloudflare TURN relay for live video); REALTIME_APP_ID,
- * REALTIME_APP_SECRET (live video through Cloudflare, rtc-api.js). See LEGENDS_PLAN.md.
+ * Optional: TURN_KEY_ID, TURN_KEY_API_TOKEN (Cloudflare TURN relay for live video); REALTIME_APP_SECRET
+ * (live video through Cloudflare; its App ID is in rtc-api.js, REALTIME_APP_ID replaces it). See LEGENDS_PLAN.md.
  *
  * Local testing only: LEGENDS_EMULATOR="1" + FIRESTORE_EMULATOR_HOST makes the module
  * talk to the Firestore emulator and accept the Auth emulator's unsigned tokens.

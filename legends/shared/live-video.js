@@ -1,7 +1,7 @@
 /**
  * live-video.js — live video through Cloudflare Realtime (the "SFU"): what the app and the Worker agree on.
  *
- * Off by default. It needs BOTH the Worker's secrets REALTIME_APP_ID + REALTIME_APP_SECRET and the switch
+ * Off by default. It needs BOTH the Worker's secret REALTIME_APP_SECRET and the switch
  * siteSettings/liveVideo (Admin Control Center → Settings → Application). Otherwise lives stay phone to phone.
  */
 export const VIDEO_MODES = ['off', 'test', 'on'];

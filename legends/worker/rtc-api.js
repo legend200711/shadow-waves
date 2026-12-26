@@ -24,7 +24,24 @@ const UID = /^[A-Za-z0-9_-]{1,128}$/, SESSION = /^[A-Za-z0-9_-]{8,128}$/, MID = 
 const MAX_SDP = 60000, KEEP = 12;
 const TRACK = { audio: 'mic', video: 'camera' };
 
-export const cloudVideoReady = env => !!(env.REALTIME_APP_ID && env.REALTIME_APP_SECRET);
+/** The app "Legends" in the owner's Cloudflare account. Not a secret: it does nothing without REALTIME_APP_SECRET. */
+const APP_ID = '99bdd5f760bb68ebaebd266ce5876da5';
+/** A REALTIME_APP_ID on the Worker goes first, when it looks like one. */
+export function realtimeApp(env) {
+  const own = String(env.REALTIME_APP_ID || '').trim();
+  return emulated(env) && own ? own : /^[0-9a-f]{32}$/i.test(own) ? own : APP_ID;
+}
+const secretOf = env => String(env.REALTIME_APP_SECRET || '').trim();
+export const cloudVideoReady = env => !!secretOf(env);
+
+/** For the health page: opens an empty connection at Cloudflare (free, it sends nothing) to see that the secret works. */
+export async function cloudVideoCheck(env) {
+  if (!cloudVideoReady(env)) return 'REALTIME_APP_SECRET not found';
+  try { await newSession(env); return 'secret works'; }
+  catch (e) {
+    throw new Error([401, 403, 404].includes(e.cloudflare) ? `Cloudflare doesn't accept the secret (${e.cloudflare})` : `Cloudflare's video service didn't answer${e.cloudflare ? ` (${e.cloudflare})` : ''}`);
+  }
+}
 
 const refuse = (status, code) => Object.assign(new Error(code), { refusal: status });
 
@@ -66,8 +83,8 @@ export async function handleRtc(request, env, c, H) {
 const emulated = env => env.LEGENDS_EMULATOR === '1' && !!env.FIRESTORE_EMULATOR_HOST;
 async function call(env, method, path, body) {
   const base = emulated(env) && env.REALTIME_API_BASE ? env.REALTIME_API_BASE : API;
-  const r = await fetch(`${base}/apps/${encodeURIComponent(env.REALTIME_APP_ID)}${path}`, {
-    method, headers: { Authorization: `Bearer ${env.REALTIME_APP_SECRET}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+  const r = await fetch(`${base}/apps/${encodeURIComponent(realtimeApp(env))}${path}`, {
+    method, headers: { Authorization: `Bearer ${secretOf(env)}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(10000),
   });
   const d = await r.json().catch(() => ({}));
@@ -76,7 +93,7 @@ async function call(env, method, path, body) {
   if (!r.ok || bad) {
     console.warn('[rtc]', method, path.replace(/[A-Za-z0-9_-]{20,}/g, '…'), r.status, bad || '');
     // The camera isn't there (yet): the phone asks again. Everything else is Cloudflare's side.
-    throw refuse(waiting ? 409 : 502, waiting ? 'not_ready' : 'video_service');
+    throw Object.assign(refuse(waiting ? 409 : 502, waiting ? 'not_ready' : 'video_service'), { cloudflare: r.status });
   }
   return d;
 }
@@ -89,7 +106,7 @@ const sdpOf = v => { if (typeof v !== 'string' || !v.startsWith('v=0') || v.leng
 
 /** Only who opened a connection may complete it: the key is made from both, with the App Secret. */
 async function keyFor(env, session, uid) {
-  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.REALTIME_APP_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(secretOf(env)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const sig = await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(`legends-watch|${session}|${uid}`));
   return [...new Uint8Array(sig)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
