@@ -14,16 +14,21 @@
 import { rtdb } from './firebase.js';
 import { dbRef, onValue } from './fb.js';
 
-let offset = 0, known = false, started = false;
+let offset = 0, known = false, started = 0;
+const waiting = new Set();
+const GIVE_UP_MS = 8000; // no word from the server for this long: the phone's own clock has to do
 
 /** Starts following the server's clock (once; cheap, it rides the existing connection). */
 export function startClock() {
   if (started) return;
-  started = true;
+  started = performance.now() || 1;
   try {
     onValue(dbRef(rtdb, '.info/serverTimeOffset'), s => {
       const v = s.val();
-      if (typeof v === 'number' && Number.isFinite(v)) { offset = v; known = true; }
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        offset = v; known = true;
+        for (const fn of [...waiting]) { waiting.delete(fn); try { fn(); } catch (e) { console.error('[clock]', e); } }
+      }
     });
   } catch (e) { console.warn('[clock]', e?.message || e); }
 }
@@ -33,3 +38,14 @@ export const serverNow = () => Date.now() + offset;
 export const clockOffset = () => offset;
 /** Whether the server's clock has been heard from yet. */
 export const clockKnown = () => known;
+/** Whether serverNow() can be relied on to say that something is over: heard from the server, or given up on it. */
+export function clockSettled() {
+  startClock();
+  return known || performance.now() - started > GIVE_UP_MS;
+}
+/** Calls fn once, when the server's clock is heard from (never, if it already was). Returns a cancel. */
+export function onClock(fn) {
+  startClock();
+  if (!known) waiting.add(fn);
+  return () => waiting.delete(fn);
+}
