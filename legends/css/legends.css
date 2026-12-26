@@ -324,6 +324,14 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .feed-tabs button { border: 0; background: none; color: rgba(255, 255, 255, .65); font-weight: 800; font-size: 13px; padding: 7px 14px; border-radius: 99px; cursor: pointer; letter-spacing: .03em; }
 .feed-tabs button.active { color: #fff; background: rgba(46, 125, 255, .35); box-shadow: inset 0 0 0 1px rgba(127, 227, 255, .4); }
 @media (min-width: 960px) { .feed-tabs { left: calc(50% + 46px); } }
+.feed-tabs button { white-space: nowrap; }
+/* Home on phones and tablets: the top bar is full (logo, search, messages, notifications), so the tabs get
+   their own row under it, at the left so the sound button stays free. An announcement goes below them. */
+@media (max-width: 959px) {
+  .feed-tabs:not(.scroll) { top: calc(var(--safe-t) + var(--top-h) + 3px); left: 12px; transform: none; }
+  .app[data-immersive="1"]:has(.feed-tabs:not(.scroll)) .ann-bar { top: calc(var(--safe-t) + var(--top-h) + 44px); }
+}
+@media (max-width: 340px) { .feed-tabs:not(.scroll) { gap: 0; left: 8px; } .feed-tabs:not(.scroll) button { padding: 7px 9px; font-size: 12px; } }
 .feed {
   height: calc(100dvh - var(--nav-h) - var(--safe-b)); overflow-y: scroll; scroll-snap-type: y mandatory; scrollbar-width: none; overscroll-behavior: contain;
 }
@@ -1493,8 +1501,8 @@ img.gift-art, video.gift-art { object-fit: contain; display: block; user-select:
 /* Phones: the shield alone (the button keeps its label for screen readers) */
 @media (max-width: 429px) { .admin-btn { width: 34px; padding: 0; justify-content: center; } .admin-btn span { display: none; } }
 @media (max-width: 359px) { .topbar:has(.admin-btn) { gap: 4px; } .admin-btn { width: 32px; } }
-/* The home feed's tabs sit over the middle of the top bar below ~820px (as they do over search):
-   there the Admin button shows on every other page, and from wider screens on the feed too. */
+/* The home feed's top bar stays light on small screens: there the Admin button shows on every other page,
+   and from 820 px on the feed too. */
 @media (max-width: 819px) { .app[data-immersive="1"] .admin-btn { display: none; } }
 /* Platform announcements */
 .ann-bar { display: grid; gap: 8px; padding: 10px 12px 0; }
