@@ -4,6 +4,7 @@
  * screen (prime), video data when it's next (preload) or on screen (activate). How far ahead
  * depends on the performance mode (core/adaptive.js).
  */
+import { giftingOpen } from '../core/android-app.js';
 import { h, raw, safeUrl } from '../core/dom.js';
 import { icon } from './icons.js';
 import { avatar } from './components.js';
@@ -144,7 +145,7 @@ export function createReel(post, { onDeleted } = {}) {
     flame,
     h('button.rail-btn', { 'aria-label': 'Comments', 'data-comments': post.id, onclick: e => { e.stopPropagation(); openComments(post, n => { commentCount.textContent = fmtNum(n); }); } },
       h('span.rail-ico', raw(icon('comment', 26))), commentCount),
-    post.creatorId !== me ? h('button.rail-btn', { 'aria-label': 'Send gift', 'data-gift-post': post.id, onclick: e => { e.stopPropagation(); openGiftPanel({ uid: post.creatorId, name: post.creatorName }, { type: 'post', id: post.id }); } },
+    post.creatorId !== me && giftingOpen() ? h('button.rail-btn', { 'aria-label': 'Send gift', 'data-gift-post': post.id, onclick: e => { e.stopPropagation(); openGiftPanel({ uid: post.creatorId, name: post.creatorName }, { type: 'post', id: post.id }); } },
       h('span.rail-ico', raw(icon('gift', 26))), post.giftCoins ? fmtNum(post.giftCoins) : 'Gift') : null,
     h('button.rail-btn', { 'aria-label': 'Share', onclick: e => { e.stopPropagation(); sharePost(post); } },
       h('span.rail-ico', raw(icon('share', 24))), post.shares ? fmtNum(post.shares) : 'Share'),

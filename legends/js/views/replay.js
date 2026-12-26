@@ -3,6 +3,7 @@
  * cut from it, "Clip a moment", and the creator's controls (who can watch, viewer clips, delete).
  * Private and Legends-only replays play through short-lived signed links from the Worker.
  */
+import { giftingOpen } from '../core/android-app.js';
 import { h, raw, mount, safeUrl } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { navigate } from '../core/router.js';
@@ -121,7 +122,7 @@ export async function render(root, { params, query }) {
         flameButton(r),
         h('button.rail-btn', { 'aria-label': 'Comments', 'data-comments': r.id, onclick: () => openComments(r, n => { commentCount.textContent = fmtNum(n); }) },
           h('span.rail-ico', raw(icon('comment', 24))), commentCount),
-        !mine ? h('button.rail-btn', { 'aria-label': 'Send gift', 'data-gift-post': r.id, onclick: () => openGiftPanel({ uid: r.creatorId, name: r.creatorName }, { type: 'post', id: r.id }) },
+        !mine && giftingOpen() ? h('button.rail-btn', { 'aria-label': 'Send gift', 'data-gift-post': r.id, onclick: () => openGiftPanel({ uid: r.creatorId, name: r.creatorName }, { type: 'post', id: r.id }) },
           h('span.rail-ico', raw(icon('gift', 24))), r.giftCoins ? fmtNum(r.giftCoins) : 'Gift') : null,
         h('button.rail-btn', { 'aria-label': 'Share', onclick: () => sharePost(r) }, h('span.rail-ico', raw(icon('share', 22))), r.shares ? fmtNum(r.shares) : 'Share'),
         h(`button.rail-btn${perm.can ? '' : '.muted-btn'}`, { 'aria-label': 'Clip a moment', 'data-clip-btn': r.id, onclick: () => {

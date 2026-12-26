@@ -20,6 +20,7 @@
  *
  * mountStageBattle(layer, opts) → { id, active, guests, spot, arrange(people, { layout, spot }), decorate(tile, person), competing(uid), giftEvent(msg), hud, destroy() }
  */
+import { giftingOpen } from '../core/android-app.js';
 import { h, raw, mount } from '../core/dom.js';
 import { icon } from './icons.js';
 import { avatar } from './components.js';
@@ -124,7 +125,7 @@ export function mountStageBattle(layer, { battleId, me, isHost, onChange, onGift
           bump(person.uid, 1);
           const r = e.currentTarget.getBoundingClientRect(); burst(r.left + r.width / 2, r.top, 8);
         } }, raw(icon('flame', 18))),
-        h('button.round-btn.gold.sb-gift', { 'aria-label': `Send a gift to ${person.name}`, title: 'Gift', 'data-stage-gift': person.uid, onclick: () => onGift?.(person) }, raw(icon('gift', 16)))));
+        giftingOpen() && h('button.round-btn.gold.sb-gift', { 'aria-label': `Send a gift to ${person.name}`, title: 'Gift', 'data-stage-gift': person.uid, onclick: () => onGift?.(person) }, raw(icon('gift', 16)))));
     },
     /** A gift line just arrived in this live (live-room's chat): a Host vs Guests battle counts it and pops it on the box. Gifts never score. */
     giftEvent(m) {

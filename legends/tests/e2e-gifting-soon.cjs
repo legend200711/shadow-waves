@@ -48,6 +48,34 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   await b.page.click('[data-split-info]'); await b.page.waitForSelector('.sheet [data-split-card]'); await wait(500);
   ok(await soon(b.page, '.sheet'), 'How gifts are shared: coming soon');
   await b.page.screenshot({ path: `${OUT}/gifting-soon-split.png` });
+
+  // The gift button: on no screen while gifting is closed, and back on every one of them when it opens.
+  const c = await H.newUser(browser, { name: 'cat', viewport });
+  await H.register(c.page, { name: 'Cat Rival', username: 'catrival', email: 'cat@test.dev' }); c.uid = await H.uidOf(c.page);
+  const now = Date.now(), room = x => ({ hostId: x.uid, hostName: 'Host', title: 'Night live', status: 'live', isLive: true, engine: 'livekit', seats: {}, startedAt: new Date(now), heartbeatAt: now + 600e3 });
+  const run = { status: 'active', winner: null, durationSec: 600, startsAt: now - 5000, endsAt: now + 600e3, createdAt: new Date() };
+  const post = { creatorId: b.uid, creatorName: 'Ben Host', mediaType: 'text', caption: 'Hello Legends', status: 'published', visibility: 'public', createdAt: new Date() };
+  const host = 'livehost', stage = 'stagehost', duel = 'duelhost', rival = 'duelrival';
+  await Promise.all([
+    H.adminSet('videos/p1', post), H.adminSet('videos/r1', { ...post, kind: 'replay', mediaType: 'video', videoUrl: '/legends/tests/fixtures/clip.webm', replay: { clipPolicy: 'off' } }),
+    H.adminSet(`liveRooms/${host}`, room({ uid: host })),
+    H.adminSet(`liveRooms/${stage}`, { ...room({ uid: stage }), battleId: 'st', battleKind: 'stage', seats: { [b.uid]: { name: 'Ben', slot: 1 } } }),
+    H.adminSet('battles/st', { kind: 'stage', room: stage, a: stage, participants: [stage, b.uid], teamOf: { [stage]: 't0', [b.uid]: 't1' }, points: { [stage]: 0, [b.uid]: 0 }, scores: { t0: 0, t1: 0 }, teams: 2, format: '1v1', ...run }),
+    H.adminSet(`liveRooms/${duel}`, { ...room({ uid: duel }), battleId: 'du' }), H.adminSet(`liveRooms/${rival}`, { ...room({ uid: rival }), battleId: 'du' }),
+    H.adminSet('battles/du', { kind: 'duel', a: duel, b: rival, participants: [duel, rival], aName: 'Duel', bName: 'Rival', scoreA: 0, scoreB: 0, series: 'du', round: 1, ...run }),
+  ]);
+  const SCREENS = [['videos on Home', '/home', '.rail-btn[data-comments]'], ['a post', '/post/p1', '.rail-btn[data-comments]'], ['a replay', '/replay/r1', '.rail-btn[data-comments]'], ['a profile', `/legend/${b.uid}`, '[data-profile-more]'],
+    ['a live', `/live/${host}`, '[data-live-flame]'], ['a co-host or guest battle', `/live/${stage}`, '[data-stage-flame]'], ['a Host vs Host battle', `/live/${duel}`, '[data-battle-flame]']];
+  for (const [name, route, ready] of SCREENS) {
+    const count = async p => {
+      await H.go(p, route);
+      try { await p.waitForSelector(ready, { state: 'attached', timeout: 12000 }); } catch { return -1; }
+      return p.evaluate(() => document.querySelectorAll('[data-gift-post],[data-live-gift],[data-battle-gift],[data-stage-gift],[aria-label^="Send gift"],[aria-label^="Send a gift"]').length);
+    };
+    const [off, on] = await Promise.all([count(a.page), count(c.page)]);
+    ok(off === 0 && on > 0, `${name}: no gift button while gifting is closed, and it is back when gifting opens (${off} / ${on})`);
+    if (route === '/post/p1' || route === `/live/${host}`) await a.page.screenshot({ path: `${OUT}/gifting-off-${route.split('/')[1]}.png` });
+  }
   await b.page.goto(new URL('/terms.html', b.page.url()).href);
   ok(/Gifting coming soon/.test(await b.page.innerText('body')), 'the terms say so too');
   ok(!a.page.errors.length && !b.page.errors.length, `no page errors (${[...a.page.errors, ...b.page.errors].join(' | ').slice(0, 200)})`);
