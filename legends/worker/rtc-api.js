@@ -25,7 +25,7 @@ const MAX_SDP = 60000, KEEP = 12;
 const TRACK = { audio: 'mic', video: 'camera' };
 
 /** The app "Legends" in the owner's Cloudflare account. Not a secret: it does nothing without REALTIME_APP_SECRET. */
-const APP_ID = '99bdd5f760bb68ebaebd266ce5876da5';
+const APP_ID = 'eae2493531afe2703e7efe19ce25e4fd';
 /** A REALTIME_APP_ID on the Worker goes first, when it looks like one. */
 export function realtimeApp(env) {
   const own = String(env.REALTIME_APP_ID || '').trim();
@@ -39,7 +39,8 @@ export async function cloudVideoCheck(env) {
   if (!cloudVideoReady(env)) return 'REALTIME_APP_SECRET not found';
   try { await newSession(env); return 'secret works'; }
   catch (e) {
-    throw new Error([401, 403, 404].includes(e.cloudflare) ? `Cloudflare doesn't accept the secret (${e.cloudflare})` : `Cloudflare's video service didn't answer${e.cloudflare ? ` (${e.cloudflare})` : ''}`);
+    if (e.cloudflare === 404) throw new Error(`Cloudflare doesn't find the app ${realtimeApp(env).slice(0, 8)}… with this secret (404)`);
+    throw new Error([401, 403].includes(e.cloudflare) ? `Cloudflare doesn't accept the secret (${e.cloudflare})` : `Cloudflare's video service didn't answer${e.cloudflare ? ` (${e.cloudflare})` : ''}`);
   }
 }
 

@@ -33,6 +33,7 @@ const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? 'PASS' : 'FAIL'} 
   ok(await said({ REALTIME_APP_SECRET: ' shh-secret\n' }) === 'ok: secret works', 'health: the secret works');
   ok(asked[0].url === `https://rtc.live.cloudflare.com/v1/apps/${builtIn}/sessions/new` && asked[0].auth === 'Bearer shh-secret', 'it is sent to that app only, without the spaces pasted around it');
   status = 401; ok(await said(S) === "bad: Cloudflare doesn't accept the secret (401)", 'health: a wrong secret is said to be wrong');
+  status = 404; ok(await said(S) === `bad: Cloudflare doesn't find the app ${builtIn.slice(0, 8)}… with this secret (404)`, 'health: an app that is gone is named');
   status = 500; ok(await said(S) === "bad: Cloudflare's video service didn't answer (500)", 'health: trouble at Cloudflare is told apart from it');
   status = 'down'; const down = await said(S);
   ok(down === "bad: Cloudflare's video service didn't answer", 'also when there is no answer at all');

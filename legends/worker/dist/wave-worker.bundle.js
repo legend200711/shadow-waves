@@ -1,6 +1,6 @@
 // GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/worker/media-api.js + legends/shared/live-video.js + legends/shared/accounts.js + legends/shared/live-mod.js + legends/worker/rtc-api.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
 // For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild with `npm run build:worker`.
-// esbuild 0.28.2 · sources sha256 7c9611bb192fb5f09a8d218166fc450dd0caa22bba5c0d1f3b5d1ad569d71749
+// esbuild 0.28.2 · sources sha256 c207ac2087a7b30241e01f6a25f5ac52bfbb4e83daa5601d01ff0bdaae0ca6c6
 
 // legends/shared/gift-catalog.js
 var GIFTS = [
@@ -600,7 +600,7 @@ var MID = /^[A-Za-z0-9]{1,8}$/;
 var MAX_SDP = 6e4;
 var KEEP = 12;
 var TRACK = { audio: "mic", video: "camera" };
-var APP_ID = "99bdd5f760bb68ebaebd266ce5876da5";
+var APP_ID = "eae2493531afe2703e7efe19ce25e4fd";
 function realtimeApp(env) {
   const own = String(env.REALTIME_APP_ID || "").trim();
   return emulated(env) && own ? own : /^[0-9a-f]{32}$/i.test(own) ? own : APP_ID;
@@ -613,7 +613,8 @@ async function cloudVideoCheck(env) {
     await newSession(env);
     return "secret works";
   } catch (e) {
-    throw new Error([401, 403, 404].includes(e.cloudflare) ? `Cloudflare doesn't accept the secret (${e.cloudflare})` : `Cloudflare's video service didn't answer${e.cloudflare ? ` (${e.cloudflare})` : ""}`);
+    if (e.cloudflare === 404) throw new Error(`Cloudflare doesn't find the app ${realtimeApp(env).slice(0, 8)}\u2026 with this secret (404)`);
+    throw new Error([401, 403].includes(e.cloudflare) ? `Cloudflare doesn't accept the secret (${e.cloudflare})` : `Cloudflare's video service didn't answer${e.cloudflare ? ` (${e.cloudflare})` : ""}`);
   }
 }
 var refuse = (status, code) => Object.assign(new Error(code), { refusal: status });
