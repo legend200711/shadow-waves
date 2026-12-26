@@ -632,7 +632,7 @@ export async function render(root, { params }) {
             else { await L.requestSeat(hostUid); toast('Request sent to the host. Gifts to your box: 80% yours, 20% the host\'s.'); }
           } catch (e) { toast(errMsg(e), { type: 'error' }); }
         } }, raw(icon(requested ? 'check' : 'users', 20))),
-        h('button.round-btn.gold', { 'aria-label': 'Send gift', 'data-live-gift': '1', onclick: () => openGiftPanel({ uid: hostUid, name: room.hostName }, giftContext(hostUid), {
+        giftingOpen() && h('button.round-btn.gold', { 'aria-label': 'Send gift', 'data-live-gift': '1', onclick: () => openGiftPanel({ uid: hostUid, name: room.hostName }, giftContext(hostUid), {
           // Guests on stage each have their own box: choose whose gift it is.
           people: () => [{ uid: hostUid, name: room.hostName, host: true }, ...Object.entries(room?.seats || {}).sort(([, a], [, b]) => a.slot - b.slot).map(([uid, s]) => ({ uid, name: s.name || 'Guest' }))].filter(p => p.uid !== me),
           contextFor: giftContext }) }, raw(icon('gift', 20))));

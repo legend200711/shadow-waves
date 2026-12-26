@@ -23,6 +23,7 @@
  *   opponentGone, participant(), decorate(tile, person), setInvites(list), giftEvent(msg),
  *   audioTracks(), refresh(), destroy() }
  */
+import { giftingOpen } from '../core/android-app.js';
 import { h, raw, mount } from '../core/dom.js';
 import { icon } from './icons.js';
 import { avatar } from './components.js';
@@ -109,7 +110,7 @@ export function mountBattle(container, { battleId, hostUid, isHost, getLink, lin
             burst(r.left + r.width / 2, r.top, 8);
           },
         }, raw(icon('flame', 18))),
-        h('button.round-btn.gold.sb-gift', { 'aria-label': `Send a gift to ${nameOf(person.uid)}`, title: 'Gift', 'data-battle-gift': side, onclick: () => onGift?.(side, { uid: person.uid, displayName: nameOf(person.uid), name: nameOf(person.uid), avatar: avatarOf(person.uid) }) }, raw(icon('gift', 16)))));
+        giftingOpen() && h('button.round-btn.gold.sb-gift', { 'aria-label': `Send a gift to ${nameOf(person.uid)}`, title: 'Gift', 'data-battle-gift': side, onclick: () => onGift?.(side, { uid: person.uid, displayName: nameOf(person.uid), name: nameOf(person.uid), avatar: avatarOf(person.uid) }) }, raw(icon('gift', 16)))));
     },
     /** The host's battle invites (live-room watches them): a rematch asked for shows on the results. */
     setInvites(list) { invites = list || []; paintOverlay(); },

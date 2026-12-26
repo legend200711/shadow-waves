@@ -15,6 +15,6 @@ let inApp = document.referrer === APP || document.referrer.startsWith(`${APP}/`)
 try { if (inApp) sessionStorage.setItem(KEY, '1'); else inApp = sessionStorage.getItem(KEY) === '1'; } catch { /* this page only */ }
 
 export const inAndroidApp = () => inApp;
-/** Gifts can be sent for coins (shared/gift-catalog.js). The local tests open it to check that gifts still work. */
+/** Gifts can be sent for coins (shared/gift-catalog.js); while closed, no gift button shows anywhere. The local tests open it to check that gifts still work. */
 export const giftingOpen = () => GIFTING_OPEN || (EMULATOR && localStorage.getItem('legends.test.giftingOpen') === '1');
 export const canBuyCoins = () => giftingOpen() && !inApp;

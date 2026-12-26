@@ -1,4 +1,5 @@
 /** LEGEND — a member's Legend File (profile). */
+import { giftingOpen } from '../core/android-app.js';
 import { h, raw, safeUrl, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { store } from '../core/store.js';
@@ -64,7 +65,7 @@ export async function render(root, { params, query }) {
         ? [h('button.btn.btn-danger', { onclick: async () => { await unblock(uid); toast('Unblocked.'); paint(); } }, 'Unblock')]
         : [followButton(uid, { size: 'md', onChange: () => { paintStats(); loadTab(); } }),
            h('button.btn', { 'data-message': uid, onclick: () => navigate(`/messages/${uid}`) }, raw(icon('message', 16)), 'Message'),
-           h('button.icon-btn.solid', { 'aria-label': 'Send gift', onclick: () => openGiftPanel({ uid, name: user.displayName }, { type: 'profile', id: uid }) }, raw(icon('gift', 20))),
+           giftingOpen() && h('button.icon-btn.solid', { 'aria-label': 'Send gift', onclick: () => openGiftPanel({ uid, name: user.displayName }, { type: 'profile', id: uid }) }, raw(icon('gift', 20))),
            h('button.icon-btn.solid', { 'aria-label': 'More', 'data-profile-more': '1', onclick: moreMenu }, raw(icon('more', 20)))];
 
     mount(container, h(`div.lf.accent-${user.accent}`,
