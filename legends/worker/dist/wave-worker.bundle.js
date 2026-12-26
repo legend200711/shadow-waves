@@ -1,6 +1,6 @@
-// GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/worker/media-api.js + legends/shared/live-video.js + legends/shared/accounts.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/shared/live-mod.js + legends/worker/live-mod-api.js + legends/worker/rtc-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
+// GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/worker/media-api.js + legends/shared/live-video.js + legends/shared/accounts.js + legends/shared/live-mod.js + legends/worker/rtc-api.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
 // For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild with `npm run build:worker`.
-// esbuild 0.28.2 · sources sha256 3faa873371ddd1b71b669396ccaab55e66486e1d980e8415aee7d81862a17a68
+// esbuild 0.28.2 · sources sha256 7c9611bb192fb5f09a8d218166fc450dd0caa22bba5c0d1f3b5d1ad569d71749
 
 // legends/shared/gift-catalog.js
 var GIFTS = [
@@ -541,6 +541,239 @@ function queuePlace(peers, uid, from, isPublisher, isRefused = () => false) {
 var usedLegends = (u) => !!(u?.legendsVersion || u?.lastActiveAt);
 var oldSiteCopy = (u) => !!u?.linkedToShadowNexusSocial && !usedLegends(u);
 
+// legends/shared/live-mod.js
+var MOD_PERMS = [
+  { key: "deleteMessages", group: "chat", label: "Delete messages", hint: "Remove single chat messages" },
+  { key: "warn", group: "chat", label: "Warn viewers", hint: "First, second and final warning" },
+  { key: "mute", group: "chat", label: "Mute viewers", hint: "From 1 minute up to the rest of the live" },
+  { key: "remove", group: "chat", label: "Remove viewers", hint: "Take someone out of the live (they can come back)" },
+  { key: "block", group: "chat", label: "Block viewers", hint: "Remove someone who can't come back to this live" },
+  { key: "pin", group: "chat", label: "Pin messages", hint: "Keep one important message above the chat" },
+  { key: "cleanup", group: "chat", label: "Clear spam and links", hint: "Remove all of one person's messages, or every link" },
+  { key: "report", group: "chat", label: "Report to you", hint: "Send you private messages about problems" },
+  { key: "viewers", group: "viewers", label: "See who's watching", hint: "The list of people in the live" },
+  { key: "monitor", group: "viewers", label: "Watch list", hint: "Who was warned, muted or removed, and alerts about repeats" },
+  { key: "requests", group: "viewers", label: "See guest requests", hint: "Who asked to join the stage" },
+  { key: "approve", group: "viewers", label: "Answer guest requests", hint: "Approve or decline them for you" },
+  { key: "unseat", group: "viewers", label: "Remove guests", hint: "Take a disruptive guest off the stage" }
+];
+var PERM_KEYS = MOD_PERMS.map((p) => p.key);
+var MOD_ROLES = { mod: { label: "Moderator", short: "MOD" }, lead: { label: "Lead moderator", short: "LEAD" } };
+var START_PERMS = {
+  mod: ["deleteMessages", "warn", "mute", "report", "viewers", "monitor"],
+  lead: PERM_KEYS.slice()
+};
+function permsOf(v) {
+  const on = Array.isArray(v) ? (k) => v.includes(k) : (k) => v?.[k] === true;
+  return Object.fromEntries(PERM_KEYS.map((k) => [k, on(k)]));
+}
+var grantedPerms = (perms) => MOD_PERMS.filter((p) => perms?.[p.key] === true);
+var MAX_EMERGENCY = 2;
+var MAX_MODS = 20;
+var WARNINGS = ["First warning", "Second warning", "Final warning"];
+var MUTE_MINUTES = [1, 5, 10, 30, 0];
+var muteLabel = (m) => m === 0 ? "Rest of the live" : m === 1 ? "1 minute" : `${m} minutes`;
+var REST_OF_LIVE = 41024448e5;
+var REPEAT_AT = 3;
+var JUST_HANDLED_MS = 1e4;
+var MAX_REASON = 300;
+var MAX_TEAM_TEXT = 500;
+var liveKeyOf2 = (room) => {
+  const t = room?.startedAt;
+  return typeof t === "number" ? t : t?.toMillis ? t.toMillis() : null;
+};
+var modActive = (rec, liveKey) => !!rec && (rec.saved === true || !!liveKey && rec.live === liveKey);
+function mutedUntil(room, uid, now = Date.now()) {
+  if (room?.mutedUids?.includes(uid)) return REST_OF_LIVE;
+  const t = Number(room?.mutes?.[uid]) || 0;
+  return t > now ? t : 0;
+}
+var isBlocked = (room, uid) => room?.removed?.[uid]?.block === true;
+var LINK = /(?:https?:\/\/|www\.)\S+|(?:^|[^\w@.-])[a-z0-9][a-z0-9-]{0,62}\.(?:com|net|org|info|biz|io|co|gg|tv|me|app|dev|xyz|link|live|online|shop|site|store|club|top|vip|ru|cn|uk|de|fr|nl|be|us|ca|br|in|ly|to|cc|ws)(?:[/:?#]\S*)?(?![\w-])/i;
+var hasLink = (text) => LINK.test(String(text || ""));
+
+// legends/worker/rtc-api.js
+var API = "https://rtc.live.cloudflare.com/v1";
+var UID = /^[A-Za-z0-9_-]{1,128}$/;
+var SESSION = /^[A-Za-z0-9_-]{8,128}$/;
+var MID = /^[A-Za-z0-9]{1,8}$/;
+var MAX_SDP = 6e4;
+var KEEP = 12;
+var TRACK = { audio: "mic", video: "camera" };
+var APP_ID = "99bdd5f760bb68ebaebd266ce5876da5";
+function realtimeApp(env) {
+  const own = String(env.REALTIME_APP_ID || "").trim();
+  return emulated(env) && own ? own : /^[0-9a-f]{32}$/i.test(own) ? own : APP_ID;
+}
+var secretOf = (env) => String(env.REALTIME_APP_SECRET || "").trim();
+var cloudVideoReady = (env) => !!secretOf(env);
+async function cloudVideoCheck(env) {
+  if (!cloudVideoReady(env)) return "REALTIME_APP_SECRET not found";
+  try {
+    await newSession(env);
+    return "secret works";
+  } catch (e) {
+    throw new Error([401, 403, 404].includes(e.cloudflare) ? `Cloudflare doesn't accept the secret (${e.cloudflare})` : `Cloudflare's video service didn't answer${e.cloudflare ? ` (${e.cloudflare})` : ""}`);
+  }
+}
+var refuse = (status, code) => Object.assign(new Error(code), { refusal: status });
+var calls = /* @__PURE__ */ new Map();
+function brake(uid) {
+  const t = Date.now(), b = calls.get(uid);
+  if (!b || t - b.start > 6e4) {
+    if (calls.size > 5e3) calls.clear();
+    calls.set(uid, { start: t, n: 1 });
+    return;
+  }
+  if (++b.n > 90) throw refuse(429, "rate_limited");
+}
+async function handleRtc(request, env, c, H) {
+  const op = new URL(request.url).pathname.slice("/legends/rtc/".length);
+  const body = await request.json().catch(() => ({}));
+  const claims = await H.verify(env, c, body.idToken);
+  if (!claims) return H.json(c, 401, { error: "unauthorized" });
+  const uid = claims.sub;
+  try {
+    if (!cloudVideoReady(env)) throw refuse(409, "off");
+    brake(uid);
+    if (op === "answer") return H.json(c, 200, await answer(env, uid, body));
+    const host = String(body.host || "");
+    if (!UID.test(host)) throw refuse(400, "bad_request");
+    const [room, cfg] = await Promise.all(["liveRooms/" + host, "siteSettings/liveVideo"].map((p) => H.getAsUser(env, c, p, body.idToken)));
+    if (op === "drop") return H.json(c, 200, await drop(env, c, H, { uid, host, room, uids: body.uids }));
+    if (!cloudAllowed(cfg, host)) throw refuse(409, "off");
+    if (room?.status !== "live") throw refuse(409, "not_live");
+    const onStage = (u) => u === host || !!room.seats?.[u];
+    if (op === "send") return H.json(c, 200, await send(env, { uid, onStage, body }));
+    if (op === "watch") return H.json(c, 200, await watch(env, c, H, { uid, host, room, onStage, body }));
+    return H.json(c, 404, { error: "not_found" });
+  } catch (e) {
+    if (e.refusal) return H.json(c, e.refusal, { error: e.message });
+    throw e;
+  }
+}
+var emulated = (env) => env.LEGENDS_EMULATOR === "1" && !!env.FIRESTORE_EMULATOR_HOST;
+async function call(env, method, path, body) {
+  const base = emulated(env) && env.REALTIME_API_BASE ? env.REALTIME_API_BASE : API;
+  const r = await fetch(`${base}/apps/${encodeURIComponent(realtimeApp(env))}${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${secretOf(env)}`, ...body ? { "Content-Type": "application/json" } : {} },
+    body: body ? JSON.stringify(body) : void 0,
+    signal: AbortSignal.timeout(1e4)
+  });
+  const d = await r.json().catch(() => ({}));
+  const bad = d.errorCode || (d.tracks || []).map((t) => t.errorCode).find(Boolean);
+  const waiting = bad === "not_found_track_error" || bad === "empty_track_error";
+  if (!r.ok || bad) {
+    console.warn("[rtc]", method, path.replace(/[A-Za-z0-9_-]{20,}/g, "\u2026"), r.status, bad || "");
+    throw Object.assign(refuse(waiting ? 409 : 502, waiting ? "not_ready" : "video_service"), { cloudflare: r.status });
+  }
+  return d;
+}
+async function newSession(env) {
+  const { sessionId } = await call(env, "POST", "/sessions/new");
+  if (!SESSION.test(sessionId || "")) throw refuse(502, "video_service");
+  return sessionId;
+}
+var sdpOf = (v) => {
+  if (typeof v !== "string" || !v.startsWith("v=0") || v.length > MAX_SDP) throw refuse(400, "bad_request");
+  return v;
+};
+async function keyFor(env, session, uid) {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(secretOf(env)), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(`legends-watch|${session}|${uid}`));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function same(a, b) {
+  if (typeof a !== "string" || a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < b.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+async function send(env, { uid, onStage, body }) {
+  if (!onStage(uid)) throw refuse(403, "not_on_stage");
+  const sdp = sdpOf(body.sdp), tracks = Array.isArray(body.tracks) ? body.tracks : [];
+  if (!tracks.length || tracks.length > 2 || new Set(tracks.map((t) => t?.kind)).size !== tracks.length || !tracks.every((t) => TRACK[t?.kind] && MID.test(String(t.mid)))) throw refuse(400, "bad_request");
+  const session = await newSession(env);
+  const d = await call(env, "POST", `/sessions/${session}/tracks/new`, {
+    sessionDescription: { type: "offer", sdp },
+    tracks: tracks.map((t) => ({ location: "local", mid: String(t.mid), trackName: TRACK[t.kind] }))
+  });
+  return { session, sdp: d.sessionDescription?.sdp || "" };
+}
+async function presence(env, host, idToken) {
+  const emu = emulated(env);
+  const base = emu ? `http://${env.FIREBASE_DATABASE_EMULATOR_HOST || "127.0.0.1:9000"}` : env.FIREBASE_DATABASE_URL || "https://shadow-nexus-wave-default-rtdb.firebaseio.com";
+  const qs = new URLSearchParams({ auth: idToken });
+  if (emu) qs.set("ns", env.FIREBASE_DATABASE_NS || "shadow-nexus-wave-default-rtdb");
+  const r = await fetch(`${base}/legendsMesh/${host}/peers.json?${qs}`, { signal: AbortSignal.timeout(8e3) });
+  if (!r.ok) throw refuse(502, "presence_unavailable");
+  return new Map(Object.entries(await r.json() || {}));
+}
+async function watch(env, c, H, { uid, host, room, onStage, body }) {
+  const from = String(body.from || "");
+  if (!UID.test(from) || from === uid) throw refuse(400, "bad_request");
+  if (!onStage(from)) throw refuse(403, "not_on_stage");
+  if (isBlocked(room, uid)) throw refuse(403, "blocked");
+  const peers = await presence(env, host, body.idToken);
+  const src = peers.get(from);
+  if (!peers.has(uid) || !src?.publish || !sendsCloud(src) || !SESSION.test(src.cf.s)) throw refuse(409, "not_ready");
+  if (!onStage(uid)) {
+    const place = queuePlace(new Map(peers).set(uid, { ...peers.get(uid), w: 1 }), uid, from, (u) => onStage(u) && peers.get(u)?.publish === true, (u) => isBlocked(room, u));
+    if (place >= CLOUD_MAX_VIEWERS) throw refuse(409, "full");
+  }
+  const session = await newSession(env);
+  const layer = { preferredRid: body.lite === true ? "b" : "a", priorityOrdering: "asciibetical", ridNotAvailable: "asciibetical" };
+  const kinds = ["audio", "video"].filter((k) => src.cf[k[0]] === true);
+  if (!kinds.length) throw refuse(409, "not_ready");
+  const d = await call(env, "POST", `/sessions/${session}/tracks/new`, {
+    tracks: kinds.map((k) => ({ location: "remote", sessionId: src.cf.s, trackName: TRACK[k], ...k === "video" ? { simulcast: layer } : {} }))
+  });
+  if (!onStage(uid)) await remember(env, c, H, host, uid, `${session}:${(d.tracks || []).map((t) => t.mid).filter((m) => MID.test(String(m))).join(",")}`);
+  return { session, key: await keyFor(env, session, uid), sdp: d.sessionDescription?.sdp || "" };
+}
+async function answer(env, uid, body) {
+  const session = String(body.session || "");
+  if (!SESSION.test(session) || !same(body.key, await keyFor(env, session, uid))) throw refuse(403, "not_yours");
+  await call(env, "PUT", `/sessions/${session}/renegotiate`, { sessionDescription: { type: "answer", sdp: sdpOf(body.sdp) } });
+  return { ok: true };
+}
+var docName = (env, c, H, host, uid) => `${H.dbRoot(env, c)}/rtcWatch/${host}_${uid}`;
+async function remember(env, c, H, host, uid, entry) {
+  await H.fs(env, c, "POST", `${H.dbRoot(env, c)}:commit`, { writes: [{
+    update: { name: docName(env, c, H, host, uid), fields: H.encFields({ host, uid }) },
+    updateMask: { fieldPaths: ["host", "uid"] },
+    updateTransforms: [{ fieldPath: "open", appendMissingElements: { values: [H.enc(entry)] } }, { fieldPath: "at", setToServerValue: "REQUEST_TIME" }]
+  }] }, await H.serviceToken(env));
+}
+async function drop(env, c, H, { uid, host, room, uids }) {
+  if (uid !== host) throw refuse(403, "host_only");
+  const out = [...new Set(Array.isArray(uids) ? uids.map(String) : [])].filter((u) => UID.test(u) && room?.removed?.[u]).slice(0, 5);
+  const token = await H.serviceToken(env);
+  let closed = 0;
+  for (const u of out) {
+    let open = [];
+    try {
+      open = H.decFields((await H.fs(env, c, "GET", docName(env, c, H, host, u), null, token)).fields).open || [];
+    } catch (e) {
+      if (e.status !== 404) throw e;
+    }
+    if (!open.length) continue;
+    await Promise.all(open.slice(-KEEP).map(async (line2) => {
+      const [session, mids] = String(line2).split(":");
+      if (!SESSION.test(session) || !mids) return;
+      try {
+        await call(env, "PUT", `/sessions/${session}/tracks/close`, { tracks: mids.split(",").map((mid) => ({ mid })), force: true });
+        closed++;
+      } catch (e) {
+        if (!e.refusal) throw e;
+      }
+    }));
+    await H.fs(env, c, "DELETE", docName(env, c, H, host, u), null, token);
+  }
+  return { closed };
+}
+
 // legends/shared/admin-roles.js
 var ROLES = {
   owner: { label: "Owner", desc: "Full access. One permanent account; no one can give, change or remove it." },
@@ -642,7 +875,7 @@ var DAY = 864e5;
 var utcDay = (t = Date.now()) => Math.floor(t / DAY);
 var monthOf = (t = Date.now()) => new Date(t).toISOString().slice(0, 7);
 var MAX_JSON = 64 * 1024;
-var UID = /^[A-Za-z0-9_-]{1,128}$/;
+var UID2 = /^[A-Za-z0-9_-]{1,128}$/;
 var ID = /^[A-Za-z0-9_-]{1,160}$/;
 var GIFT_ID = /^[a-z0-9_]{3,40}$/;
 var TEAM = { uid: "legends-team", name: "LEGENDS" };
@@ -1042,7 +1275,7 @@ async function authenticate(env, c, H, db, request, body, op, spec) {
   return A;
 }
 var needUid = (v) => {
-  if (!UID.test(String(v || ""))) throw fail(400, "bad_request", { field: "uid" });
+  if (!UID2.test(String(v || ""))) throw fail(400, "bad_request", { field: "uid" });
   return String(v);
 };
 var needId = (v, field = "id") => {
@@ -1096,7 +1329,7 @@ function publicUser(u) {
   };
 }
 async function namesFor(db, uids) {
-  const list = await db.list([...new Set(uids.filter((x) => x && UID.test(x)))].map((u) => `users/${u}`));
+  const list = await db.list([...new Set(uids.filter((x) => x && UID2.test(x)))].map((u) => `users/${u}`));
   return Object.fromEntries(list.map((u) => [u._id, { name: u.displayName || "", username: u.username || u.usernameLower || "", avatar: u.avatar || "" }]));
 }
 function endLiveWrites(db, room, host, why, battle, { userWrite = true } = {}) {
@@ -1363,8 +1596,7 @@ async function opHealth({ db, env, svc, A, H }) {
     timed("turn_relay", async () => env.TURN_KEY_ID && env.TURN_KEY_API_TOKEN ? "configured" : "not configured (STUN only)"),
     timed("cloud_video", async () => {
       const s = await db.get("siteSettings/liveVideo");
-      const keys = !!(env.REALTIME_APP_ID && env.REALTIME_APP_SECRET);
-      return `${VIDEO_MODES.includes(s?.mode) ? s.mode : "off"}${keys ? "" : " (keys not added)"}`;
+      return `${VIDEO_MODES.includes(s?.mode) ? s.mode : "off"} (${await cloudVideoCheck(env)})`;
     }),
     timed("gifting", () => db.get("platformSettings/gifts").then((s) => s?.enabled === false ? "turned off" : "on")),
     timed("maintenance", () => db.get("siteSettings/features").then((s) => s?.maintenance ? "ON" : "off"))
@@ -2000,7 +2232,7 @@ async function reportTarget(db, r) {
       const cm = await db.get(`videos/${a}/comments/${b}`);
       return cm ? { kind: "comment", postId: a, id: b, text: cm.text || "", authorId: cm.authorId } : { kind: "comment", postId: a, id: b, missing: true };
     }
-    if (r.type === "live" && UID.test(a || "")) {
+    if (r.type === "live" && UID2.test(a || "")) {
       if (b && ID.test(b)) {
         const m = await db.get(`liveRooms/${a}/liveMessages/${b}`);
         return m ? { kind: "live_message", host: a, id: b, text: m.text || "", userId: m.userId } : { kind: "live_message", host: a, id: b, missing: true };
@@ -2008,8 +2240,8 @@ async function reportTarget(db, r) {
       const room = await db.get(`liveRooms/${a}`);
       return room && { kind: "live", host: a, title: room.title || "", status: room.status || (room.isLive ? "live" : "ended") };
     }
-    if (r.type === "user" && UID.test(a || "")) return { kind: "user", user: publicUser(await db.get(`users/${a}`)) };
-    if (r.type === "message" && ID.test(a || "") && UID.test(r.targetUid || "")) {
+    if (r.type === "user" && UID2.test(a || "")) return { kind: "user", user: publicUser(await db.get(`users/${a}`)) };
+    if (r.type === "message" && ID.test(a || "") && UID2.test(r.targetUid || "")) {
       const msgs = await db.query({ parent: `waveDMs/${a}`, from: "msgs", orderBy: [["createdAt", "DESCENDING"]], limit: 60 });
       return { kind: "messages", conversation: a, messages: msgs.filter((m) => m.senderUid === r.targetUid && !m.deleted).slice(0, 20).map((m) => ({ id: m._id, text: m.text || "", at: m.createdAt || null, media: !!(m.mediaUrl || m.imageUrl) })) };
     }
@@ -2030,7 +2262,7 @@ async function opReportGet({ db, body, f }) {
     reportTarget(db, r),
     r.targetId ? db.query({ from: "reports", where: f.eq("targetId", r.targetId), limit: 50 }).catch(() => []) : [],
     namesFor(db, [r.reporterUid, r.targetUid]),
-    r.targetUid && UID.test(r.targetUid) ? db.get(`users/${r.targetUid}`) : null
+    r.targetUid && UID2.test(r.targetUid) ? db.get(`users/${r.targetUid}`) : null
   ]);
   return { report: { ...reportRow(r), reporter: names[r.reporterUid] || null }, target: target2, targetUser: publicUser(targetUser), related: related.filter((x) => x._id !== id).sort(byDesc("createdAt")).map(reportRow) };
 }
@@ -2046,7 +2278,7 @@ async function opReportResolve({ A, db, body }) {
       db.set(`reports/${id}`, { status: outcome, outcome: str(body.action, 40) || outcome, note, resolvedBy: A.uid, resolvedByName: A.name }, { merge: true, serverTime: ["resolvedAt"] }),
       audit(db, A, `report_${outcome}`, { targetType: "report", targetId: id, targetUid: r.targetUid || null, reason: note || null, before: { status: r.status }, details: { type: r.type } })
     ];
-    if (body.notifyReporter && r.reporterUid && UID.test(r.reporterUid)) writes.push(notice(db, r.reporterUid, { title: "Update on your report", body: outcome === "resolved" ? "Thanks for reporting. We reviewed it and took action." : "Thanks for reporting. We reviewed it and found it doesn't break the community rules.", kind: "admin_info" }));
+    if (body.notifyReporter && r.reporterUid && UID2.test(r.reporterUid)) writes.push(notice(db, r.reporterUid, { title: "Update on your report", body: outcome === "resolved" ? "Thanks for reporting. We reviewed it and took action." : "Thanks for reporting. We reviewed it and found it doesn't break the community rules.", kind: "admin_info" }));
     return { writes, result: { ok: true, status: outcome } };
   });
 }
@@ -2098,7 +2330,7 @@ async function opContentRemove({ A, db, body }) {
     const r = act2(D);
     if (r.author === OWNER_UID && A.uid !== OWNER_UID) throw fail(403, "target_is_owner");
     const writes = [rateWrite(db, A, D, "sensitive"), ...r.writes];
-    if (r.author && UID.test(r.author)) {
+    if (r.author && UID2.test(r.author)) {
       writes.push(db.set(`moderationCases/${caseId}`, { uid: r.author, type: "content_removed", status: "closed", reason, contentType: type, contentId: String(body.targetId), reportId, by: A.uid, byRole: A.role, byName: A.name }, { serverTime: ["at"] }));
       writes.push(notice(db, r.author, { title: `Your ${type === "live_message" ? "live chat message" : type} was removed`, body: str(body.message, 500) || "It broke the community rules.", kind: "admin_action", extra: { caseId } }));
     }
@@ -2346,7 +2578,7 @@ async function opSettingsGet({ A, db, env }) {
     features,
     maintenanceMessage: feat.maintenanceMessage || "",
     app: { defaultBattleSeconds: BATTLE_LENGTHS.includes(num2(app.defaultBattleSeconds)) ? num2(app.defaultBattleSeconds) : 180, testCoinsEnabled: m.get("platformSettings/gifts")?.testCoinsEnabled !== false },
-    liveVideo: { ...liveVideoOf(m.get("siteSettings/liveVideo")), ready: !!(env.REALTIME_APP_ID && env.REALTIME_APP_SECRET), limit: CLOUD_MAX_VIEWERS },
+    liveVideo: { ...liveVideoOf(m.get("siteSettings/liveVideo")), ready: cloudVideoReady(env), limit: CLOUD_MAX_VIEWERS },
     security: A.perms.includes("security.manage") ? await securityConfig(db) : null,
     updatedAt: feat.updatedAt || null
   };
@@ -2422,7 +2654,7 @@ async function opSettingsSave({ A, db, body }) {
 }
 async function opAuditList({ db, body, f }) {
   const limit = Math.min(Math.max(Math.floor(Number(body.limit) || 100), 1), 300);
-  const actor = body.actor && UID.test(body.actor) ? body.actor : null, target2 = body.target && UID.test(body.target) ? body.target : null;
+  const actor = body.actor && UID2.test(body.actor) ? body.actor : null, target2 = body.target && UID2.test(body.target) ? body.target : null;
   let rows;
   if (actor) rows = await db.query({ from: "adminAudit", where: f.eq("actorUid", actor), limit: 500 });
   else if (target2) rows = await db.query({ from: "adminAudit", where: f.eq("targetUid", target2), limit: 500 });
@@ -2704,57 +2936,6 @@ async function handleMemberEndpoints(request, env, c, H) {
     return H.json(c, 500, { error: "server_error" });
   }
 }
-
-// legends/shared/live-mod.js
-var MOD_PERMS = [
-  { key: "deleteMessages", group: "chat", label: "Delete messages", hint: "Remove single chat messages" },
-  { key: "warn", group: "chat", label: "Warn viewers", hint: "First, second and final warning" },
-  { key: "mute", group: "chat", label: "Mute viewers", hint: "From 1 minute up to the rest of the live" },
-  { key: "remove", group: "chat", label: "Remove viewers", hint: "Take someone out of the live (they can come back)" },
-  { key: "block", group: "chat", label: "Block viewers", hint: "Remove someone who can't come back to this live" },
-  { key: "pin", group: "chat", label: "Pin messages", hint: "Keep one important message above the chat" },
-  { key: "cleanup", group: "chat", label: "Clear spam and links", hint: "Remove all of one person's messages, or every link" },
-  { key: "report", group: "chat", label: "Report to you", hint: "Send you private messages about problems" },
-  { key: "viewers", group: "viewers", label: "See who's watching", hint: "The list of people in the live" },
-  { key: "monitor", group: "viewers", label: "Watch list", hint: "Who was warned, muted or removed, and alerts about repeats" },
-  { key: "requests", group: "viewers", label: "See guest requests", hint: "Who asked to join the stage" },
-  { key: "approve", group: "viewers", label: "Answer guest requests", hint: "Approve or decline them for you" },
-  { key: "unseat", group: "viewers", label: "Remove guests", hint: "Take a disruptive guest off the stage" }
-];
-var PERM_KEYS = MOD_PERMS.map((p) => p.key);
-var MOD_ROLES = { mod: { label: "Moderator", short: "MOD" }, lead: { label: "Lead moderator", short: "LEAD" } };
-var START_PERMS = {
-  mod: ["deleteMessages", "warn", "mute", "report", "viewers", "monitor"],
-  lead: PERM_KEYS.slice()
-};
-function permsOf(v) {
-  const on = Array.isArray(v) ? (k) => v.includes(k) : (k) => v?.[k] === true;
-  return Object.fromEntries(PERM_KEYS.map((k) => [k, on(k)]));
-}
-var grantedPerms = (perms) => MOD_PERMS.filter((p) => perms?.[p.key] === true);
-var MAX_EMERGENCY = 2;
-var MAX_MODS = 20;
-var WARNINGS = ["First warning", "Second warning", "Final warning"];
-var MUTE_MINUTES = [1, 5, 10, 30, 0];
-var muteLabel = (m) => m === 0 ? "Rest of the live" : m === 1 ? "1 minute" : `${m} minutes`;
-var REST_OF_LIVE = 41024448e5;
-var REPEAT_AT = 3;
-var JUST_HANDLED_MS = 1e4;
-var MAX_REASON = 300;
-var MAX_TEAM_TEXT = 500;
-var liveKeyOf2 = (room) => {
-  const t = room?.startedAt;
-  return typeof t === "number" ? t : t?.toMillis ? t.toMillis() : null;
-};
-var modActive = (rec, liveKey) => !!rec && (rec.saved === true || !!liveKey && rec.live === liveKey);
-function mutedUntil(room, uid, now = Date.now()) {
-  if (room?.mutedUids?.includes(uid)) return REST_OF_LIVE;
-  const t = Number(room?.mutes?.[uid]) || 0;
-  return t > now ? t : 0;
-}
-var isBlocked = (room, uid) => room?.removed?.[uid]?.block === true;
-var LINK = /(?:https?:\/\/|www\.)\S+|(?:^|[^\w@.-])[a-z0-9][a-z0-9-]{0,62}\.(?:com|net|org|info|biz|io|co|gg|tv|me|app|dev|xyz|link|live|online|shop|site|store|club|top|vip|ru|cn|uk|de|fr|nl|be|us|ca|br|in|ly|to|cc|ws)(?:[/:?#]\S*)?(?![\w-])/i;
-var hasLink = (text) => LINK.test(String(text || ""));
 
 // legends/worker/live-mod-api.js
 var MAX_JSON2 = 16 * 1024;
@@ -3402,173 +3583,6 @@ async function handleLiveMod(request, env, c, H) {
     console.error("[legends/live/mod]", op, e.message, e.detail || "");
     return H.json(c, 500, { error: "server_error" });
   }
-}
-
-// legends/worker/rtc-api.js
-var API = "https://rtc.live.cloudflare.com/v1";
-var UID2 = /^[A-Za-z0-9_-]{1,128}$/;
-var SESSION = /^[A-Za-z0-9_-]{8,128}$/;
-var MID = /^[A-Za-z0-9]{1,8}$/;
-var MAX_SDP = 6e4;
-var KEEP = 12;
-var TRACK = { audio: "mic", video: "camera" };
-var cloudVideoReady = (env) => !!(env.REALTIME_APP_ID && env.REALTIME_APP_SECRET);
-var refuse = (status, code) => Object.assign(new Error(code), { refusal: status });
-var calls = /* @__PURE__ */ new Map();
-function brake(uid) {
-  const t = Date.now(), b = calls.get(uid);
-  if (!b || t - b.start > 6e4) {
-    if (calls.size > 5e3) calls.clear();
-    calls.set(uid, { start: t, n: 1 });
-    return;
-  }
-  if (++b.n > 90) throw refuse(429, "rate_limited");
-}
-async function handleRtc(request, env, c, H) {
-  const op = new URL(request.url).pathname.slice("/legends/rtc/".length);
-  const body = await request.json().catch(() => ({}));
-  const claims = await H.verify(env, c, body.idToken);
-  if (!claims) return H.json(c, 401, { error: "unauthorized" });
-  const uid = claims.sub;
-  try {
-    if (!cloudVideoReady(env)) throw refuse(409, "off");
-    brake(uid);
-    if (op === "answer") return H.json(c, 200, await answer(env, uid, body));
-    const host = String(body.host || "");
-    if (!UID2.test(host)) throw refuse(400, "bad_request");
-    const [room, cfg] = await Promise.all(["liveRooms/" + host, "siteSettings/liveVideo"].map((p) => H.getAsUser(env, c, p, body.idToken)));
-    if (op === "drop") return H.json(c, 200, await drop(env, c, H, { uid, host, room, uids: body.uids }));
-    if (!cloudAllowed(cfg, host)) throw refuse(409, "off");
-    if (room?.status !== "live") throw refuse(409, "not_live");
-    const onStage = (u) => u === host || !!room.seats?.[u];
-    if (op === "send") return H.json(c, 200, await send(env, { uid, onStage, body }));
-    if (op === "watch") return H.json(c, 200, await watch(env, c, H, { uid, host, room, onStage, body }));
-    return H.json(c, 404, { error: "not_found" });
-  } catch (e) {
-    if (e.refusal) return H.json(c, e.refusal, { error: e.message });
-    throw e;
-  }
-}
-var emulated = (env) => env.LEGENDS_EMULATOR === "1" && !!env.FIRESTORE_EMULATOR_HOST;
-async function call(env, method, path, body) {
-  const base = emulated(env) && env.REALTIME_API_BASE ? env.REALTIME_API_BASE : API;
-  const r = await fetch(`${base}/apps/${encodeURIComponent(env.REALTIME_APP_ID)}${path}`, {
-    method,
-    headers: { Authorization: `Bearer ${env.REALTIME_APP_SECRET}`, ...body ? { "Content-Type": "application/json" } : {} },
-    body: body ? JSON.stringify(body) : void 0,
-    signal: AbortSignal.timeout(1e4)
-  });
-  const d = await r.json().catch(() => ({}));
-  const bad = d.errorCode || (d.tracks || []).map((t) => t.errorCode).find(Boolean);
-  const waiting = bad === "not_found_track_error" || bad === "empty_track_error";
-  if (!r.ok || bad) {
-    console.warn("[rtc]", method, path.replace(/[A-Za-z0-9_-]{20,}/g, "\u2026"), r.status, bad || "");
-    throw refuse(waiting ? 409 : 502, waiting ? "not_ready" : "video_service");
-  }
-  return d;
-}
-async function newSession(env) {
-  const { sessionId } = await call(env, "POST", "/sessions/new");
-  if (!SESSION.test(sessionId || "")) throw refuse(502, "video_service");
-  return sessionId;
-}
-var sdpOf = (v) => {
-  if (typeof v !== "string" || !v.startsWith("v=0") || v.length > MAX_SDP) throw refuse(400, "bad_request");
-  return v;
-};
-async function keyFor(env, session, uid) {
-  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.REALTIME_APP_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const sig = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(`legends-watch|${session}|${uid}`));
-  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-function same(a, b) {
-  if (typeof a !== "string" || a.length !== b.length) return false;
-  let d = 0;
-  for (let i = 0; i < b.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return d === 0;
-}
-async function send(env, { uid, onStage, body }) {
-  if (!onStage(uid)) throw refuse(403, "not_on_stage");
-  const sdp = sdpOf(body.sdp), tracks = Array.isArray(body.tracks) ? body.tracks : [];
-  if (!tracks.length || tracks.length > 2 || new Set(tracks.map((t) => t?.kind)).size !== tracks.length || !tracks.every((t) => TRACK[t?.kind] && MID.test(String(t.mid)))) throw refuse(400, "bad_request");
-  const session = await newSession(env);
-  const d = await call(env, "POST", `/sessions/${session}/tracks/new`, {
-    sessionDescription: { type: "offer", sdp },
-    tracks: tracks.map((t) => ({ location: "local", mid: String(t.mid), trackName: TRACK[t.kind] }))
-  });
-  return { session, sdp: d.sessionDescription?.sdp || "" };
-}
-async function presence(env, host, idToken) {
-  const emu = emulated(env);
-  const base = emu ? `http://${env.FIREBASE_DATABASE_EMULATOR_HOST || "127.0.0.1:9000"}` : env.FIREBASE_DATABASE_URL || "https://shadow-nexus-wave-default-rtdb.firebaseio.com";
-  const qs = new URLSearchParams({ auth: idToken });
-  if (emu) qs.set("ns", env.FIREBASE_DATABASE_NS || "shadow-nexus-wave-default-rtdb");
-  const r = await fetch(`${base}/legendsMesh/${host}/peers.json?${qs}`, { signal: AbortSignal.timeout(8e3) });
-  if (!r.ok) throw refuse(502, "presence_unavailable");
-  return new Map(Object.entries(await r.json() || {}));
-}
-async function watch(env, c, H, { uid, host, room, onStage, body }) {
-  const from = String(body.from || "");
-  if (!UID2.test(from) || from === uid) throw refuse(400, "bad_request");
-  if (!onStage(from)) throw refuse(403, "not_on_stage");
-  if (isBlocked(room, uid)) throw refuse(403, "blocked");
-  const peers = await presence(env, host, body.idToken);
-  const src = peers.get(from);
-  if (!peers.has(uid) || !src?.publish || !sendsCloud(src) || !SESSION.test(src.cf.s)) throw refuse(409, "not_ready");
-  if (!onStage(uid)) {
-    const place = queuePlace(new Map(peers).set(uid, { ...peers.get(uid), w: 1 }), uid, from, (u) => onStage(u) && peers.get(u)?.publish === true, (u) => isBlocked(room, u));
-    if (place >= CLOUD_MAX_VIEWERS) throw refuse(409, "full");
-  }
-  const session = await newSession(env);
-  const layer = { preferredRid: body.lite === true ? "b" : "a", priorityOrdering: "asciibetical", ridNotAvailable: "asciibetical" };
-  const kinds = ["audio", "video"].filter((k) => src.cf[k[0]] === true);
-  if (!kinds.length) throw refuse(409, "not_ready");
-  const d = await call(env, "POST", `/sessions/${session}/tracks/new`, {
-    tracks: kinds.map((k) => ({ location: "remote", sessionId: src.cf.s, trackName: TRACK[k], ...k === "video" ? { simulcast: layer } : {} }))
-  });
-  if (!onStage(uid)) await remember(env, c, H, host, uid, `${session}:${(d.tracks || []).map((t) => t.mid).filter((m) => MID.test(String(m))).join(",")}`);
-  return { session, key: await keyFor(env, session, uid), sdp: d.sessionDescription?.sdp || "" };
-}
-async function answer(env, uid, body) {
-  const session = String(body.session || "");
-  if (!SESSION.test(session) || !same(body.key, await keyFor(env, session, uid))) throw refuse(403, "not_yours");
-  await call(env, "PUT", `/sessions/${session}/renegotiate`, { sessionDescription: { type: "answer", sdp: sdpOf(body.sdp) } });
-  return { ok: true };
-}
-var docName = (env, c, H, host, uid) => `${H.dbRoot(env, c)}/rtcWatch/${host}_${uid}`;
-async function remember(env, c, H, host, uid, entry) {
-  await H.fs(env, c, "POST", `${H.dbRoot(env, c)}:commit`, { writes: [{
-    update: { name: docName(env, c, H, host, uid), fields: H.encFields({ host, uid }) },
-    updateMask: { fieldPaths: ["host", "uid"] },
-    updateTransforms: [{ fieldPath: "open", appendMissingElements: { values: [H.enc(entry)] } }, { fieldPath: "at", setToServerValue: "REQUEST_TIME" }]
-  }] }, await H.serviceToken(env));
-}
-async function drop(env, c, H, { uid, host, room, uids }) {
-  if (uid !== host) throw refuse(403, "host_only");
-  const out = [...new Set(Array.isArray(uids) ? uids.map(String) : [])].filter((u) => UID2.test(u) && room?.removed?.[u]).slice(0, 5);
-  const token = await H.serviceToken(env);
-  let closed = 0;
-  for (const u of out) {
-    let open = [];
-    try {
-      open = H.decFields((await H.fs(env, c, "GET", docName(env, c, H, host, u), null, token)).fields).open || [];
-    } catch (e) {
-      if (e.status !== 404) throw e;
-    }
-    if (!open.length) continue;
-    await Promise.all(open.slice(-KEEP).map(async (line2) => {
-      const [session, mids] = String(line2).split(":");
-      if (!SESSION.test(session) || !mids) return;
-      try {
-        await call(env, "PUT", `/sessions/${session}/tracks/close`, { tracks: mids.split(",").map((mid) => ({ mid })), force: true });
-        closed++;
-      } catch (e) {
-        if (!e.refusal) throw e;
-      }
-    }));
-    await H.fs(env, c, "DELETE", docName(env, c, H, host, u), null, token);
-  }
-  return { closed };
 }
 
 // legends/shared/push-kinds.js

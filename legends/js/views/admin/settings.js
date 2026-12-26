@@ -83,7 +83,7 @@ function liveVideo(d) {
   const paint = () => who.classList.toggle('hidden', mode.value !== 'test');
   paint();
   return panel({ title: 'Live video through Cloudflare', id: 'live-video', sub: `Off: video goes from phone to phone, for up to 12 viewers. On: up to ${now.limit} viewers. Cloudflare charges for what viewers watch once the free monthly amount is used up.` },
-    now.ready ? null : h('p.small', { 'data-video-keys': 'missing' }, 'The two Cloudflare keys have not been added yet, so nothing changes until they are.'),
+    now.ready ? null : h('p.small', { 'data-video-keys': 'missing' }, 'The secret REALTIME_APP_SECRET isn\'t on the server yet, so nothing changes until it is.'),
     h('label.field', h('span', 'Use it for'), mode), who,
     h('p.small.muted', 'A change counts from the next time somebody goes live. Turning it off also moves the viewers of a running live back to phone to phone when they next connect.'),
     h('div.adm-actions', actionBtn('Save live video', async () => {
