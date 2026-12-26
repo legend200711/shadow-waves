@@ -6,7 +6,7 @@
  * Moderators (badges, warnings, mutes, removals, the Moderator Dashboard) are in ui/live-mod.js.
  */
 import { giftingOpen } from '../core/android-app.js';
-import { h, raw, mount } from '../core/dom.js';
+import { h, raw, mount, append } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { navigate } from '../core/router.js';
 import { store } from '../core/store.js';
@@ -63,6 +63,7 @@ export async function render(root, { params }) {
   const viewersChip = h('span.pill.pill-dark', { 'data-viewers': '1' }, raw(icon('eye', 12)), '0');
   // Gifts received in this live (counted by the Worker; TEST gifts included, they move no coins).
   const giftsChip = h('span.pill.pill-dark', { 'data-gift-count': '1', title: 'Gifts this live' }, raw(icon('gift', 12)), '0');
+  const flamesChip = h('span.pill.pill-dark', { 'data-room-flames': '1', role: 'img', title: 'Flames (likes) in this live' });
   const hostChip = h('div.host-chip');
   const topRight = h('div.row.gap-sm');
   const bar = h('div.room-bar');
@@ -127,10 +128,11 @@ export async function render(root, { params }) {
     const since = ms(r.startedAt);
     if (since !== chatSince) { chatSince = since; paintChat(); }
     paintHost();
-    if (prev && lastFlames != null && r.flames > lastFlames) floatFlames(Math.min(8, r.flames - lastFlames));
+    if (prev && lastFlames != null && r.flames > lastFlames) floatFlames(Math.min(8, r.flames - lastFlames - L.takeSentFlames(hostUid)));
     lastFlames = r.flames;
     mount(viewersChip, raw(icon('eye', 12)), fmtNum(r.viewers));
     mount(giftsChip, raw(icon('gift', 12)), fmtNum(r.giftCount || 0));
+    giftsChip.classList.toggle('hidden', !giftingOpen() && !r.giftCount); // nothing to count while gifting is closed
     const nextRole = isHost ? 'host' : r.seats[me] ? 'guest' : 'viewer';
     if (nextRole !== role) switchRole(nextRole, role);
     if (isHost && !toldT) toldT = setTimeout(tellMyLegends, 5000);
@@ -559,7 +561,13 @@ export async function render(root, { params }) {
         h('div.hc-name.truncate', room.hostName), h('div.hc-sub.truncate', room.title)),
       !isHost ? followButton(hostUid, { size: 'xs' }) : null);
     const rec = isHost ? (recorder?.recording ? (recorder.session.state === 'paused' ? 'paused' : 'on') : null) : room.recording?.state || null;
-    mount(topRight, recBadge(rec), h('span.pill.pill-live', 'LIVE'), h('span.pill.pill-dark', { 'data-room-flames': '1' }, raw(icon('flame', 12)), fmtNum(room.flames)));
+    mount(topRight, recBadge(rec), h('span.pill.pill-live', 'LIVE'), flamesChip);
+    paintFlames();
+  }
+  function paintFlames() {
+    const n = room.flames + L.flamesWaiting(hostUid); // my own taps count at once
+    mount(flamesChip, raw(icon('flame', 12)), fmtNum(n));
+    flamesChip.setAttribute('aria-label', `${fmtNum(n)} ${n === 1 ? 'flame' : 'flames'}`);
   }
 
   /* ── Bottom bar per role ── */
@@ -641,9 +649,13 @@ export async function render(root, { params }) {
           people: () => [{ uid: hostUid, name: room.hostName, host: true }, ...Object.entries(room?.seats || {}).sort(([, a], [, b]) => a.slot - b.slot).map(([uid, s]) => ({ uid, name: s.name || 'Guest' }))].filter(p => p.uid !== me),
           contextFor: giftContext }) }, raw(icon('gift', 20))));
     }
-    btns.push(h('button.round-btn.lit', { 'aria-label': 'Send flames', 'data-live-flame': '1', onclick: () => { L.liveFlame(hostUid); floatFlames(1); } }, raw(icon('flame', 22))));
+    // Likes come from tapping the screen (below). This one is for a keyboard or a screen reader, and only shows for them.
+    if (!isHost) btns.push(h('button.round-btn.lit.key-only', { type: 'button', 'aria-label': 'Send flames', 'data-live-flame': '1', onclick: () => sendFlame() }, raw(icon('flame', 22))));
     btns.push(h('button.round-btn', { 'aria-label': 'More', onclick: moreMenu }, raw(icon('more', 20))));
-    mount(bar, btns);
+    // The chat box stays where it is: taken out and put back, it would lose the keyboard in the middle of a word.
+    if (chatForm.parentNode !== bar) mount(bar, chatForm);
+    while (bar.lastChild !== chatForm) bar.lastChild.remove();
+    append(bar, btns.slice(1));
     mount(tools, rail);
     relayout();
   }
@@ -655,6 +667,27 @@ export async function render(root, { params }) {
       wrap.appendChild(f); setTimeout(() => f.remove(), 2000);
     }, i * 120);
   }
+
+  /* ── Tap the screen to like ── anywhere on the cameras or beside the chat's words. In a battle a tap on a
+     camera is a tap for that person, the same as the flame button on it. The host doesn't like their own live. */
+  function sendFlame(x, y) {
+    L.liveFlame(hostUid); paintFlames();
+    if (x === undefined) return floatFlames(1);
+    if (wrap.querySelectorAll('.flame-tap').length > 24) return;
+    const f = h('div.flame-float.flame-tap', { style: { '--dx': `${Math.random() * 50 - 25}px`, left: `${x - 17}px`, top: `${y - 17}px`, right: 'auto', bottom: 'auto' } }, raw(icon('flame', 34)));
+    wrap.appendChild(f); setTimeout(() => f.remove(), 2000);
+  }
+  let wasTyping = false; // the browser takes the focus away between the touch and the click
+  wrap.addEventListener('pointerdown', () => { wasTyping = document.activeElement === chatInput; }, true);
+  wrap.addEventListener('click', e => {
+    if (!room || ended || out || !e.target.closest('.stage, .room-chat') || e.target.closest('button, a, input, [role="button"], .chat-line b')) return;
+    if (wasTyping) { wasTyping = false; return chatInput.blur(); } // this tap only puts the keyboard away
+    const theirs = e.target.closest('.tile-live')?.querySelector('[data-stage-flame], [data-battle-flame]');
+    if (theirs) return theirs.click();
+    if (isHost) return;
+    const r = wrap.getBoundingClientRect();
+    sendFlame(e.clientX - r.left, e.clientY - r.top);
+  });
 
   /* ── Viewer: incoming stage invite ── */
   let inviteBanner = null;

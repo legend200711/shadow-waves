@@ -214,16 +214,24 @@ export const chatMutedUntil = (room, uid) => mutedUntil(room, uid, serverNow());
 export const setModBadges = (hostUid, mods) => updateDoc(roomRef(hostUid), { mods });
 
 /* ── Flames in live (batched to keep writes low) ── */
-let pending = 0, timer = null, pendingHost = null;
+const FLAME_EVERY = 2000, FLAME_MAX = 25; // the rules take 1–25 per write
+let pending = 0, timer = null, pendingHost = null, sent = 0;
 export function liveFlame(hostUid) {
-  pendingHost = hostUid; pending++;
-  if (!timer) timer = setTimeout(flush, 1200);
+  if (pendingHost !== hostUid) { if (pending) flush(); pending = 0; sent = 0; pendingHost = hostUid; }
+  pending = Math.min(pending + 1, FLAME_MAX * 4);
+  if (!timer) timer = setTimeout(flush, FLAME_EVERY);
 }
 function flush() {
-  const n = Math.min(pending, 25), host = pendingHost;
-  pending = 0; timer = null;
+  const n = Math.min(pending, FLAME_MAX), host = pendingHost;
+  clearTimeout(timer); timer = null;
+  pending -= n; sent += n;
   if (n > 0) updateDoc(roomRef(host), { flames: increment(n) }).catch(e => console.warn('[live] flame', e.code));
+  if (pending > 0) timer = setTimeout(flush, FLAME_EVERY); // very fast taps: the rest goes next
 }
+/** My flames that aren't in the room's count yet. */
+export const flamesWaiting = hostUid => (pendingHost === hostUid ? pending : 0);
+/** How many of the flames that just arrived in the room's count were mine (they were shown when I tapped). */
+export const takeSentFlames = hostUid => { if (pendingHost !== hostUid) return 0; const n = sent; sent = 0; return n; };
 
 /* ── Presence / viewer count ── */
 export function joinPresence(hostUid) {
