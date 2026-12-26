@@ -1,6 +1,6 @@
-// GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/worker/media-api.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/shared/live-mod.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
+// GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/worker/media-api.js + legends/shared/accounts.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/shared/live-mod.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
 // For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild with `npm run build:worker`.
-// esbuild 0.28.2 · sources sha256 645d6e57d5b8c92376eb676bf89ad00be4cb83b5a19ed9c7b9f0cf47fb0c2cf2
+// esbuild 0.28.2 · sources sha256 1e04304ccdce5ee481aa0b115345ef6434fa4a0776e027cb32c6e73a6ae8afd4
 
 // legends/shared/gift-catalog.js
 var GIFTS = [
@@ -516,6 +516,10 @@ async function handleMedia(request, env, c, h) {
   if (!env.BUCKET) return h.json(c, 503, { error: "not_configured", message: "R2 bucket binding BUCKET is missing on the Worker." });
   return route(request, env, c, h);
 }
+
+// legends/shared/accounts.js
+var usedLegends = (u) => !!(u?.legendsVersion || u?.lastActiveAt);
+var oldSiteCopy = (u) => !!u?.linkedToShadowNexusSocial && !usedLegends(u);
 
 // legends/shared/admin-roles.js
 var ROLES = {
@@ -1348,7 +1352,7 @@ async function opUsersSearch({ db, body, f, svc }) {
   if (filter === "suspended" || filter === "banned") rows = await db.query({ from: "users", where: f.eq("moderation.status", filter), limit: 200 });
   else if (filter === "live_restricted") rows = await db.query({ from: "users", where: f.gt("moderation.liveUntil", /* @__PURE__ */ new Date()), limit: 200 });
   else if (filter === "admins") rows = await db.list((await adminRecords(db)).map((r) => `users/${r._id}`));
-  else if (!q) rows = await db.query({ from: "users", orderBy: [["createdAt", "DESCENDING"]], limit: 40 });
+  else if (!q) rows = await db.query({ from: "users", orderBy: [["createdAt", "DESCENDING"]], limit: 120 });
   if (q) {
     const lower = q.replace(/^@/, "").toLowerCase();
     if (filter !== "all") rows = rows.filter((u) => `${u.displayNameLower || ""} ${u.usernameLower || ""} ${u._id}`.toLowerCase().includes(lower));
@@ -1363,6 +1367,8 @@ async function opUsersSearch({ db, body, f, svc }) {
       rows = (await Promise.all(tasks.map((t) => t.catch(() => [])))).flat().filter((u) => !seen.has(u._id) && seen.add(u._id));
     }
   }
+  if (filter === "all") rows = rows.filter((u) => !oldSiteCopy(u) || q && (u._id === q || q.includes("@", 1)));
+  if (filter === "all" && !q) rows = rows.slice(0, 40);
   const roles = await db.getMany(rows.map((u) => `adminRoles/${u._id}`));
   return { users: rows.slice(0, 100).map((u) => ({ ...publicUser(u), adminRole: roleOf(u._id, roles.get(`adminRoles/${u._id}`))?.role || null })) };
 }

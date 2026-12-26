@@ -186,6 +186,19 @@ async function until(fn, ms = 8000, step = 250) { const t = Date.now(); while (D
   await A.page.fill('#searchInput', 'bex');
   ok(await until(() => A.page.evaluate(() => document.body.innerText.includes('Bex Vale'))), 'search finds Bex');
   await A.page.screenshot({ path: `${OUT}/10-search.png` });
+  // suggestions: accounts from the older Shadow Nexus Social site only once they have used LEGENDS
+  const old = (u, n, extra = {}) => H.adminSet(`users/${u}`, { uid: u, username: u, usernameLower: u, displayName: n, displayNameLower: n.toLowerCase(), followerCount: 900, ...extra });
+  await Promise.all([old('oldnexus', 'Old Nexus'), old('cameback', 'Came Back', { lastActiveAt: new Date() }), old('joinedhere', 'Joined Here', { legendsVersion: 1 }),
+    old('nexuscopy', 'Nexus Copy', { linkedToShadowNexusSocial: true }), old('nexusjoined', 'Nexus Joined', { linkedToShadowNexusSocial: true, legendsVersion: 1 })]);
+  await H.go(A.page, '/home'); await H.go(A.page, '/search');
+  const suggested = () => A.page.evaluate(() => [...document.querySelectorAll('.label')].find(l => /Suggested Legends/i.test(l.textContent)).parentElement.nextElementSibling.innerText);
+  ok(await until(async () => { const t = await suggested(); return t.includes('Came Back') && t.includes('Joined Here'); }), 'suggested: who joined LEGENDS, and an older account that came back');
+  ok(!(await suggested()).includes('Old Nexus'), 'an older account that never used LEGENDS is not suggested');
+  await A.page.fill('#searchInput', 'oldnexus');
+  ok(await until(() => A.page.evaluate(() => document.body.innerText.includes('Old Nexus'))), 'searching its name still finds it');
+  await A.page.fill('#searchInput', 'nexus');
+  ok(await until(() => A.page.evaluate(() => document.body.innerText.includes('Nexus Joined'))) && !(await A.page.evaluate(() => document.body.innerText.includes('Nexus Copy'))), 'the older site\'s unused copy of a profile is not found; one that joined LEGENDS is');
+  await Promise.all(['oldnexus', 'cameback', 'joinedhere', 'nexuscopy', 'nexusjoined'].map(u => H.adminDelete(`users/${u}`)));
 
   // gift on a post (wallet seeded by admin)
   await H.adminSet(`wallets/${bUid}`, { uid: bUid, shadowCoins: 500 });
