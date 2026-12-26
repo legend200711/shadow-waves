@@ -664,6 +664,7 @@ button.ls-record:focus-visible { outline-offset: -2px; }
 .ls-text { flex: 1; min-width: 0; }
 .ls-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 14.5px; font-weight: 600; line-height: 1.3; }
 .ls-sub { display: block; margin-top: 1px; font-size: 12px; letter-spacing: 0; text-wrap: balance; line-height: 1.35; color: #93a5c4; }
+@media (max-width: 419px) { .ls-record { gap: 10px; padding-inline: 12px; } .ls-split .ls-sub { font-size: 11px; letter-spacing: -.02em; margin-right: -8px; } } /* each split on one line */
 .ls-soon { padding: 2px 8px; border-radius: 99px; background: rgba(127, 227, 255, .13); color: #9be9ff; font-size: 11px; font-weight: 600; }
 .ls-record > .mod-chev { flex-shrink: 0; transform: rotate(180deg); color: var(--muted); }
 .live-setup [data-live-status]:not(:empty) { margin-top: 12px; }
