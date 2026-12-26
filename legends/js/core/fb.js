@@ -10,7 +10,7 @@ export {
 } from 'https://www.gstatic.com/firebasejs/12.18.0/firebase-auth.js';
 
 export {
-  doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, collection, collectionGroup,
+  doc, getDoc, getDocFromServer, getDocs, setDoc, updateDoc, deleteDoc, addDoc, collection, collectionGroup,
   query, where, orderBy, limit, startAfter, onSnapshot, serverTimestamp, increment,
   writeBatch, runTransaction, arrayUnion, arrayRemove, deleteField, Timestamp,
   getCountFromServer, documentId, connectFirestoreEmulator,
