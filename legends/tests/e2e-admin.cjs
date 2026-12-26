@@ -416,6 +416,23 @@ const noSideScroll = page => page.evaluate(() => document.documentElement.scroll
   await owner.page.click('[data-admin-enter]');
   ok(!!(await until(() => owner.page.$('[data-admin-section="overview"]'), 15000)), 'with the authenticator code the owner is in');
 
+  // ── Clear the battle history (the owner, before launch) ──
+  for (const b of await H.adminList('battles')) await H.adminDelete(`battles/${b._id || b.id}`);
+  for (const l of await H.adminList('liveRooms')) await H.adminPatch(`liveRooms/${l._id || l.id || l.hostId}`, { battleId: null, battleLobby: null });
+  await H.adminSet('battles/old1', { kind: 'duel', a: OWNER_UID, b: 'rival', participants: [OWNER_UID, 'rival'], aName: 'Owner', bName: 'Rival', scoreA: 0, scoreB: 58, winner: 'rival', status: 'ended', durationSec: 60, startsAt: Date.now() - 400e3, endsAt: Date.now() - 300e3, createdAt: new Date() });
+  await H.adminSet(`battleStats/${OWNER_UID}`, { wins: 0, losses: 1, draws: 0, total: 1, streak: 0, best: 0 });
+  await H.go(owner.page, '/legend'); await owner.page.click('[data-tab="battles"]').catch(() => owner.page.click('text=Battles'));
+  ok(!!(await until(() => owner.page.$('[data-battle="old1"]'), 10000)), 'before: the Legend File lists the battle');
+  await H.go(owner.page, '/admin/battles');
+  ok(!!(await until(() => owner.page.$('[data-reset-count="1-1"]'), 10000)), 'Battles: the owner sees what clearing would delete');
+  await owner.page.click('[data-reset-battles]'); await owner.page.waitForSelector('#adm-f-confirm');
+  ok(await owner.page.$eval('[data-submit]', b => b.disabled), 'the button stays off until CLEAR is typed');
+  await wait(500); await shot(owner.page, '84-battles-reset');
+  await owner.page.fill('#adm-f-confirm', 'CLEAR'); await owner.page.click('[data-submit]');
+  ok(!!(await until(() => owner.page.$('[data-reset-count="0-0"]'), 10000)) && await owner.page.$eval('[data-reset-battles]', b => b.disabled), 'the history is cleared and there is nothing left to clear');
+  await H.go(owner.page, '/legend'); await owner.page.click('[data-tab="battles"]').catch(() => owner.page.click('text=Battles'));
+  ok(!!(await until(() => owner.page.evaluate(() => /No battles yet/.test(document.body.innerText)), 10000)) && !(await owner.page.$('[data-battle]')), 'after: the Legend File starts fresh');
+
   // ── Layouts: phone, tablet, desktop ──
   const sizes = [['phone', 390, 844], ['tablet', 820, 1180], ['desktop', 1366, 900]];
   let wide = true;

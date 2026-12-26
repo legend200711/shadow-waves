@@ -57,6 +57,7 @@ const MESSAGES = {
   built_in_gift: 'Built-in gifts can be turned off, not deleted.',
   unsupported_type: 'That file type isn\'t supported.',
   too_large: 'That file is too large.',
+  battle_running: 'A battle is on right now. Wait until it has ended, then try again.',
   not_live: 'That live has already ended.',
   not_found: 'Not found. It may have been removed.',
   user_not_found: 'That account doesn\'t exist.',

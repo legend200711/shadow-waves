@@ -2,7 +2,8 @@
 import { h, raw, mount } from '../../core/dom.js';
 import { icon } from '../../ui/icons.js';
 import { admin } from '../../services/admin.js';
-import { panel, table, badge, load, n, dateTime, ago, tabs, emptyBlock } from '../../ui/admin/kit.js';
+import { panel, table, badge, load, n, dateTime, ago, tabs, emptyBlock, typedConfirm } from '../../ui/admin/kit.js';
+import { toast } from '../../ui/toast.js';
 
 const TAPS_NOTE = 'Taps are the only way to win a battle. Gifts never count toward battle scores.';
 const statusBadge = s => badge(s === 'active' ? 'Running' : s, s === 'active' ? 'live' : s === 'cancelled' ? 'orange' : 'blue');
@@ -20,7 +21,28 @@ export function battleCard(b) {
     h('p.tiny.muted', b.status === 'active' && b.endsAt ? `Ends at ${new Date(b.endsAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}.` : b.winner != null ? (b.winner === 'draw' ? 'Draw (equal taps).' : `Winner: ${winnerText(b)} (most taps).`) : b.cancelledBy === 'admin' ? 'Cancelled by an admin (tap scores kept).' : ''));
 }
 
-export async function render(el, { query, go }) {
+const count = (x, one, many) => `${n(x)} ${x === 1 ? one : many}`;
+/** The owner only: start everybody's battle history again. One step after another until the Worker says done. */
+function resetPanel(onDone) {
+  const box = h('div');
+  const run = () => load(box, () => admin('battles/reset', { preview: true }), d => [
+    h('p.small', { 'data-reset-count': `${d.battles}-${d.records}` }, `${count(d.battles, 'battle', 'battles')} and the records of ${count(d.records, 'Legend', 'Legends')}.`),
+    d.running ? h('p.small.muted', { 'data-reset-running': '1' }, 'A battle is on right now: wait until it has ended.') : null,
+    h('button.btn.btn-danger', { 'data-reset-battles': '1', disabled: !!d.running || !(d.battles + d.records), onclick: async () => {
+      const done = await typedConfirm({ title: 'Clear the battle history', expect: 'CLEAR', submit: 'Clear battle history',
+        message: 'This deletes every finished battle and everybody\'s wins, losses, draws and win streaks. There is no undo. Accounts, posts, followers, lives, gifts and coins stay as they are.',
+        onSubmit: async v => {
+          for (let i = 0; i < 200; i++) if ((await admin('battles/reset', { confirm: v.confirm })).done) return true;
+          throw Object.assign(new Error('busy'), { code: 'busy' });
+        } });
+      if (done) toast('Battle history cleared.');
+      run(); onDone();
+    } }, 'Clear battle history')]);
+  run();
+  return panel({ title: 'Clear battle history', sub: 'For a fresh start, for example right before launch. Only the owner sees this.', id: 'battles-reset' }, box);
+}
+
+export async function render(el, { query, go, me }) {
   const id = query.get('id');
   if (id) return detail(el, id, go);
   let status = query.get('status') || 'active';
@@ -31,6 +53,7 @@ export async function render(el, { query, go }) {
   const paint = () => mount(head, tabs([['active', 'Running now'], ['recent', 'History']], status, s => { status = s; paint(); run(); }));
   paint();
   el.append(h('div.notice.info.adm-note', { 'data-taps-only': '1' }, raw(icon('battle', 16)), TAPS_NOTE), panel({ title: 'Battles', id: 'battles' }, head, box));
+  if (me.admin.role === 'owner') el.append(resetPanel(run));
   run();
   const timer = setInterval(() => { if (status === 'active' && document.visibilityState === 'visible' && box.isConnected) run(); }, 15e3);
   return () => clearInterval(timer);
