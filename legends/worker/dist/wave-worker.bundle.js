@@ -1,6 +1,6 @@
-// GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/worker/media-api.js + legends/shared/accounts.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/shared/live-mod.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
+// GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/worker/media-api.js + legends/shared/live-video.js + legends/shared/accounts.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/shared/live-mod.js + legends/worker/live-mod-api.js + legends/worker/rtc-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
 // For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild with `npm run build:worker`.
-// esbuild 0.28.2 · sources sha256 7bcc95958ac781cf71d797ac6ebf818c2a2c43d1dc7942656aa21d23ed77e828
+// esbuild 0.28.2 · sources sha256 3faa873371ddd1b71b669396ccaab55e66486e1d980e8415aee7d81862a17a68
 
 // legends/shared/gift-catalog.js
 var GIFTS = [
@@ -517,6 +517,26 @@ async function handleMedia(request, env, c, h) {
   return route(request, env, c, h);
 }
 
+// legends/shared/live-video.js
+var VIDEO_MODES = ["off", "test", "on"];
+var CLOUD_MAX_VIEWERS = 50;
+var MAX_TEST_HOSTS = 5;
+function cloudAllowed(cfg, hostUid) {
+  if (cfg?.mode === "on") return true;
+  return cfg?.mode === "test" && Array.isArray(cfg.hosts) && cfg.hosts.includes(hostUid);
+}
+var sendsCloud = (p) => !!p?.cf?.s;
+function viaCloud(from, to, toPublishes) {
+  if (!sendsCloud(from) || !to?.w) return false;
+  return toPublishes ? sendsCloud(to) && !!from.w : true;
+}
+function queuePlace(peers, uid, from, isPublisher, isRefused = () => false) {
+  const src = peers.get(from), way = viaCloud(src, peers.get(uid), false);
+  const line2 = [...peers].filter(([u, p]) => !isPublisher(u) && !isRefused(u) && viaCloud(src, p, false) === way).sort((a, b) => (a[1].ts || 0) - (b[1].ts || 0) || (a[0] < b[0] ? -1 : 1));
+  const i = line2.findIndex(([u]) => u === uid);
+  return i < 0 ? Infinity : i;
+}
+
 // legends/shared/accounts.js
 var usedLegends = (u) => !!(u?.legendsVersion || u?.lastActiveAt);
 var oldSiteCopy = (u) => !!u?.linkedToShadowNexusSocial && !usedLegends(u);
@@ -710,12 +730,12 @@ function makeDb(env, c, H, bearer) {
   const root = H.dbRoot(env, c);
   const name = (p) => `${root}/${p}`;
   const fromDoc = (d) => ({ ...H.decFields(d.fields || {}), _id: d.name.split("/").pop(), _path: d.name.slice(root.length + 1) });
-  const call = (method, path, body) => H.fs(env, c, method, path, body, bearer);
+  const call2 = (method, path, body) => H.fs(env, c, method, path, body, bearer);
   async function getMany(paths, transaction) {
     const map = new Map(paths.map((p) => [p, null]));
     for (const part2 of chunk([...new Set(paths)], 100)) {
       if (!part2.length) continue;
-      const got = await call("POST", `${root}:batchGet`, { documents: part2.map(name), ...transaction ? { transaction } : {} });
+      const got = await call2("POST", `${root}:batchGet`, { documents: part2.map(name), ...transaction ? { transaction } : {} });
       for (const x of got) if (x.found) map.set(x.found.name.slice(root.length + 1), fromDoc(x.found));
     }
     return map;
@@ -727,7 +747,7 @@ function makeDb(env, c, H, bearer) {
     // what notice() wrote: once the request has succeeded, their phones hear about it (push-api.js)
     async get(path) {
       try {
-        return fromDoc(await call("GET", `${root}/${path}`));
+        return fromDoc(await call2("GET", `${root}/${path}`));
       } catch (e) {
         if (e.status === 404) return null;
         throw e;
@@ -746,14 +766,14 @@ function makeDb(env, c, H, bearer) {
       if (q.orderBy) sq.orderBy = q.orderBy.map(([f, d]) => ({ field: { fieldPath: f }, direction: d || "ASCENDING" }));
       if (q.limit) sq.limit = q.limit;
       if (q.startAfter) sq.startAt = { values: q.startAfter.map((v) => v && v.ref ? { referenceValue: name(v.ref) } : H.enc(v)), before: false };
-      const res = await call("POST", `${parent}:runQuery`, { structuredQuery: sq });
+      const res = await call2("POST", `${parent}:runQuery`, { structuredQuery: sq });
       return res.filter((r) => r.document).map((r) => fromDoc(r.document));
     },
     /** Aggregations over one collection: aggs { alias: ['count'] | ['sum', field] }. */
     async agg(from, where, aggs, parent, transaction) {
       const sq = { from: [{ collectionId: from }] };
       if (where) sq.where = where;
-      const res = await call("POST", `${parent ? `${root}/${parent}` : root}:runAggregationQuery`, { ...transaction ? { transaction } : {}, structuredAggregationQuery: {
+      const res = await call2("POST", `${parent ? `${root}/${parent}` : root}:runAggregationQuery`, { ...transaction ? { transaction } : {}, structuredAggregationQuery: {
         structuredQuery: sq,
         aggregations: Object.entries(aggs).map(([alias, [kind, field]]) => kind === "sum" ? { alias, sum: { field: { fieldPath: field } } } : { alias, count: {} })
       } });
@@ -763,24 +783,24 @@ function makeDb(env, c, H, bearer) {
     count: (from, where, parent) => db.agg(from, where, { n: ["count"] }, parent).then((r) => r.n),
     /** fn(transaction) with everything it reads as of one moment. */
     async snapshot(fn) {
-      const { transaction } = await call("POST", `${root}:beginTransaction`, { options: { readOnly: {} } });
+      const { transaction } = await call2("POST", `${root}:beginTransaction`, { options: { readOnly: {} } });
       try {
         return await fn(transaction);
       } finally {
-        await call("POST", `${root}:rollback`, { transaction }).catch(() => {
+        await call2("POST", `${root}:rollback`, { transaction }).catch(() => {
         });
       }
     },
     async commit(writes) {
-      for (const part2 of chunk(writes, 450)) if (part2.length) await call("POST", `${root}:commit`, { writes: part2 });
+      for (const part2 of chunk(writes, 450)) if (part2.length) await call2("POST", `${root}:commit`, { writes: part2 });
     },
     /**
      * Adds 1 to a number and returns the new number, in one step: right however many do it at the same
      * moment, and nobody has to wait. drop: fields to remove along the way.
      */
-    async count1(path, field, { mustExist = false, drop = [] } = {}) {
-      const w = { update: { name: name(path), fields: {} }, updateMask: { fieldPaths: drop }, updateTransforms: [{ fieldPath: field, increment: H.enc(1) }], ...mustExist ? { currentDocument: { exists: true } } : {} };
-      const r = await call("POST", `${root}:commit`, { writes: [w] });
+    async count1(path, field, { mustExist = false, drop: drop2 = [] } = {}) {
+      const w = { update: { name: name(path), fields: {} }, updateMask: { fieldPaths: drop2 }, updateTransforms: [{ fieldPath: field, increment: H.enc(1) }], ...mustExist ? { currentDocument: { exists: true } } : {} };
+      const r = await call2("POST", `${root}:commit`, { writes: [w] });
       return Number(r.writeResults[0].transformResults[0].integerValue);
     },
     /** fn(D) → { writes, result }; D(path) is the document as read in the transaction (or null). */
@@ -788,8 +808,8 @@ function makeDb(env, c, H, bearer) {
       const before = db.notices.length;
       for (let attempt = 0; attempt < 5; attempt++) {
         db.notices.length = before;
-        const { transaction } = await call("POST", `${root}:beginTransaction`, {});
-        const rollback = () => call("POST", `${root}:rollback`, { transaction }).catch(() => {
+        const { transaction } = await call2("POST", `${root}:beginTransaction`, {});
+        const rollback = () => call2("POST", `${root}:rollback`, { transaction }).catch(() => {
         });
         let out;
         try {
@@ -804,7 +824,7 @@ function makeDb(env, c, H, bearer) {
           return out.result;
         }
         try {
-          await call("POST", `${root}:commit`, { writes: out.writes, transaction });
+          await call2("POST", `${root}:commit`, { writes: out.writes, transaction });
           return out.result;
         } catch (e) {
           if (e.fsStatus === "ABORTED") continue;
@@ -1281,7 +1301,7 @@ async function safe(p) {
 async function opDashboard({ db, f, svc }) {
   const t = Date.now(), today = utcDay(t);
   const since = (ms) => new Date(t - ms);
-  const [registered, newToday, active7, active30, dayDoc, presence, rooms, battles, coins, earnings, gifts24, gifts7, reports, appeals, pendingAdj] = await Promise.all([
+  const [registered, newToday, active7, active30, dayDoc, presence2, rooms, battles, coins, earnings, gifts24, gifts7, reports, appeals, pendingAdj] = await Promise.all([
     safe(db.count("users")),
     safe(db.count("users", f.gte("createdAt", new Date(today * DAY)))),
     safe(db.count("users", f.gte("lastActiveAt", since(7 * DAY)))),
@@ -1302,7 +1322,7 @@ async function opDashboard({ db, f, svc }) {
   const viewers = live ? await pool(live.slice(0, 60), 10, (r) => svc.rtdb(`livePresence/${r._id}`, { shallow: true }).then((v) => Object.keys(v || {}).length).catch(() => 0)) : null;
   return {
     generatedAt: t,
-    users: { registered, newToday, activeToday: dayDoc?.error ? dayDoc : num2(dayDoc?.count), active7d: active7, active30d: active30, online: presence?.error ? presence : presence.online, onlineInLegends: presence?.error ? null : presence.legends },
+    users: { registered, newToday, activeToday: dayDoc?.error ? dayDoc : num2(dayDoc?.count), active7d: active7, active30d: active30, online: presence2?.error ? presence2 : presence2.online, onlineInLegends: presence2?.error ? null : presence2.legends },
     live: live ? { active: live.length, cohosts: live.reduce((s, r) => s + Object.keys(r.seats || {}).length, 0), viewers: viewers.reduce((a, b) => a + b, 0), battling: live.filter((r) => r.battleId).length } : rooms,
     battles: { active: battles },
     coins: coins?.error ? coins : { circulation: coins.coins, wallets: coins.n, creatorAvailable: earnings?.error ? null : earnings.available, creatorLifetime: earnings?.error ? null : earnings.lifetime },
@@ -1341,6 +1361,11 @@ async function opHealth({ db, env, svc, A, H }) {
       return "configured";
     }),
     timed("turn_relay", async () => env.TURN_KEY_ID && env.TURN_KEY_API_TOKEN ? "configured" : "not configured (STUN only)"),
+    timed("cloud_video", async () => {
+      const s = await db.get("siteSettings/liveVideo");
+      const keys = !!(env.REALTIME_APP_ID && env.REALTIME_APP_SECRET);
+      return `${VIDEO_MODES.includes(s?.mode) ? s.mode : "off"}${keys ? "" : " (keys not added)"}`;
+    }),
     timed("gifting", () => db.get("platformSettings/gifts").then((s) => s?.enabled === false ? "turned off" : "on")),
     timed("maintenance", () => db.get("siteSettings/features").then((s) => s?.maintenance ? "ON" : "off"))
   ]);
@@ -2309,8 +2334,9 @@ async function opAnalytics({ db, body, f }) {
 }
 var BATTLE_LENGTHS = [60, 180, 300];
 var FEATURE_KEYS = { live: true, battles: true, gifts: true, dailyFlame: true, uploads: true, registrations: true, maintenance: false };
-async function opSettingsGet({ A, db }) {
-  const m = await db.getMany(["siteSettings/features", "siteSettings/app", "platformSettings/gifts", "siteSettings/dailyFlame", "adminConfig/security"]);
+var liveVideoOf = (s) => ({ mode: VIDEO_MODES.includes(s?.mode) ? s.mode : "off", names: Array.isArray(s?.names) ? s.names : [] });
+async function opSettingsGet({ A, db, env }) {
+  const m = await db.getMany(["siteSettings/liveVideo", "siteSettings/features", "siteSettings/app", "platformSettings/gifts", "siteSettings/dailyFlame", "adminConfig/security"]);
   const feat = m.get("siteSettings/features") || {};
   const features = Object.fromEntries(Object.entries(FEATURE_KEYS).map(([k, d]) => [k, typeof feat[k] === "boolean" ? feat[k] : d]));
   features.gifts = m.get("platformSettings/gifts")?.enabled !== false;
@@ -2320,6 +2346,7 @@ async function opSettingsGet({ A, db }) {
     features,
     maintenanceMessage: feat.maintenanceMessage || "",
     app: { defaultBattleSeconds: BATTLE_LENGTHS.includes(num2(app.defaultBattleSeconds)) ? num2(app.defaultBattleSeconds) : 180, testCoinsEnabled: m.get("platformSettings/gifts")?.testCoinsEnabled !== false },
+    liveVideo: { ...liveVideoOf(m.get("siteSettings/liveVideo")), ready: !!(env.REALTIME_APP_ID && env.REALTIME_APP_SECRET), limit: CLOUD_MAX_VIEWERS },
     security: A.perms.includes("security.manage") ? await securityConfig(db) : null,
     updatedAt: feat.updatedAt || null
   };
@@ -2357,6 +2384,17 @@ async function opSettingsSave({ A, db, body }) {
       after.testCoinsEnabled = testCoinsEnabled;
       writes.push(db.set("platformSettings/gifts", { testCoinsEnabled }, { merge: true }));
     }
+  } else if (section === "liveVideo") {
+    if (!VIDEO_MODES.includes(v.mode)) throw fail(400, "bad_request", { field: "mode" });
+    const names = [...new Set((Array.isArray(v.names) ? v.names : []).map((n) => String(n).trim().replace(/^@/, "").toLowerCase()).filter(Boolean))];
+    if (names.length > MAX_TEST_HOSTS || !names.every((n) => /^[a-z0-9_.]{3,24}$/.test(n))) throw fail(400, "bad_request", { field: "names" });
+    const found = names.length ? await db.getMany(names.map((n) => `usernames/${n}`)) : /* @__PURE__ */ new Map();
+    const hosts = names.map((n) => found.get(`usernames/${n}`)?.uid || null), missing = names.filter((n, i) => !hosts[i]);
+    if (missing.length) throw fail(404, "user_not_found", { names: missing });
+    if (v.mode === "test" && !hosts.length) throw fail(400, "bad_request", { field: "names" });
+    before = liveVideoOf(await db.get("siteSettings/liveVideo"));
+    after = { mode: v.mode, names };
+    writes.push(db.set("siteSettings/liveVideo", { ...after, hosts, updatedBy: A.uid }, { merge: true, serverTime: ["updatedAt"] }));
   } else if (section === "security") {
     if (!A.perms.includes("security.manage")) throw fail(403, "forbidden", { perm: "security.manage" });
     before = await securityConfig(db);
@@ -3366,6 +3404,173 @@ async function handleLiveMod(request, env, c, H) {
   }
 }
 
+// legends/worker/rtc-api.js
+var API = "https://rtc.live.cloudflare.com/v1";
+var UID2 = /^[A-Za-z0-9_-]{1,128}$/;
+var SESSION = /^[A-Za-z0-9_-]{8,128}$/;
+var MID = /^[A-Za-z0-9]{1,8}$/;
+var MAX_SDP = 6e4;
+var KEEP = 12;
+var TRACK = { audio: "mic", video: "camera" };
+var cloudVideoReady = (env) => !!(env.REALTIME_APP_ID && env.REALTIME_APP_SECRET);
+var refuse = (status, code) => Object.assign(new Error(code), { refusal: status });
+var calls = /* @__PURE__ */ new Map();
+function brake(uid) {
+  const t = Date.now(), b = calls.get(uid);
+  if (!b || t - b.start > 6e4) {
+    if (calls.size > 5e3) calls.clear();
+    calls.set(uid, { start: t, n: 1 });
+    return;
+  }
+  if (++b.n > 90) throw refuse(429, "rate_limited");
+}
+async function handleRtc(request, env, c, H) {
+  const op = new URL(request.url).pathname.slice("/legends/rtc/".length);
+  const body = await request.json().catch(() => ({}));
+  const claims = await H.verify(env, c, body.idToken);
+  if (!claims) return H.json(c, 401, { error: "unauthorized" });
+  const uid = claims.sub;
+  try {
+    if (!cloudVideoReady(env)) throw refuse(409, "off");
+    brake(uid);
+    if (op === "answer") return H.json(c, 200, await answer(env, uid, body));
+    const host = String(body.host || "");
+    if (!UID2.test(host)) throw refuse(400, "bad_request");
+    const [room, cfg] = await Promise.all(["liveRooms/" + host, "siteSettings/liveVideo"].map((p) => H.getAsUser(env, c, p, body.idToken)));
+    if (op === "drop") return H.json(c, 200, await drop(env, c, H, { uid, host, room, uids: body.uids }));
+    if (!cloudAllowed(cfg, host)) throw refuse(409, "off");
+    if (room?.status !== "live") throw refuse(409, "not_live");
+    const onStage = (u) => u === host || !!room.seats?.[u];
+    if (op === "send") return H.json(c, 200, await send(env, { uid, onStage, body }));
+    if (op === "watch") return H.json(c, 200, await watch(env, c, H, { uid, host, room, onStage, body }));
+    return H.json(c, 404, { error: "not_found" });
+  } catch (e) {
+    if (e.refusal) return H.json(c, e.refusal, { error: e.message });
+    throw e;
+  }
+}
+var emulated = (env) => env.LEGENDS_EMULATOR === "1" && !!env.FIRESTORE_EMULATOR_HOST;
+async function call(env, method, path, body) {
+  const base = emulated(env) && env.REALTIME_API_BASE ? env.REALTIME_API_BASE : API;
+  const r = await fetch(`${base}/apps/${encodeURIComponent(env.REALTIME_APP_ID)}${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${env.REALTIME_APP_SECRET}`, ...body ? { "Content-Type": "application/json" } : {} },
+    body: body ? JSON.stringify(body) : void 0,
+    signal: AbortSignal.timeout(1e4)
+  });
+  const d = await r.json().catch(() => ({}));
+  const bad = d.errorCode || (d.tracks || []).map((t) => t.errorCode).find(Boolean);
+  const waiting = bad === "not_found_track_error" || bad === "empty_track_error";
+  if (!r.ok || bad) {
+    console.warn("[rtc]", method, path.replace(/[A-Za-z0-9_-]{20,}/g, "\u2026"), r.status, bad || "");
+    throw refuse(waiting ? 409 : 502, waiting ? "not_ready" : "video_service");
+  }
+  return d;
+}
+async function newSession(env) {
+  const { sessionId } = await call(env, "POST", "/sessions/new");
+  if (!SESSION.test(sessionId || "")) throw refuse(502, "video_service");
+  return sessionId;
+}
+var sdpOf = (v) => {
+  if (typeof v !== "string" || !v.startsWith("v=0") || v.length > MAX_SDP) throw refuse(400, "bad_request");
+  return v;
+};
+async function keyFor(env, session, uid) {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.REALTIME_APP_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(`legends-watch|${session}|${uid}`));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function same(a, b) {
+  if (typeof a !== "string" || a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < b.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+async function send(env, { uid, onStage, body }) {
+  if (!onStage(uid)) throw refuse(403, "not_on_stage");
+  const sdp = sdpOf(body.sdp), tracks = Array.isArray(body.tracks) ? body.tracks : [];
+  if (!tracks.length || tracks.length > 2 || new Set(tracks.map((t) => t?.kind)).size !== tracks.length || !tracks.every((t) => TRACK[t?.kind] && MID.test(String(t.mid)))) throw refuse(400, "bad_request");
+  const session = await newSession(env);
+  const d = await call(env, "POST", `/sessions/${session}/tracks/new`, {
+    sessionDescription: { type: "offer", sdp },
+    tracks: tracks.map((t) => ({ location: "local", mid: String(t.mid), trackName: TRACK[t.kind] }))
+  });
+  return { session, sdp: d.sessionDescription?.sdp || "" };
+}
+async function presence(env, host, idToken) {
+  const emu = emulated(env);
+  const base = emu ? `http://${env.FIREBASE_DATABASE_EMULATOR_HOST || "127.0.0.1:9000"}` : env.FIREBASE_DATABASE_URL || "https://shadow-nexus-wave-default-rtdb.firebaseio.com";
+  const qs = new URLSearchParams({ auth: idToken });
+  if (emu) qs.set("ns", env.FIREBASE_DATABASE_NS || "shadow-nexus-wave-default-rtdb");
+  const r = await fetch(`${base}/legendsMesh/${host}/peers.json?${qs}`, { signal: AbortSignal.timeout(8e3) });
+  if (!r.ok) throw refuse(502, "presence_unavailable");
+  return new Map(Object.entries(await r.json() || {}));
+}
+async function watch(env, c, H, { uid, host, room, onStage, body }) {
+  const from = String(body.from || "");
+  if (!UID2.test(from) || from === uid) throw refuse(400, "bad_request");
+  if (!onStage(from)) throw refuse(403, "not_on_stage");
+  if (isBlocked(room, uid)) throw refuse(403, "blocked");
+  const peers = await presence(env, host, body.idToken);
+  const src = peers.get(from);
+  if (!peers.has(uid) || !src?.publish || !sendsCloud(src) || !SESSION.test(src.cf.s)) throw refuse(409, "not_ready");
+  if (!onStage(uid)) {
+    const place = queuePlace(new Map(peers).set(uid, { ...peers.get(uid), w: 1 }), uid, from, (u) => onStage(u) && peers.get(u)?.publish === true, (u) => isBlocked(room, u));
+    if (place >= CLOUD_MAX_VIEWERS) throw refuse(409, "full");
+  }
+  const session = await newSession(env);
+  const layer = { preferredRid: body.lite === true ? "b" : "a", priorityOrdering: "asciibetical", ridNotAvailable: "asciibetical" };
+  const kinds = ["audio", "video"].filter((k) => src.cf[k[0]] === true);
+  if (!kinds.length) throw refuse(409, "not_ready");
+  const d = await call(env, "POST", `/sessions/${session}/tracks/new`, {
+    tracks: kinds.map((k) => ({ location: "remote", sessionId: src.cf.s, trackName: TRACK[k], ...k === "video" ? { simulcast: layer } : {} }))
+  });
+  if (!onStage(uid)) await remember(env, c, H, host, uid, `${session}:${(d.tracks || []).map((t) => t.mid).filter((m) => MID.test(String(m))).join(",")}`);
+  return { session, key: await keyFor(env, session, uid), sdp: d.sessionDescription?.sdp || "" };
+}
+async function answer(env, uid, body) {
+  const session = String(body.session || "");
+  if (!SESSION.test(session) || !same(body.key, await keyFor(env, session, uid))) throw refuse(403, "not_yours");
+  await call(env, "PUT", `/sessions/${session}/renegotiate`, { sessionDescription: { type: "answer", sdp: sdpOf(body.sdp) } });
+  return { ok: true };
+}
+var docName = (env, c, H, host, uid) => `${H.dbRoot(env, c)}/rtcWatch/${host}_${uid}`;
+async function remember(env, c, H, host, uid, entry) {
+  await H.fs(env, c, "POST", `${H.dbRoot(env, c)}:commit`, { writes: [{
+    update: { name: docName(env, c, H, host, uid), fields: H.encFields({ host, uid }) },
+    updateMask: { fieldPaths: ["host", "uid"] },
+    updateTransforms: [{ fieldPath: "open", appendMissingElements: { values: [H.enc(entry)] } }, { fieldPath: "at", setToServerValue: "REQUEST_TIME" }]
+  }] }, await H.serviceToken(env));
+}
+async function drop(env, c, H, { uid, host, room, uids }) {
+  if (uid !== host) throw refuse(403, "host_only");
+  const out = [...new Set(Array.isArray(uids) ? uids.map(String) : [])].filter((u) => UID2.test(u) && room?.removed?.[u]).slice(0, 5);
+  const token = await H.serviceToken(env);
+  let closed = 0;
+  for (const u of out) {
+    let open = [];
+    try {
+      open = H.decFields((await H.fs(env, c, "GET", docName(env, c, H, host, u), null, token)).fields).open || [];
+    } catch (e) {
+      if (e.status !== 404) throw e;
+    }
+    if (!open.length) continue;
+    await Promise.all(open.slice(-KEEP).map(async (line2) => {
+      const [session, mids] = String(line2).split(":");
+      if (!SESSION.test(session) || !mids) return;
+      try {
+        await call(env, "PUT", `/sessions/${session}/tracks/close`, { tracks: mids.split(",").map((mid) => ({ mid })), force: true });
+        closed++;
+      } catch (e) {
+        if (!e.refusal) throw e;
+      }
+    }));
+    await H.fs(env, c, "DELETE", docName(env, c, H, host, u), null, token);
+  }
+  return { closed };
+}
+
 // legends/shared/push-kinds.js
 var MIN = 60;
 var HOUR = 60 * MIN;
@@ -3919,13 +4124,13 @@ function pushNotices(env, c, H, request, items) {
   })());
 }
 function fit(people, wants) {
-  const send = [];
+  const send2 = [];
   for (let i = 0; i < people.length; i++) {
     const d = wants(people[i]);
-    if (send.length && send.length + d.length > SENDS) return [i, send];
-    send.push(...d);
+    if (send2.length && send2.length + d.length > SENDS) return [i, send2];
+    send2.push(...d);
   }
-  return [people.length, send];
+  return [people.length, send2];
 }
 async function opLive(ctx) {
   const { db, f, uid, now } = ctx, state = `pushLives/${uid}`;
@@ -3934,14 +4139,14 @@ async function opLive(ctx) {
   if (!liveOn(room) || !num2(room?.startedAt)) throw fail(409, "not_live");
   if (restrictionOf(me).blocked) throw fail(403, "account_restricted");
   if (m.get(`pushPrefs/${uid}`)?.tell === false) return { done: true };
-  const live = room.startedAt, same = was?.live === live;
-  if (same && was.done) return { done: true };
-  if (!same && now - live > LIVE_START) return { done: true };
-  if (!same && was && now - num2(was.at) < LIVE_QUIET) {
+  const live = room.startedAt, same2 = was?.live === live;
+  if (same2 && was.done) return { done: true };
+  if (!same2 && now - live > LIVE_START) return { done: true };
+  if (!same2 && was && now - num2(was.at) < LIVE_QUIET) {
     await db.commit([db.set(state, { live, at: was.at, after: null, done: true })]);
     return { done: true };
   }
-  const after = same ? was.after || null : null;
+  const after = same2 ? was.after || null : null;
   const page = await db.query({ from: "follows", where: f.eq("followee", uid), orderBy: [["__name__", "ASCENDING"]], limit: FOLLOWERS, ...after ? { startAfter: [{ ref: `follows/${after}` }] } : {} });
   const people = page.map((e) => String(e.follower || ""));
   const [devices, mine, theirs] = !people.length ? [/* @__PURE__ */ new Map(), [], []] : await Promise.all([
@@ -3951,11 +4156,11 @@ async function opLive(ctx) {
   ]);
   const prefs = devices.size ? await db.getMany([...devices.keys()].map((u) => `pushPrefs/${u}`)) : /* @__PURE__ */ new Map();
   const apart = /* @__PURE__ */ new Set([...mine.map((b) => b.blockedId), ...theirs.map((b) => b.blockerId), uid, ""]);
-  const [n, send] = fit(people, (u) => apart.has(u) || isOff(prefs.get(`pushPrefs/${u}`), "live") ? [] : devices.get(u) || []);
+  const [n, send2] = fit(people, (u) => apart.has(u) || isOff(prefs.get(`pushPrefs/${u}`), "live") ? [] : devices.get(u) || []);
   const done = n === people.length && page.length < FOLLOWERS;
   const mineNow = await db.tx([state], (D) => {
     const s = D(state), moved = [s, was].map((x) => x ? [x.live, x.at, x.after || null, !!x.done].join() : "");
-    return moved[0] !== moved[1] ? { writes: [], result: false } : { writes: [db.set(state, { live, at: same ? num2(was.at) : now, after: n ? page[n - 1]._id : after, done })], result: true };
+    return moved[0] !== moved[1] ? { writes: [], result: false } : { writes: [db.set(state, { live, at: same2 ? num2(was.at) : now, after: n ? page[n - 1]._id : after, done })], result: true };
   });
   if (!mineNow) return { done: false };
   const title = str(room.title, 100), name = str(me?.displayName || room.hostName || "A Legend", 60);
@@ -3970,7 +4175,7 @@ async function opLive(ctx) {
     title,
     read: false
   }, { serverTime: ["ts"] })));
-  const sent = await deliver(ctx, send, message(ctx, "live", { id: `live_${uid}`, fromUid: uid, name: who(me || { displayName: name }), title }, "", { icon: me?.avatar }), pushType("live"));
+  const sent = await deliver(ctx, send2, message(ctx, "live", { id: `live_${uid}`, fromUid: uid, name: who(me || { displayName: name }), title }, "", { icon: me?.avatar }), pushType("live"));
   ctx.log(`live: ${inLists.length} told, sent ${sent.filter((r) => r.ok).length}`);
   return { done };
 }
@@ -3982,11 +4187,11 @@ async function pushBroadcast(env, c, H, request, id, { everyone }) {
   const at2 = b.push?.at ?? (b.audience === "all" ? "" : 0);
   if (b.push?.done) return { done: true };
   if (ctx.now - num2(b.createdAt) > 36e5) return { done: true };
-  let send, next, done;
+  let send2, next, done;
   if (b.audience === "all") {
     const rows = await db.query({ from: "pushDevices", orderBy: [["__name__", "ASCENDING"]], limit: SENDS, ...at2 ? { startAfter: [{ ref: devicePath(at2) }] } : {} });
     const prefs = rows.length ? await db.getMany(rows.map((d) => `pushPrefs/${d.uid}`)) : /* @__PURE__ */ new Map();
-    send = rows.filter((d) => !isOff(prefs.get(`pushPrefs/${d.uid}`), "team"));
+    send2 = rows.filter((d) => !isOff(prefs.get(`pushPrefs/${d.uid}`), "team"));
     next = rows.at(-1)?._id || at2;
     done = rows.length < SENDS;
   } else {
@@ -3994,13 +4199,13 @@ async function pushBroadcast(env, c, H, request, id, { everyone }) {
     const devices = people.length ? await devicesOf(ctx, people) : /* @__PURE__ */ new Map();
     const prefs = devices.size ? await db.getMany([...devices.keys()].map((u) => `pushPrefs/${u}`)) : /* @__PURE__ */ new Map();
     const [n, list] = fit(people, (u) => isOff(prefs.get(`pushPrefs/${u}`), "team") ? [] : devices.get(u) || []);
-    send = list;
+    send2 = list;
     next = at2 + n;
     done = next >= (b.targets || []).length;
   }
   const ok = await db.tx([path], (D) => D(path) && (D(path).push?.at ?? (b.audience === "all" ? "" : 0)) === at2 && !D(path).push?.done ? { writes: [db.set(path, { push: { at: next, done } }, { merge: true, mustExist: true })], result: true } : { writes: [], result: false });
   if (!ok) return { done: false };
-  const sent = await deliver(ctx, send, message(ctx, "admin", { id: `adm_${id}`, title: b.title, text: b.body, link: b.link }, ""), pushType("admin"));
+  const sent = await deliver(ctx, send2, message(ctx, "admin", { id: `adm_${id}`, title: b.title, text: b.body, link: b.link }, ""), pushType("admin"));
   ctx.log(`broadcast: sent ${sent.filter((r) => r.ok).length}`);
   return { done };
 }
@@ -4606,7 +4811,8 @@ var STUN_SERVERS = [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.googl
 async function handleIce(request, env, c) {
   const body = await request.json().catch(() => ({}));
   if (!await verify(env, c, body.idToken)) return json(c, 401, { error: "unauthorized" });
-  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return json(c, 200, { iceServers: STUN_SERVERS, turn: false });
+  const cloud = cloudVideoReady(env);
+  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return json(c, 200, { iceServers: STUN_SERVERS, turn: false, cloud });
   const base = `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(env.TURN_KEY_ID)}/credentials`;
   const opts = { method: "POST", headers: { Authorization: `Bearer ${env.TURN_KEY_API_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ ttl: 86400 }) };
   try {
@@ -4615,14 +4821,14 @@ async function handleIce(request, env, c) {
     const d = await r.json().catch(() => ({}));
     const list = Array.isArray(d.iceServers) ? d.iceServers : d.iceServers ? [d.iceServers] : [];
     if (!r.ok || !list.length) throw new Error(`TURN credentials ${r.status}`);
-    return json(c, 200, { iceServers: [...STUN_SERVERS, ...list], turn: true });
+    return json(c, 200, { iceServers: [...STUN_SERVERS, ...list], turn: true, cloud });
   } catch (e) {
     console.warn("[legends] turn", e.message);
-    return json(c, 200, { iceServers: STUN_SERVERS, turn: false });
+    return json(c, 200, { iceServers: STUN_SERVERS, turn: false, cloud });
   }
 }
 var MEDIA_HELPERS = { json, verify, getAsUser, fs, dbRoot, apiBase, decFields, isEmu };
-var ADMIN_HELPERS = { json, verify, fs, dbRoot, apiBase, enc, encFields, decFields, isEmu, serviceToken, serviceTokenFor, pushNotices, pushBroadcast };
+var ADMIN_HELPERS = { json, verify, getAsUser, fs, dbRoot, apiBase, enc, encFields, decFields, isEmu, serviceToken, serviceTokenFor, pushNotices, pushBroadcast };
 var MEMBER_PATHS = /* @__PURE__ */ new Set(["/legends/ping", "/legends/account/status", "/legends/appeal", "/legends/announcement/seen", "/legends/earnings"]);
 var checkMediaAccess2 = (request, env, key, c) => checkMediaAccess(request, env, key, c, MEDIA_HELPERS);
 async function handleLegends(request, env, c) {
@@ -4636,6 +4842,7 @@ async function handleLegends(request, env, c) {
     if (path.startsWith("/legends/live/mod/")) return await handleLiveMod(request, env, c, ADMIN_HELPERS);
     if (path === "/legends/upload") return await handleUpload(request, env, c);
     if (path === "/legends/ice") return await handleIce(request, env, c);
+    if (path.startsWith("/legends/rtc/")) return await handleRtc(request, env, c, ADMIN_HELPERS);
     if (path.startsWith("/legends/media/")) return await handleMedia(request, env, c, MEDIA_HELPERS);
     if (path.startsWith("/legends/push/")) return await handlePush(request, env, c, ADMIN_HELPERS);
     if (path.startsWith("/legends/admin/")) return await handleAdmin(request, env, c, ADMIN_HELPERS);

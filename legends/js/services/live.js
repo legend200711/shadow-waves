@@ -9,7 +9,7 @@
  */
 import { db, rtdb } from '../core/firebase.js';
 import {
-  doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where, orderBy, limit, onSnapshot,
+  doc, getDoc, getDocFromServer, setDoc, updateDoc, deleteDoc, collection, query, where, orderBy, limit, onSnapshot,
   serverTimestamp, increment, addDoc, deleteField, arrayUnion, arrayRemove, getDocs, runTransaction,
   dbRef, dbSet, onValue, onDisconnect, dbRemove, dbTimestamp,
 } from '../core/fb.js';
@@ -132,9 +132,20 @@ export function watchLiveRooms(cb, max = 60) {
   const cancel = onClock(() => { if (last) give(); }); // sorted out again once the server's time is known
   return () => { cancel(); stop(); };
 }
+/** A host has one room for all their lives, and this phone may remember an earlier one that ended. So the first
+ *  answer, when it is only remembered and says "not live", waits for the server's (8 s at most, when offline). */
 export function watchRoom(hostUid, cb) {
-  return onSnapshot(roomRef(hostUid), s => cb(s.exists() ? normalizeRoom(s.id, s.data()) : null),
-    e => { console.error('[live] room', e); cb(null, e); });
+  let first = true, over = false, timer = null;
+  const read = s => (s.exists() ? normalizeRoom(s.id, s.data()) : null);
+  const give = (...a) => { first = false; clearTimeout(timer); cb(...a); };
+  const stop = onSnapshot(roomRef(hostUid), s => {
+    const r = read(s);
+    if (!first || !s.metadata.fromCache || (r?.status === 'live' && !quiet(r))) return give(r);
+    const late = () => { if (first && !over) give(r); };
+    clearTimeout(timer); timer = setTimeout(late, 8000);
+    getDocFromServer(roomRef(hostUid)).then(now => { if (first && !over) give(read(now)); }, late);
+  }, e => { console.error('[live] room', e); if (!over) give(null, e); });
+  return () => { over = true; clearTimeout(timer); stop(); };
 }
 
 /**

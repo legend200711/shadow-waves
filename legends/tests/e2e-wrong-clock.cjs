@@ -6,6 +6,7 @@
  *      open it and see the picture, and it stays open
  *   2. a host whose clock is wrong: the live checks in with the server's time, and nobody is told that it ended
  *   3. a live whose host really is gone has ended for all of them, and leaves the Live Feed
+ *   4. a viewer of a host's earlier live opens their next one: it isn't taken for the one that ended
  *
  *   node legends/tests/e2e-wrong-clock.cjs   (emulators + static server + worker-dev running)
  */
@@ -60,5 +61,12 @@ const shift = by => {
     await H.go(x.page, '/live-feed'); await wait(1500);
     ok(!(await x.page.evaluate(n => document.body.textContent.includes(n), slow.liveTitle)), `${x.name}: it isn't in the Live Feed`);
   }
+
+  section('4. the next live of the same host');
+  await H.go(fast.page, '/home'); await K.startLive(ana, 'Second live');
+  await H.go(fast.page, `/live/${ana.uid}`);
+  ok(await sees(fast, ana) && !(await ended(fast)), 'they see the second one: the phone doesn\'t take it for the first');
+
+  await ana.page.click('[data-end-live]'); await K.yes(ana); await ana.page.waitForFunction(u => location.hash === `#/legend/${u}`, ana.uid);
   await K.finish('Wrong clocks');
 })().catch(e => { console.error('CRASH', e); process.exit(1); });

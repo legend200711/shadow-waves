@@ -622,6 +622,16 @@ const auditOf = async (action, targetUid) => (await adminList('adminAudit')).fil
   ok(r.status === 403, 'a moderator cannot open settings');
   r = await SA.call('settings/get');
   ok(r.status === 200 && r.body.features.live === true && r.body.security === null, 'super admin sees settings, not security');
+  ok(j(r.body.liveVideo) === j({ mode: 'off', names: [], ready: false, limit: 50 }), `live video through Cloudflare is off until somebody switches it on (${j(r.body.liveVideo)})`);
+  const video = values => SA.call('settings/save', { section: 'liveVideo', values, confirm: 'SAVE' });
+  ok((await video({ mode: 'yes' })).status === 400 && (await video({ mode: 'test', names: [] })).status === 400 && (await video({ mode: 'test', names: ['a1a', 'b1b', 'c1c', 'd1d', 'e1e', 'f1f'] })).status === 400, 'it takes off, test (with 1 to 5 names) or on');
+  r = await video({ mode: 'test', names: ['@Dee', 'nobody.here'] });
+  ok(r.status === 404 && r.body.names?.join() === 'nobody.here' && !(await adminGet('siteSettings/liveVideo')), `an unknown username is named, and nothing is saved (${j(r.body)})`);
+  r = await video({ mode: 'test', names: ['@Dee'] });
+  const lv = await adminGet('siteSettings/liveVideo');
+  ok(r.status === 200 && lv.mode === 'test' && lv.hosts.join() === U.dee.uid && lv.names.join() === 'dee', `tried on one Legend's lives (${j(lv)})`);
+  ok((await MO.call('settings/save', { section: 'liveVideo', values: { mode: 'on' }, confirm: 'SAVE' })).status === 403, 'a moderator can\'t switch it on');
+  await video({ mode: 'off', names: [] });
 
   // Owner requires 2FA: an admin without it gets an enrolment-only session.
   r = await O.call('settings/save', { section: 'security', values: { require2fa: true, idleMinutes: 20 }, confirm: 'SAVE' });

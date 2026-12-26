@@ -62,7 +62,7 @@ function features(d) {
 function appSettings(d) {
   const len = h('select.select', { 'data-setting': 'defaultBattleSeconds' }, ...[[60, '1 minute'], [180, '3 minutes'], [300, '5 minutes']].map(([v, l]) => h('option', { value: v, selected: d.app.defaultBattleSeconds === v }, l)));
   const test = h('input', { type: 'checkbox', checked: d.app.testCoinsEnabled, 'data-setting': 'testCoinsEnabled' });
-  return panel({ title: 'Application', id: 'app-settings' },
+  return h('div.col.gap', panel({ title: 'Application', id: 'app-settings' },
     h('label.field', h('span', 'Default battle length'), len, h('div.hint', 'The length the battle setup starts on. Hosts can still choose 1, 3 or 5 minutes.')),
     h('label.adm-switch-row', h('div.grow', h('b', 'TEST coins'), h('p.small.muted', 'Accounts granted unlimited TEST coins can send free TEST gifts (no real coins move).')), h('span.switch', test, h('span'))),
     h('div.adm-actions', actionBtn('Save application settings', async () => {
@@ -71,7 +71,26 @@ function appSettings(d) {
       if (test.checked !== d.app.testCoinsEnabled) values.testCoinsEnabled = test.checked;
       if (!Object.keys(values).length) return toast('Nothing changed.');
       if (await saveSection('app', values)) { toast('Application settings saved.', { type: 'success' }); Object.assign(d.app, values); }
-    }, { tone: 'primary', small: false, id: 'save-app' })));
+    }, { tone: 'primary', small: false, id: 'save-app' }))), liveVideo(d));
+}
+/** Live video through Cloudflare: off, a try-out for named Legends, or everybody. */
+function liveVideo(d) {
+  const now = d.liveVideo;
+  if (!now) return null; // an older Worker
+  const names = h('input.input', { value: now.names.map(n => `@${n}`).join(', '), placeholder: '@username', autocapitalize: 'none', autocomplete: 'off', 'data-setting': 'videoHosts' });
+  const who = h('label.field', h('span', 'Whose lives to try it on'), names, h('div.hint', 'Up to 5 usernames, with commas between them.'));
+  const mode = h('select.select', { 'data-setting': 'videoMode', onchange: () => paint() }, ...[['off', 'Off'], ['test', 'Try it on some lives'], ['on', 'On for every live']].map(([v, l]) => h('option', { value: v, selected: now.mode === v }, l)));
+  const paint = () => who.classList.toggle('hidden', mode.value !== 'test');
+  paint();
+  return panel({ title: 'Live video through Cloudflare', id: 'live-video', sub: `Off: video goes from phone to phone, for up to 12 viewers. On: up to ${now.limit} viewers. Cloudflare charges for what viewers watch once the free monthly amount is used up.` },
+    now.ready ? null : h('p.small', { 'data-video-keys': 'missing' }, 'The two Cloudflare keys have not been added yet, so nothing changes until they are.'),
+    h('label.field', h('span', 'Use it for'), mode), who,
+    h('p.small.muted', 'A change counts from the next time somebody goes live. Turning it off also moves the viewers of a running live back to phone to phone when they next connect.'),
+    h('div.adm-actions', actionBtn('Save live video', async () => {
+      const values = { mode: mode.value, names: names.value.split(/[\s,]+/).filter(Boolean) };
+      if (values.mode === 'test' && !values.names.length) return toast('Add at least one username to try it on.', { type: 'error' });
+      if (await saveSection('liveVideo', values)) { toast('Live video saved.', { type: 'success' }); Object.assign(now, values); }
+    }, { tone: 'primary', small: false, id: 'save-video' })));
 }
 function security(d) {
   const s = d.security;

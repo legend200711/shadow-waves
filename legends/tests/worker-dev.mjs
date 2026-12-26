@@ -7,6 +7,7 @@
  * GET /__test/r2 lists the bucket (objects and unfinished uploads), for tests.
  * POST /__test/fresh-isolate loads the Worker again, as a new isolate: nothing kept in memory
  * (rate-limit counters, key caches) carries over from the last test suite. resetEmulators() calls it.
+ * It also takes the two Cloudflare video keys away again; POST /__test/realtime?on=1 adds them.
  * ?pause=100: a message to a phone waits this long to see whether it is read (500 ms otherwise).
  * GET /__test/after waits until everything the Worker does after its answers (waitUntil) is finished,
  * then returns what it logged about notifications and how many requests it made for each call, all
@@ -49,10 +50,17 @@ console.log = (...a) => { if (a[0] === '[push]') pushLog.push(a.slice(1).join(' 
 const port = Number(process.env.PORT || 8787);
 http.createServer(async (req, res) => {
   if (req.url.startsWith('/__test/fresh-isolate') && req.method === 'POST') {
+    env.REALTIME_APP_ID = env.REALTIME_APP_SECRET = '';
     env.PUSH_PAUSE_MS = new URLSearchParams(req.url.split('?')[1]).get('pause') || '500';
     worker = (await import(`${pathToFileURL(out).href}?isolate=${++isolates}`)).default;
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ ok: true, isolate: isolates }));
+  }
+  if (req.url.startsWith('/__test/realtime') && req.method === 'POST') { // live video through Cloudflare: add or remove its two keys (fake-realtime.cjs)
+    const on = req.url.endsWith('on=1');
+    Object.assign(env, { REALTIME_APP_ID: on ? 'test-app' : '', REALTIME_APP_SECRET: on ? 'test-app-secret' : '', REALTIME_API_BASE: 'http://127.0.0.1:8790/v1' });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ on }));
   }
   if (req.url === '/__test/r2') {
     const objects = [...BUCKET.objects].map(([key, o]) => ({ key, size: o.bytes.length, type: o.httpMetadata.contentType || '', meta: o.customMetadata }));

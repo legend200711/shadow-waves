@@ -1,0 +1,32 @@
+/**
+ * live-video.js — live video through Cloudflare Realtime (the "SFU"): what the app and the Worker agree on.
+ *
+ * Off by default. It needs BOTH the Worker's secrets REALTIME_APP_ID + REALTIME_APP_SECRET and the switch
+ * siteSettings/liveVideo (Admin Control Center → Settings → Application). Otherwise lives stay phone to phone.
+ */
+export const VIDEO_MODES = ['off', 'test', 'on'];
+/** Viewers with video per live through Cloudflare. Cloudflare bills what it sends to them, so the Worker enforces it. */
+export const CLOUD_MAX_VIEWERS = 50;
+export const MAX_TEST_HOSTS = 5;
+
+/** siteSettings/liveVideo → may this host's lives go through Cloudflare? Anything unknown is "no". */
+export function cloudAllowed(cfg, hostUid) {
+  if (cfg?.mode === 'on') return true;
+  return cfg?.mode === 'test' && Array.isArray(cfg.hosts) && cfg.hosts.includes(hostUid);
+}
+
+/** A phone's presence in the live's room (services/media.js): cf = it sends through Cloudflare, w = it can watch that way. */
+export const sendsCloud = p => !!p?.cf?.s;
+/** Does `to` get `from`'s video through Cloudflare? Both sides, and the Worker, work it out from the same presence. */
+export function viaCloud(from, to, toPublishes) {
+  if (!sendsCloud(from) || !to?.w) return false;
+  return toPublishes ? sendsCloud(to) && !!from.w : true; // two people on stage: the same way in both directions
+}
+/** The place of a viewer in a live's queue for `from`'s video, among those who get it the same way. Infinity: not in the live. */
+export function queuePlace(peers, uid, from, isPublisher, isRefused = () => false) {
+  const src = peers.get(from), way = viaCloud(src, peers.get(uid), false);
+  const line = [...peers].filter(([u, p]) => !isPublisher(u) && !isRefused(u) && viaCloud(src, p, false) === way)
+    .sort((a, b) => ((a[1].ts || 0) - (b[1].ts || 0)) || (a[0] < b[0] ? -1 : 1));
+  const i = line.findIndex(([u]) => u === uid);
+  return i < 0 ? Infinity : i;
+}

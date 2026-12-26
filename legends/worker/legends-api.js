@@ -8,6 +8,7 @@
  *   POST /legends/live/mod/*   the live's moderators: team, actions, private channel, shutdown (live-mod-api.js)
  *   POST /legends/upload       multipart { file, folder, idToken } → { url, key }   (images → R2)
  *   POST /legends/ice          { idToken } → { iceServers, turn }  (STUN, + Cloudflare TURN if configured)
+ *   POST /legends/rtc/*        live video through Cloudflare Realtime, switched off by default (rtc-api.js)
  *   POST /legends/media/*      live replays and clips: uploads, signed links, delete (media-api.js)
  *   POST /legends/push/*       notifications on phones and computers: devices, choices, sending (push-api.js)
  *
@@ -31,7 +32,8 @@
  *
  * Required Worker secrets: LIVEKIT_API_KEY, LIVEKIT_API_SECRET (+ LIVEKIT_URL var),
  * WAVE_SA_CLIENT_EMAIL, WAVE_SA_PRIVATE_KEY (gifts). R2 binding BUCKET (uploads).
- * Optional: TURN_KEY_ID, TURN_KEY_API_TOKEN (Cloudflare TURN relay for live video). See LEGENDS_PLAN.md.
+ * Optional: TURN_KEY_ID, TURN_KEY_API_TOKEN (Cloudflare TURN relay for live video); REALTIME_APP_ID,
+ * REALTIME_APP_SECRET (live video through Cloudflare, rtc-api.js). See LEGENDS_PLAN.md.
  *
  * Local testing only: LEGENDS_EMULATOR="1" + FIRESTORE_EMULATOR_HOST makes the module
  * talk to the Firestore emulator and accept the Auth emulator's unsigned tokens.
@@ -42,6 +44,7 @@ import { giftWrites } from './revenue-api.js';
 import { handleMedia, checkMediaAccess as mediaAccess, isProtectedMediaKey } from './media-api.js';
 import { handleAdmin, handleMemberEndpoints } from './admin-api.js';
 import { handleLiveMod } from './live-mod-api.js';
+import { handleRtc, cloudVideoReady } from './rtc-api.js';
 import { handlePush, pushNotices, pushBroadcast } from './push-api.js';
 import { restrictionOf } from '../shared/admin-roles.js';
 import { isBlocked } from '../shared/live-mod.js';
@@ -501,7 +504,8 @@ const STUN_SERVERS = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.goo
 async function handleIce(request, env, c) {
   const body = await request.json().catch(() => ({}));
   if (!await verify(env, c, body.idToken)) return json(c, 401, { error: 'unauthorized' });
-  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return json(c, 200, { iceServers: STUN_SERVERS, turn: false });
+  const cloud = cloudVideoReady(env); // whether to ask rtc-api.js at all; the switch is checked there
+  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return json(c, 200, { iceServers: STUN_SERVERS, turn: false, cloud });
   const base = `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(env.TURN_KEY_ID)}/credentials`;
   const opts = { method: 'POST', headers: { Authorization: `Bearer ${env.TURN_KEY_API_TOKEN}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ ttl: 86400 }) };
   try {
@@ -510,17 +514,17 @@ async function handleIce(request, env, c) {
     const d = await r.json().catch(() => ({}));
     const list = Array.isArray(d.iceServers) ? d.iceServers : d.iceServers ? [d.iceServers] : [];
     if (!r.ok || !list.length) throw new Error(`TURN credentials ${r.status}`);
-    return json(c, 200, { iceServers: [...STUN_SERVERS, ...list], turn: true });
+    return json(c, 200, { iceServers: [...STUN_SERVERS, ...list], turn: true, cloud });
   } catch (e) {
     console.warn('[legends] turn', e.message);
-    return json(c, 200, { iceServers: STUN_SERVERS, turn: false });
+    return json(c, 200, { iceServers: STUN_SERVERS, turn: false, cloud });
   }
 }
 
 /* ═══════════════ Replays & clips (media-api.js) ═══════════════ */
 const MEDIA_HELPERS = { json, verify, getAsUser, fs, dbRoot, apiBase, decFields, isEmu };
 /* ═══════════════ Admin Control Center (admin-api.js) ═══════════════ */
-const ADMIN_HELPERS = { json, verify, fs, dbRoot, apiBase, enc, encFields, decFields, isEmu, serviceToken, serviceTokenFor, pushNotices, pushBroadcast };
+const ADMIN_HELPERS = { json, verify, getAsUser, fs, dbRoot, apiBase, enc, encFields, decFields, isEmu, serviceToken, serviceTokenFor, pushNotices, pushBroadcast };
 const MEMBER_PATHS = new Set(['/legends/ping', '/legends/account/status', '/legends/appeal', '/legends/announcement/seen', '/legends/earnings']);
 export { isProtectedMediaKey };
 /** For wave-worker.js's GET route: null when legends/replays|clips/… may be served, else the refusal. */
@@ -543,6 +547,7 @@ export async function handleLegends(request, env, c) {
     if (path.startsWith('/legends/live/mod/')) return await handleLiveMod(request, env, c, ADMIN_HELPERS);
     if (path === '/legends/upload') return await handleUpload(request, env, c);
     if (path === '/legends/ice') return await handleIce(request, env, c);
+    if (path.startsWith('/legends/rtc/')) return await handleRtc(request, env, c, ADMIN_HELPERS);
     if (path.startsWith('/legends/media/')) return await handleMedia(request, env, c, MEDIA_HELPERS);
     if (path.startsWith('/legends/push/')) return await handlePush(request, env, c, ADMIN_HELPERS);
     if (path.startsWith('/legends/admin/')) return await handleAdmin(request, env, c, ADMIN_HELPERS);
