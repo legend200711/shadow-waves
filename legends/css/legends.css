@@ -282,7 +282,6 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .notice { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: rgba(255, 200, 97, .08); border: 1px solid rgba(255, 200, 97, .3); color: #ffe2a8; font-size: 13px; }
 .notice.info { background: rgba(79, 180, 255, .08); border-color: rgba(79, 180, 255, .3); color: #cfe9ff; }
 .gifting-soon { margin-bottom: 14px; }
-.gifting-soon-tag { display: block; color: #7fe3ff; font-weight: 700; }
 .notice.error { background: rgba(255, 79, 110, .08); border-color: rgba(255, 79, 110, .35); color: #ffc2cf; }
 
 /* ── Toasts ── */
@@ -644,26 +643,60 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .live-setup { position: fixed; inset: 0; z-index: 60; background: #000; }
 @media (min-width: 960px) { .live-setup { left: 92px; } }
 .live-setup video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
-.live-setup .ls-panel { position: absolute; left: 0; right: 0; bottom: 0; padding: 20px 16px calc(20px + var(--safe-b)); background: linear-gradient(0deg, rgba(2,4,10,.95) 60%, transparent); }
+.live-setup .room-top .pill { backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+/* The panel: solid enough to read over any camera picture, with the picture clear above it. */
+.live-setup .ls-panel { position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 16px calc(14px + var(--safe-b)); background: rgba(6, 11, 22, .88); backdrop-filter: blur(24px) saturate(1.2); -webkit-backdrop-filter: blur(24px) saturate(1.2); border-top: 1px solid rgba(255, 255, 255, .1); border-radius: 24px 24px 0 0; box-shadow: 0 -18px 50px rgba(0, 0, 0, .35); }
 .live-setup .ls-panel > div { max-width: 520px; margin: 0 auto; }
+.live-setup .ls-panel h2 { margin: 0 0 12px; font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+.live-setup #liveTitle { height: 48px; border-radius: 14px; background: rgba(255, 255, 255, .06); border-color: rgba(255, 255, 255, .1); }
+/* Categories: one row that scrolls sideways, fading out where there is more. */
+.live-setup .ls-cats { margin: 12px -16px 14px; padding: 2px 28px 2px 16px; -webkit-mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 36px), transparent); }
+.live-setup .ls-cats .chip { flex-shrink: 0; height: 34px; background: rgba(255, 255, 255, .06); border-color: transparent; font-weight: 600; }
+.live-setup .ls-cats .chip.active { background: #e9f2ff; color: #07101f; box-shadow: none; }
+.ls-group { border-radius: 16px; background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .08); overflow: hidden; }
+.ls-record { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 58px; padding: 10px 14px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.ls-record + .ls-record { border-top: 1px solid rgba(255, 255, 255, .07); }
+button.ls-record { cursor: pointer; }
+button.ls-record:hover { background: rgba(255, 255, 255, .04); }
+button.ls-record:focus-visible { outline-offset: -2px; }
+.ls-ico { display: grid; place-items: center; width: 34px; height: 34px; flex-shrink: 0; border-radius: 10px; background: rgba(79, 180, 255, .12); color: var(--cyan); }
+[data-record-row] .ls-ico { background: rgba(255, 59, 107, .14); color: var(--live); }
+.ls-text { flex: 1; min-width: 0; }
+.ls-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 14.5px; font-weight: 600; line-height: 1.3; }
+.ls-sub { display: block; margin-top: 1px; font-size: 12px; letter-spacing: 0; text-wrap: balance; line-height: 1.35; color: #93a5c4; }
+.ls-soon { padding: 2px 8px; border-radius: 99px; background: rgba(127, 227, 255, .13); color: #9be9ff; font-size: 11px; font-weight: 600; }
+.ls-record > .mod-chev { flex-shrink: 0; transform: rotate(180deg); color: var(--muted); }
+.live-setup [data-live-status]:not(:empty) { margin-top: 12px; }
+.live-setup [data-start-live] { height: 52px; margin-top: 14px; border-radius: 16px; font-size: 16px; background: linear-gradient(135deg, #ff3b6b, #f2295b); box-shadow: 0 8px 24px rgba(255, 59, 107, .28); }
+.live-setup [data-live-hint] { margin: 10px 0 0; text-align: center; letter-spacing: 0; color: #93a5c4; }
+@media (max-width: 419px) { .live-setup [data-live-hint] { min-height: 2.9em; } } /* two lines, whichever text shows: the button stays where it is */
 .live-setup .ls-split-top { display: none; border: 0; cursor: pointer; }
 @media (max-height: 620px) and (max-width: 559px) { /* the smallest phones, upright */
-  .live-setup .ls-panel > div > .ls-split { display: none; }
+  .live-setup .ls-split { display: none; }
   .live-setup .room-top .ls-split-top { display: block; flex: 0 1 auto; width: 176px; height: auto; min-width: 0; padding: 4px 10px; border-radius: 10px; font-size: 10px; line-height: 1.25; letter-spacing: 0; text-align: left; white-space: normal; }
+}
+/* Tablets and computers: a card over the picture, not a band across it. */
+@media (min-width: 700px) and (min-height: 621px) {
+  .live-setup .ls-panel { left: 50%; right: auto; bottom: 24px; width: 520px; transform: translateX(-50%); padding: 20px 20px 16px; border: 1px solid rgba(255, 255, 255, .1); border-radius: 24px; }
+  .live-setup .ls-cats { margin-inline: -20px; padding-inline: 20px 32px; }
 }
 /* A phone lying down: the title stays on the screen (the replay and the moderators side by side). */
 @media (max-height: 480px) and (min-width: 560px) {
-  .live-setup .ls-panel { padding: 10px 60px calc(12px + var(--safe-b)); }
-  .live-setup .ls-panel > div { display: grid; grid-template-columns: 5fr 4fr; column-gap: 10px; max-width: 680px; }
-  .live-setup .ls-panel > div > * { grid-column: 1 / -1; min-width: 0; }
-  .live-setup .ls-panel > div > .ls-record { grid-column: auto; margin: 0; padding: 8px 12px; }
-  .live-setup .ls-panel h2 { display: none; }
-  .live-setup .ls-panel > div > .ls-split { display: none; }
+  .live-setup .ls-panel { padding: 12px 60px calc(10px + var(--safe-b)); }
+  .live-setup .ls-panel > div { max-width: 680px; }
+  .live-setup .ls-panel h2, .live-setup .ls-split { display: none; }
+  .live-setup #liveTitle { height: 42px; }
+  .live-setup .ls-cats { margin-block: 8px; }
+  .ls-group { display: grid; grid-template-columns: 1fr 1fr; }
+  .ls-group .ls-record { min-height: 48px; padding: 6px 12px; }
+  .ls-group .ls-record + .ls-record { border-top: 0; border-left: 1px solid rgba(255, 255, 255, .07); }
+  .live-setup [data-start-live] { height: 46px; margin-top: 10px; }
+  .live-setup [data-live-hint] { margin-top: 6px; }
   .live-setup .ls-split-top { display: inline-flex; min-width: 0; font-size: 10.5px; letter-spacing: 0; text-transform: none; white-space: nowrap; }
 }
 @media (max-height: 340px) and (min-width: 560px) { /* the smallest phones lying down */
-  .live-setup .chips.wrap { flex-wrap: nowrap; }
-  .live-setup .ls-record .tiny { display: none !important; } /* its own style says block */
+  .ls-group .ls-sub, .ls-group .ls-ico { display: none; }
+  .ls-group .ls-record { min-height: 42px; padding-block: 4px; }
   .live-setup [data-live-hint] { margin-inline: -50px; }
 }
 /* Messages stand under the header here: at the bottom they would lie over the Go Live button. */
@@ -1398,9 +1431,6 @@ img.gift-art, video.gift-art { object-fit: contain; display: block; user-select:
 .spinner.sm::after { inset: 2px; }
 .muted-btn { opacity: .45; }
 
-/* Go Live: "Record a replay" */
-.ls-record { display: flex; align-items: center; gap: 10px; margin: 4px 0 10px; padding: 10px 12px; border-radius: 12px; background: rgba(10,20,40,.6); border: 1px solid var(--line); }
-.ls-record > svg { color: var(--live); flex-shrink: 0; }
 
 /* End-of-live sheet, saving chip */
 .replay-save-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
@@ -1676,9 +1706,6 @@ html[data-motion="low"] .duel-record .dr-chip, html[data-motion="low"] .duel-rec
 .mod-entry.end .mod-entry-ico { color: #ff8aa1; background: rgba(255,79,110,.15); }
 .mod-line { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .mod-back { color: var(--ok); }
-.ls-mods { width: 100%; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.ls-mods > svg { color: var(--cyan); }
-.ls-mods > .mod-chev { transform: rotate(180deg); color: var(--muted); }
 @media (min-width: 900px) {
   .sheet.mod-dash { max-width: 780px; height: min(82vh, 860px); }
   .mod-perms { display: grid; grid-template-columns: 1fr 1fr; gap: 0 26px; }
