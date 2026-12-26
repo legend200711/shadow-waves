@@ -119,7 +119,7 @@ const videosPlaying = page => page.evaluate(() => [...document.querySelectorAll(
   await V[0].page.fill('#liveChatInput', 'Hello from the shadows');
   await V[0].page.keyboard.press('Enter');
   ok(await until(() => host.page.evaluate(() => document.querySelector('.room-chat').innerText.includes('Hello from the shadows'))), 'host sees chat');
-  for (let i = 0; i < 4; i++) await V[1].page.click('[data-live-flame]');
+  for (let i = 0; i < 4; i++) await V[1].page.click('.stage .tile-live', { position: { x: 60, y: 90 } });
   ok(await until(async () => (await H.adminGet(`liveRooms/${host.uid}`)).flames >= 4), 'live flames counted');
   // gift to host
   await H.adminSet(`wallets/${V[4].uid}`, { uid: V[4].uid, shadowCoins: 1000 });

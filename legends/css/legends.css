@@ -568,7 +568,6 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .room-top { position: absolute; z-index: 5; top: calc(var(--safe-t) + 10px); left: 10px; right: 10px; display: flex; align-items: center; gap: 8px; }
 .room-top > * { flex-shrink: 0; }
 .host-chip { display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 4px; border-radius: 99px; background: rgba(0,0,0,.5); backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,.08); max-width: 60%; flex-shrink: 1 !important; min-width: 0; }
-@media (max-width: 440px) { .room-top [data-room-flames] { display: none; } }
 /* Phones: a tighter header, the Follow button a round icon (its label kept for screen readers),
    so the host's chip keeps room for the name and Follow stays tappable. A viewer's header shows
    one status badge there: REC while the live is being recorded (it is live, too), else LIVE. */
@@ -581,7 +580,7 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
   .host-chip > [data-follow] { width: 28px; height: 28px; padding: 0; gap: 0; border-radius: 50%; font-size: 0; justify-content: center; flex-shrink: 0; }
   .room > .room-top:has(> .host-chip > [data-follow]) > .row:has(> [data-rec-badge]) > .pill-live { display: none; }
 }
-@media (max-width: 340px) { .room > .room-top > [data-gift-count] { display: none; } }
+@media (max-width: 400px) { .room > .room-top > [data-gift-count] { display: none; } } /* the flames (likes) come first */
 .host-chip .hc-name { font-weight: 800; font-size: 13px; }
 .host-chip .hc-sub { font-size: 11px; color: var(--text-2); }
 .room-chat { position: absolute; z-index: 4; left: 10px; bottom: calc(76px + var(--safe-b) + var(--tray-h, 0px)); width: min(72%, 380px); max-height: 38%; overflow-y: auto; display: flex; flex-direction: column; gap: 5px;
@@ -635,6 +634,9 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .round-btn .badge { top: -4px; right: -4px; }
 /* My microphone / camera while the host has it switched off: locked. */
 .room-bar [data-mic]:disabled, .room-bar [data-cam]:disabled { opacity: .5; cursor: default; }
+.room { touch-action: manipulation; } /* fast taps are likes, not a zoom */
+.room > .stage { user-select: none; -webkit-user-select: none; }
+.key-only:not(:focus-visible) { position: absolute; width: 1px; height: 1px; min-width: 0; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
 .flame-float { position: absolute; z-index: 7; right: 18px; bottom: calc(80px + var(--safe-b)); width: 34px; height: 34px; color: var(--cyan); pointer-events: none; filter: drop-shadow(0 0 8px var(--electric)); animation: floatUp 2s ease-out forwards; }
 @keyframes floatUp { 0% { transform: translate(0,0) scale(.6); opacity: 0; } 15% { opacity: 1; transform: translate(0,-20px) scale(1.1); } 100% { transform: translate(var(--dx, -20px), -260px) scale(.7); opacity: 0; } }
 .room-ended { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; background: rgba(2,4,10,.92); text-align: center; padding: 20px; }
