@@ -315,7 +315,7 @@ const { kit, H, wait, until } = require('./live-mods-kit.cjs');
   for (const t of ['first thing', 'second thing', 'third thing']) await server(mia, host, 'say', { to: host.uid, text: t });
   await K.told(host, 'third thing'); await wait(200);
   const onTop = await host.page.evaluate(() => [...document.querySelectorAll('.toast')].map(t => t.textContent));
-  ok(onTop && onTop.length <= 2 && onTop.some(t => t.includes('third thing')), `three messages in a row: at most two are on the live at once, the newest among them (${onTop?.length})`);
+  ok(onTop && onTop.length <= 2 && onTop.some(t => t.includes('third thing')), `three messages in a row: at most two are on the live at once, the newest among them (${JSON.stringify(onTop)})`);
   await K.dash(leo, 'chat'); await leo.page.fill('[data-mod-say]', 'I take the left side of the chat'); await leo.page.click('[data-mod-send]');
   await K.dash(mia, 'chat'); await K.dash(host, 'chat'); await host.page.click('[data-dest="team"]');
   ok(await until(async () => (await K.text(mia, '[data-mod-chat]')).includes('I take the left side') && (await K.text(host, '[data-mod-chat]')).includes('I take the left side')), 'the team chat reaches every moderator and the host');
