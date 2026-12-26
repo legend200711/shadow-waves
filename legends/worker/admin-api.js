@@ -1110,6 +1110,41 @@ async function opBattleGet({ db, body, f }) {
   return { battle: battleRow(b, names), gifts: { count: gifts.length, coins: gifts.reduce((s, g) => s + num(g.coinAmount), 0), rows: gifts.sort(byDesc('createdAt')).slice(0, 50).map(txRow), note: 'Gifts never count toward battle scores. Scores are viewers\' taps only.' } };
 }
 
+/**
+ * Clears the battle history (owner only, no undo): every finished battle and every Legend's battle records. Not the
+ * lives, posts, followers, gifts, coins or earnings, and a gift's record keeps the id of its battle.
+ * preview: only counts. Otherwise one step of at most RESET_STEP battles and records; the app calls again until done.
+ */
+const RESET_STEP = 200;
+const pathId = x => typeof x === 'string' && ID.test(x);
+async function opBattlesReset({ A, db, body, f }) {
+  if (A.role !== 'owner') throw fail(403, 'forbidden');
+  const t = Date.now();
+  // On now: a battle whose time isn't up (or whose last taps are still being counted), or a live with a battle or its
+  // invitations on screen. Battles and lives left behind by a crash don't count.
+  const running = b => b.status === 'active' && num(b.endsAt) > t - 60e3;
+  const [active, lives] = await Promise.all([
+    db.query({ from: 'battles', where: f.eq('status', 'active'), limit: 300 }),
+    db.query({ from: 'liveRooms', where: f.eq('status', 'live'), limit: 300 }),
+  ]);
+  const on = active.filter(running).length || lives.filter(r => (r.battleId || r.battleLobby) && num(r.heartbeatAt) > t - 180e3).length;
+  if (body.preview === true) {
+    const [battles, records] = await Promise.all([db.count('battles'), db.count('battleStats')]);
+    return { battles, records, running: on };
+  }
+  confirmWord(body, 'CLEAR');
+  memRate(A.uid, 'write');
+  if (on) throw fail(409, 'battle_running');
+  const [battles, records] = await Promise.all([db.query({ from: 'battles', limit: RESET_STEP }), db.query({ from: 'battleStats', limit: RESET_STEP })]);
+  // An invitation sent a moment ago may be about to start.
+  const gone = battles.filter(b => !(b.status === 'invited' && num(b.createdAt) > t - 600e3));
+  const people = [...new Set([...records.map(r => r._id), ...gone.flatMap(b => [b.a, b.b, ...(Array.isArray(b.participants) ? b.participants : [])])])].filter(pathId);
+  // The records first: if a step stops half way, the battles that name the people are still there for the next one.
+  await db.commit(people.flatMap(u => [db.del(`battleStats/${u}/modes/guests`), db.del(`battleStats/${u}`)]));
+  await db.commit([...gone.map(b => db.del(b._path)), ...(gone.length || records.length ? [audit(db, A, 'battles_reset', { targetType: 'battles', details: { battles: gone.length, records: records.length } })] : [])]);
+  return { ok: true, battles: gone.length, records: records.length, done: !(gone.length && battles.length === RESET_STEP) && records.length < RESET_STEP };
+}
+
 /* ═══════════════ Moderation: reports, content, cases, appeals ═══════════════ */
 const OPEN = ['open', 'pending', 'reviewing'];
 function reportRow(r) {
@@ -1534,6 +1569,7 @@ const OPS = {
   'live/unrestrict':        { fn: c => lift(c, 'live'), perm: 'live.manage' },
   'battles/list':           { fn: opBattlesList, perm: 'battles.view' },
   'battles/get':            { fn: opBattleGet, perm: 'battles.view' },
+  'battles/reset':          { fn: opBattlesReset, perm: 'battles.view' }, // the owner only, checked inside
   'reports/list':           { fn: opReportsList, perm: 'moderation.view' },
   'reports/get':            { fn: opReportGet, perm: 'moderation.view' },
   'reports/resolve':        { fn: opReportResolve, perm: 'moderation.act' },

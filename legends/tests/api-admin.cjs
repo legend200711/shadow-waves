@@ -756,6 +756,42 @@ const auditOf = async (action, targetUid) => (await adminList('adminAudit')).fil
   ok(r.status === 200 && r.body.admin === null, "an owner record for another account shows no Admin button in that account's app");
   await adminDelete(`adminRoles/${U.cy.uid}`);
 
+  // ── Clearing the battle history (the owner, before launch) ─────────────
+  for (const b of await adminList('battles')) await adminDelete(`battles/${b._id || b.id}`);
+  for (const l of await adminList('liveRooms')) await adminDelete(`liveRooms/${l._id || l.id || l.hostId}`);
+  const T = Date.now(), old = { status: 'ended', startsAt: T - 400e3, endsAt: T - 200e3, createdAt: new Date(T - 500e3) }, rec = { wins: 3, losses: 1, draws: 0, total: 4, streak: 2, best: 2 };
+  const pair = [U.bex.uid, U.dee.uid], duelDoc = { kind: 'duel', a: pair[0], b: pair[1], participants: pair };
+  const seedMany = Array.from({ length: 230 }, (_, i) => adminSet(`battles/many${i}`, { ...duelDoc, ...old }));
+  await Promise.all([...seedMany, adminSet('battles/stuck', { ...duelDoc, ...old, status: 'active' }), adminSet('battles/fresh', { ...duelDoc, status: 'invited', createdAt: new Date() }),
+    adminSet(`battleStats/${pair[0]}`, rec), adminSet(`battleStats/${pair[0]}/modes/guests`, rec), adminSet(`battleStats/${pair[1]}/modes/guests`, rec),
+    adminSet('giftTransactions/keepme', { senderId: pair[0], recipientId: pair[1], battleId: 'many0', coinAmount: 10, status: 'completed' }), adminSet('videos/keepme', { creatorId: pair[0], status: 'published' })]);
+  const profile = j(await adminGet(`users/${pair[0]}`)), wallet = j(await adminGet(`wallets/${pair[0]}`));
+  for (const [n, who] of [['super admin', SA], ['moderator', MO]]) {
+    const a1 = await who.call('battles/reset', { preview: true }), a2 = await who.call('battles/reset', { confirm: 'CLEAR' });
+    ok(a1.status === 403 && a2.status === 403, `a ${n} can't clear the battle history, or see the button's figures (${a1.status}, ${a2.status})`);
+  }
+  r = await O.call('battles/reset', { preview: true });
+  ok(r.status === 200 && r.body.battles === 232 && r.body.records === 1 && r.body.running === 0 && (await adminList('battles')).length > 0, `the owner sees how much there is, and nothing is deleted yet (${j(r.body)})`);
+  r = await O.call('battles/reset', { confirm: 'yes' });
+  ok(r.status === 400 && r.body.error === 'confirmation_required', 'it needs the typed word');
+  await adminSet('battles/now', { ...duelDoc, status: 'active', startsAt: T, endsAt: T + 600e3, createdAt: new Date() });
+  r = await O.call('battles/reset', { confirm: 'CLEAR' });
+  ok(r.status === 409 && r.body.error === 'battle_running' && !!(await adminGet('battles/many0')), 'refused while a battle is on');
+  await adminDelete('battles/now');
+  await adminSet(`liveRooms/${pair[0]}`, { hostId: pair[0], status: 'live', battleLobby: 'fresh', heartbeatAt: Date.now() });
+  r = await O.call('battles/reset', { confirm: 'CLEAR' });
+  ok(r.status === 409, 'refused while a live has battle invitations out');
+  await adminSet(`liveRooms/${pair[0]}`, { hostId: pair[0], status: 'live', battleId: 'stuck', heartbeatAt: Date.now() - 3600e3 });
+  let steps = 0; do { r = await O.call('battles/reset', { confirm: 'clear' }); steps++; } while (r.status === 200 && !r.body.done && steps < 10);
+  const left = await Promise.all(['battles/many0', 'battles/many229', 'battles/stuck', `battleStats/${pair[0]}`, `battleStats/${pair[0]}/modes/guests`, `battleStats/${pair[1]}/modes/guests`].map(adminGet));
+  ok(r.status === 200 && steps === 2 && left.every(x => !x), `every finished battle and every record is gone, in ${steps} steps (${j(r.body)})`);
+  ok(!!(await adminGet('battles/fresh')), 'an invitation sent a moment ago stays');
+  ok(!!(await adminGet('giftTransactions/keepme')) && !!(await adminGet('videos/keepme')) && !!(await adminGet(`liveRooms/${pair[0]}`)) && j(await adminGet(`users/${pair[0]}`)) === profile && j(await adminGet(`wallets/${pair[0]}`)) === wallet, 'gift records, posts, lives, profiles and coins are untouched');
+  r = await O.call('audit/list', { action: 'battles_reset' });
+  ok(r.body.entries?.length === 2 && r.body.entries.reduce((s, e) => s + e.details.battles, 0) === 231, `it is in the audit log (${j(r.body.entries?.map(e => e.details))})`);
+  r = await O.call('battles/reset', { confirm: 'CLEAR' });
+  ok(r.status === 200 && r.body.done && !r.body.battles && (await O.call('audit/list', { action: 'battles_reset' })).body.entries.length === 2, 'clearing an empty history does nothing');
+
   console.log(`\n${passes} passed, ${fails} failed`);
   process.exit(fails ? 1 : 0);
 })().catch(e => { console.error('FAIL crashed', e); process.exit(1); });

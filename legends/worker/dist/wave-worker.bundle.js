@@ -1,6 +1,6 @@
 // GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/worker/media-api.js + legends/shared/accounts.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/shared/live-mod.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
 // For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild with `npm run build:worker`.
-// esbuild 0.28.2 · sources sha256 1e04304ccdce5ee481aa0b115345ef6434fa4a0776e027cb32c6e73a6ae8afd4
+// esbuild 0.28.2 · sources sha256 7bcc95958ac781cf71d797ac6ebf818c2a2c43d1dc7942656aa21d23ed77e828
 
 // legends/shared/gift-catalog.js
 var GIFTS = [
@@ -1925,6 +1925,31 @@ async function opBattleGet({ db, body, f }) {
   ]);
   return { battle: battleRow(b, names), gifts: { count: gifts.length, coins: gifts.reduce((s, g) => s + num2(g.coinAmount), 0), rows: gifts.sort(byDesc("createdAt")).slice(0, 50).map(txRow), note: "Gifts never count toward battle scores. Scores are viewers' taps only." } };
 }
+var RESET_STEP = 200;
+var pathId = (x) => typeof x === "string" && ID.test(x);
+async function opBattlesReset({ A, db, body, f }) {
+  if (A.role !== "owner") throw fail(403, "forbidden");
+  const t = Date.now();
+  const running = (b) => b.status === "active" && num2(b.endsAt) > t - 6e4;
+  const [active, lives] = await Promise.all([
+    db.query({ from: "battles", where: f.eq("status", "active"), limit: 300 }),
+    db.query({ from: "liveRooms", where: f.eq("status", "live"), limit: 300 })
+  ]);
+  const on = active.filter(running).length || lives.filter((r) => (r.battleId || r.battleLobby) && num2(r.heartbeatAt) > t - 18e4).length;
+  if (body.preview === true) {
+    const [battles2, records2] = await Promise.all([db.count("battles"), db.count("battleStats")]);
+    return { battles: battles2, records: records2, running: on };
+  }
+  confirmWord(body, "CLEAR");
+  memRate(A.uid, "write");
+  if (on) throw fail(409, "battle_running");
+  const [battles, records] = await Promise.all([db.query({ from: "battles", limit: RESET_STEP }), db.query({ from: "battleStats", limit: RESET_STEP })]);
+  const gone = battles.filter((b) => !(b.status === "invited" && num2(b.createdAt) > t - 6e5));
+  const people = [.../* @__PURE__ */ new Set([...records.map((r) => r._id), ...gone.flatMap((b) => [b.a, b.b, ...Array.isArray(b.participants) ? b.participants : []])])].filter(pathId);
+  await db.commit(people.flatMap((u) => [db.del(`battleStats/${u}/modes/guests`), db.del(`battleStats/${u}`)]));
+  await db.commit([...gone.map((b) => db.del(b._path)), ...gone.length || records.length ? [audit(db, A, "battles_reset", { targetType: "battles", details: { battles: gone.length, records: records.length } })] : []]);
+  return { ok: true, battles: gone.length, records: records.length, done: !(gone.length && battles.length === RESET_STEP) && records.length < RESET_STEP };
+}
 var OPEN = ["open", "pending", "reviewing"];
 function reportRow(r) {
   return { id: r._id, type: r.type || "unknown", targetId: r.targetId || null, targetUid: r.targetUid || null, reason: r.reason || "", details: r.details || "", reporterUid: r.reporterUid || null, status: OPEN.includes(r.status) ? "open" : r.status || "open", rawStatus: r.status || null, createdAt: r.createdAt || null, outcome: r.outcome || null, resolvedByName: r.resolvedByName || null, resolvedAt: r.resolvedAt || null, note: r.note || "", app: r.app || "wave" };
@@ -2427,6 +2452,8 @@ var OPS = {
   "live/unrestrict": { fn: (c) => lift(c, "live"), perm: "live.manage" },
   "battles/list": { fn: opBattlesList, perm: "battles.view" },
   "battles/get": { fn: opBattleGet, perm: "battles.view" },
+  "battles/reset": { fn: opBattlesReset, perm: "battles.view" },
+  // the owner only, checked inside
   "reports/list": { fn: opReportsList, perm: "moderation.view" },
   "reports/get": { fn: opReportGet, perm: "moderation.view" },
   "reports/resolve": { fn: opReportResolve, perm: "moderation.act" },
