@@ -283,6 +283,16 @@ const auditOf = async (action, targetUid) => (await adminList('adminAudit')).fil
   ok(r.status === 200 && r.body.users[0]?.uid === U.dee.uid, 'search by email (Firebase Auth)');
   r = await SU.call('users/search', { q: U.bex.uid });
   ok(r.status === 200 && r.body.users[0]?.uid === U.bex.uid, 'search by uid');
+  const copy = 'snx_social_AbCdEfGhIjKlMnOpQrSt', copyDoc = { uid: copy, username: 'bex', displayName: 'Bex', displayNameLower: 'bex', linkedToShadowNexusSocial: true, createdAt: new Date() };
+  await adminSet(`users/${copy}`, copyDoc);
+  const has = async p => (await SU.call('users/search', p)).body.users.some(u => u.uid === copy);
+  ok(!(await has({})) && !(await has({ q: 'bex' })) && !(await has({ q: '@bex' })), "the older site's unused copy of a profile isn't listed or found by name");
+  ok(await has({ q: copy }), 'its account id still finds it');
+  await adminSet(`users/${copy}`, { ...copyDoc, moderation: { status: 'suspended' } });
+  ok(await has({ filter: 'suspended' }), 'and a restricted one is still listed as restricted');
+  await adminSet(`users/${copy}`, { ...copyDoc, lastActiveAt: new Date() });
+  ok(await has({}) && await has({ q: 'bex' }), 'once it uses LEGENDS it is listed like everyone else');
+  await adminDelete(`users/${copy}`);
   r = await SU.call('users/search', { filter: 'admins' });
   ok(r.status === 200 && r.body.users.length === 6 && r.body.users.every(u => u.adminRole), 'list admins');
   r = await SU.call('users/get', { uid: U.bex.uid });

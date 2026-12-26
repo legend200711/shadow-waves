@@ -23,6 +23,7 @@
  * Battles are scored by viewers' taps only: no operation here writes battle points or scores.
  */
 import { GIFTS } from '../shared/gift-catalog.js';
+import { oldSiteCopy } from '../shared/accounts.js';
 import { revenueOps, myEarnings } from './revenue-api.js';
 import {
   ROLES, ASSIGNABLE_ROLES, ROLE_PERMISSIONS, RANK, permissionsFor, isGrantable, WALLET_LIMITS, restrictionOf,
@@ -597,7 +598,7 @@ async function opUsersSearch({ db, body, f, svc }) {
   if (filter === 'suspended' || filter === 'banned') rows = await db.query({ from: 'users', where: f.eq('moderation.status', filter), limit: 200 });
   else if (filter === 'live_restricted') rows = await db.query({ from: 'users', where: f.gt('moderation.liveUntil', new Date()), limit: 200 });
   else if (filter === 'admins') rows = await db.list((await adminRecords(db)).map(r => `users/${r._id}`));
-  else if (!q) rows = await db.query({ from: 'users', orderBy: [['createdAt', 'DESCENDING']], limit: 40 });
+  else if (!q) rows = await db.query({ from: 'users', orderBy: [['createdAt', 'DESCENDING']], limit: 120 });
   if (q) {
     const lower = q.replace(/^@/, '').toLowerCase();
     if (filter !== 'all') rows = rows.filter(u => `${u.displayNameLower || ''} ${u.usernameLower || ''} ${u._id}`.toLowerCase().includes(lower));
@@ -612,6 +613,9 @@ async function opUsersSearch({ db, body, f, svc }) {
       rows = (await Promise.all(tasks.map(t => t.catch(() => [])))).flat().filter(u => !seen.has(u._id) && seen.add(u._id));
     }
   }
+  // The older site's unused copies stay out of the way; a restriction, the account id or the email still finds one.
+  if (filter === 'all') rows = rows.filter(u => !oldSiteCopy(u) || (q && (u._id === q || q.includes('@', 1))));
+  if (filter === 'all' && !q) rows = rows.slice(0, 40);
   const roles = await db.getMany(rows.map(u => `adminRoles/${u._id}`));
   return { users: rows.slice(0, 100).map(u => ({ ...publicUser(u), adminRole: roleOf(u._id, roles.get(`adminRoles/${u._id}`))?.role || null })) };
 }

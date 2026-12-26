@@ -30,7 +30,7 @@
 /* ─── Version — a new one makes every device refresh its caches. It is 'snw-v' + snw-config.js's
    SHADOW_WAVE_VERSION: set both with `node legends/tools/version.mjs --set <version>`
    (`npm run check` fails if they differ). ─── */
-const CACHE_VERSION = 'snw-v2026.12.25-gifting-off';
+const CACHE_VERSION = 'snw-v2026.12.26-old-profiles';
 const CACHE_NAME    = `snw-shell-${CACHE_VERSION}`;
 const MEDIA_CACHE   = `snw-media-${CACHE_VERSION}`;
 
@@ -130,6 +130,7 @@ const LEGENDS_FILES = [
   'legends/js/ui/toast.js',
   'legends/js/services/social.js',
   'legends/js/services/users.js',
+  'legends/shared/accounts.js',
   'legends/js/core/index-fallback.js',
   'legends/js/services/messages.js',
   'legends/shared/admin-roles.js',

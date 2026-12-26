@@ -5,6 +5,7 @@ import {
   orderBy, limit, getDocs, startAfter,
 } from '../core/fb.js';
 import { COL } from '../core/config.js';
+import { usedLegends, oldSiteCopy } from '../../shared/accounts.js';
 
 const cache = new Map(); // uid -> { data, at }
 const TTL = 60_000;
@@ -72,7 +73,7 @@ export async function updateMyProfile(uid, patch) {
   cache.delete(uid);
 }
 
-/** Prefix search on username and display name. */
+/** Prefix search on username and display name (without the older site's unused copies). */
 export async function searchUsers(term, max = 20) {
   const t = term.trim().toLowerCase().replace(/^@/, '');
   if (!t) return [];
@@ -82,13 +83,13 @@ export async function searchUsers(term, max = 20) {
     getDocs(query(collection(db, COL.users), where('displayNameLower', '>=', t), where('displayNameLower', '<=', end), limit(max))),
   ]);
   const map = new Map();
-  [...a.docs, ...b.docs].forEach(d => map.set(d.id, normalizeUser(d.id, d.data())));
+  [...a.docs, ...b.docs].filter(d => !oldSiteCopy(d.data())).forEach(d => map.set(d.id, normalizeUser(d.id, d.data())));
   return [...map.values()].slice(0, max);
 }
 
-/** Suggested Legends: most-followed accounts, excluding me + those I follow. */
+/** Suggested Legends: the most-followed accounts that have used LEGENDS, excluding me + those I follow. */
 export async function suggestedLegends(myUid, followingSet = new Set(), max = 12) {
-  const snap = await getDocs(query(collection(db, COL.users), orderBy('followerCount', 'desc'), limit(max + 30)));
-  return snap.docs.filter(d => d.id !== myUid && !followingSet.has(d.id) && d.data().usernameLower)
+  const snap = await getDocs(query(collection(db, COL.users), orderBy('followerCount', 'desc'), limit(max + 90)));
+  return snap.docs.filter(d => d.id !== myUid && !followingSet.has(d.id) && d.data().usernameLower && usedLegends(d.data()))
     .slice(0, max).map(d => normalizeUser(d.id, d.data()));
 }
