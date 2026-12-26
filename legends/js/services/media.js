@@ -28,6 +28,12 @@
  * with a new session and everyone reconnects; a seat on stage is never given up for it.
  * Connections stuck 'disconnected' for a few seconds restart ICE without waiting for 'failed'.
  *
+ * Through Cloudflare (off unless the owner switched it on: shared/live-video.js, live-cloud.js): a phone on
+ * stage sends its camera once, to Cloudflare, and says so in its presence (`cf`); phones that can watch that
+ * way (`w`) get it from there, up to CLOUD_MAX_VIEWERS. Every pair of phones uses one way or the other, worked
+ * out from the same presence on both sides, so anything that fails falls back to phone to phone by itself:
+ * a camera that can't reach Cloudflare has no `cf`, a viewer who can't takes their `w` away.
+ *
  * The LiveStage API (participants with Track-like objects that have attach()/detach())
  * is what live-room.js and battle-ui.js render from.
  */
@@ -35,6 +41,8 @@ import { auth, rtdb } from '../core/firebase.js';
 import { dbRef, dbSet, dbRemove, dbPush, onValue, onChildAdded, onDisconnect } from '../core/fb.js';
 import { WORKER_URL, EMULATOR } from '../core/config.js';
 import { adaptive, policy as perfPolicy, isSaver } from '../core/adaptive.js';
+import { CLOUD_MAX_VIEWERS, viaCloud, queuePlace } from '../../shared/live-video.js';
+import { rtc, sendToCloud, watchFromCloud, watchingPc } from './live-cloud.js';
 
 export class LiveUnavailableError extends Error {}
 
@@ -45,6 +53,7 @@ const VIDEO_SMALL_BITRATE = 250_000; // 3+ people on stage: tiles are small, sen
 const VIDEO_SAVER_BITRATE = 350_000; // this phone is in Data saver
 const SAVER_FPS = 15, FULL_FPS = 30;
 const ICE_RESTART_AFTER = 5000;      // 'disconnected' this long → restart ICE (don't wait for 'failed')
+const CLOUD_TRIES = 3;               // then this phone goes on phone to phone
 const STUN = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
 
 /* ── ICE servers: STUN, plus Cloudflare TURN when the Worker has it configured ── */
@@ -63,7 +72,7 @@ async function iceServers() {
       if (r.ok) {
         const d = await r.json();
         const servers = Array.isArray(d.iceServers) && d.iceServers.length ? d.iceServers : STUN;
-        iceCache = { servers, exp: Date.now() + 30 * 60 * 1000 };
+        iceCache = { servers, cloud: d.cloud === true, exp: Date.now() + 30 * 60 * 1000 };
         return servers;
       }
       if (r.status < 500) break; // not something a retry fixes
@@ -127,6 +136,7 @@ export class LiveStage {
     this.me = me; this.roomName = roomName; this.host = roomName.replace(/^legends_/, '');
     this.session = newSession(); this.joinedAt = Date.now();
     this.ice = await iceServers();
+    this.cloudOk = !!iceCache?.cloud; this.cloudWait = new Map(); this.seen = new Map(); this.dropped = new Set();
     if (publish) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -145,6 +155,8 @@ export class LiveStage {
     this.micState = !!this.local.audio && !this.policy.isMuted(me);
     if (this.local.video) this.local.video.enabled = this.camState;
     if (this.local.audio) this.local.audio.enabled = this.micState;
+    // Before the others see me: they should ask Cloudflare for my camera from the start.
+    if (publish && this.cloudOk) { const mine = this.session; await this.startSending(); if (this.session !== mine || !this.local.stream) throw new LiveUnavailableError('Cancelled.'); }
     const base = `legendsMesh/${this.host}`;
     this.meRef = dbRef(rtdb, `${base}/peers/${me}`);
     try {
@@ -152,12 +164,13 @@ export class LiveStage {
       await onDisconnect(this.meRef).remove();
       await dbSet(this.meRef, this.presence());
     } catch (e) {
-      this.stopLocal(); this.meRef = null;
+      this.stopSending(); this.stopLocal(); this.meRef = null;
       throw new LiveUnavailableError(/permission/i.test(e.message || '')
         ? 'Live video is blocked by the Realtime Database rules — deploy database-wave.rules.json.'
         : 'Could not reach the live video service.');
     }
     this.active = true;
+    if (this.sending && this.sending.pc.connectionState !== 'connected') this.sendAgain();
     this._unsubs.push(onValue(dbRef(rtdb, `${base}/peers`), s => {
       this.peers = new Map(Object.entries(s.val() || {}));
       // Our presence is gone while we're connected (removed by the server for an earlier
@@ -174,13 +187,17 @@ export class LiveStage {
       if (this._dropped) { this._dropped = false; this.scheduleRejoin(1000); }
     }));
     // Back online, or the performance mode changed: restart stuck connections, re-tune video.
-    const onOnline = () => this.restartStuck(true);
+    const onOnline = () => { this.restartStuck(true); this.restartCloud(); };
     window.addEventListener('online', onOnline);
     this._unsubs.push(() => window.removeEventListener('online', onOnline));
     let lowQ = perfPolicy().liveLowQuality, saver = isSaver();
     this._unsubs.push(adaptive.subscribe(() => {
       const nextLowQ = perfPolicy().liveLowQuality, nextSaver = isSaver();
-      if (nextLowQ !== lowQ) { lowQ = nextLowQ; this.pushPresence(); }
+      if (nextLowQ !== lowQ) {
+        lowQ = nextLowQ; this.pushPresence();
+        for (const [uid, c] of [...this.conns]) if (c.cloud) this.closeConn(uid); // asked for again, in the other size
+        this.reconcile();
+      }
       if (nextSaver !== saver) { saver = nextSaver; this.tuneSenders(); }
     }));
     this._unsubs.push(onChildAdded(dbRef(rtdb, `${base}/signals/${me}`), s => {
@@ -195,6 +212,8 @@ export class LiveStage {
 
   presence() {
     const p = { session: this.session, publish: this.publishing, cam: !!this.camState, mic: !!this.micState, ts: this.joinedAt };
+    if (this.cloudOk) p.w = 1;
+    if (this.sending) p.cf = this.sending.cf;
     if (!this.publishing && perfPolicy().liveLowQuality) p.lq = true; // Data saver: lighter video, please
     return p;
   }
@@ -213,7 +232,7 @@ export class LiveStage {
     this._rejoining = true;
     let failed = false;
     try {
-      for (const uid of [...this.conns.keys()]) this.closeConn(uid);
+      for (const [uid, c] of [...this.conns]) if (!c.cloud) this.closeConn(uid); // Cloudflare's don't depend on it
       this.early = [];
       this.session = newSession();
       this.ice = await iceServers();
@@ -240,7 +259,7 @@ export class LiveStage {
     if (!this.active) return;
     for (const c of this.conns.values()) {
       const st = c.pc.connectionState;
-      if (!this.isOfferer(c.uid) || st === 'connected' || st === 'new' || st === 'closed') continue;
+      if (c.cloud || !this.isOfferer(c.uid) || st === 'connected' || st === 'new' || st === 'closed') continue;
       if (all || st === 'disconnected' || st === 'failed') this.makeOffer(c, { restart: true });
     }
   }
@@ -250,18 +269,24 @@ export class LiveStage {
   amPub() { return this.publishing && this.policy.isPublisher(this.me); }
   /** A viewer who was removed from this live, or blocked from it. */
   isRefused(uid) { return uid !== this.me && !this.isPub(uid) && this.policy.isRefused(uid, this.peers.get(uid)?.session); }
-  viewerRank(uid) {
-    const viewers = [...this.peers.entries()].filter(([u]) => !this.isPub(u) && !this.isRefused(u))
-      .sort((a, b) => ((a[1].ts || 0) - (b[1].ts || 0)) || (a[0] < b[0] ? -1 : 1)).map(([u]) => u);
-    const i = viewers.indexOf(uid);
-    return i < 0 ? Infinity : i;
+  /** What a phone says about itself; for my own, what is true now (the database may still have the old one). */
+  said(uid) {
+    if (uid !== this.me) return this.peers.get(uid);
+    return this.peers.has(uid) ? { ...this.peers.get(uid), w: this.cloudOk ? 1 : 0, cf: this.sending?.cf || null } : undefined;
+  }
+  /** Does `to` get `from`'s video through Cloudflare? Else phone to phone. */
+  cloud(from, to) { return viaCloud(this.said(from), this.said(to), this.isPub(to)); }
+  /** Is there still a place for this viewer to see `from`'s camera? */
+  hasPlace(uid, from) {
+    const line = this.peers.has(this.me) ? new Map(this.peers).set(this.me, this.said(this.me)) : this.peers;
+    return queuePlace(line, uid, from, u => this.isPub(u), u => this.isRefused(u)) < (this.cloud(from, uid) ? CLOUD_MAX_VIEWERS : MAX_VIDEO_VIEWERS);
   }
   wanted(uid) {
     if (uid === this.me || !this.peers.has(uid)) return false;
     const mePub = this.amPub(), themPub = this.isPub(uid);
     if (!mePub && !themPub) return false;           // viewers don't connect to each other
-    if (!mePub) return this.viewerRank(this.me) < MAX_VIDEO_VIEWERS;
-    if (!themPub) return this.viewerRank(uid) < MAX_VIDEO_VIEWERS; // a refused viewer has no rank at all
+    if (!mePub) return this.hasPlace(this.me, uid);
+    if (!themPub) return !this.cloud(this.me, uid) && this.hasPlace(uid, this.me); // a refused viewer has no place at all
     return true;                                     // publisher ↔ publisher
   }
   /** Re-check connections (call when presence or the room's seats change). */
@@ -269,10 +294,17 @@ export class LiveStage {
     if (!this.active) return;
     for (const [uid, c] of [...this.conns]) {
       const p = this.peers.get(uid);
-      if (!p || p.session !== c.remoteSession || !this.wanted(uid)) this.closeConn(uid);
+      const way = this.cloud(uid, this.me);
+      if (!p || !this.wanted(uid) || way !== !!c.cloud || (way ? p.cf.s !== c.cloud : p.session !== c.remoteSession)) this.closeConn(uid);
     }
-    for (const uid of this.peers.keys()) if (!this.conns.has(uid) && this.wanted(uid)) this.openConn(uid);
-    const full = !this.amPub() && [...this.peers.keys()].some(u => this.isPub(u)) && this.viewerRank(this.me) >= MAX_VIDEO_VIEWERS;
+    for (const uid of this.peers.keys()) {
+      if (this.conns.has(uid) || !this.wanted(uid)) continue;
+      if (this.cloud(uid, this.me)) this.openCloud(uid); else this.openConn(uid);
+    }
+    this.dropRefused();
+    const pubs = this.amPub() ? [] : [...this.peers.keys()].filter(u => this.isPub(u));
+    this.limit = pubs.some(u => this.cloud(u, this.me)) ? CLOUD_MAX_VIEWERS : MAX_VIDEO_VIEWERS;
+    const full = pubs.length > 0 && (pubs.every(u => !this.wanted(u)) || !!this.toldFull);
     if (full !== this.full) { this.full = full; if (full) this.onState('full'); }
     this.tuneSenders();
     this.replayEarly();
@@ -349,6 +381,108 @@ export class LiveStage {
     if (!answerer && this.isOfferer(uid)) this.makeOffer(c);
     return c;
   }
+  /* ── Through Cloudflare ── */
+  /** The two sizes of my video. Three or more on stage: the boxes are small, so both are smaller. */
+  sizes() {
+    const small = [...this.peers.keys()].filter(u => this.isPub(u)).length >= 3, saver = isSaver();
+    const maxFramerate = saver ? SAVER_FPS : FULL_FPS, top = Math.min(small ? VIDEO_SMALL_BITRATE : VIDEO_MAX_BITRATE, saver ? VIDEO_SAVER_BITRATE : Infinity);
+    return [{ rid: 'a', scaleResolutionDownBy: small ? 2 : 1, maxBitrate: top, maxFramerate }, { rid: 'b', scaleResolutionDownBy: small ? 4 : 2, maxBitrate: 150_000, maxFramerate: SAVER_FPS }];
+  }
+  /** Sends my camera to Cloudflare. Not possible (switched off for this live, no way there): phone to phone. */
+  async startSending() {
+    const of = this.session, stream = this.local.stream;
+    let s = null;
+    try { s = await sendToCloud({ host: this.host, ice: this.ice, stream, audio: this.local.audio, video: this.local.video, sizes: this.sizes() }); }
+    catch (e) { if (e.code !== 'off') console.warn('[cloud] send', e.code || e.message); this._sendCode = e.code; return false; }
+    if (this.local.stream !== stream || (!this.active && this.session !== of)) { s.pc.close(); return false; } // left meanwhile
+    this.stopSending();
+    this.sending = s;
+    // The camera was flipped while it connected
+    for (const x of s.pc.getSenders()) if (x.track?.kind === 'video' && x.track !== this.local.video) x.replaceTrack(this.local.video).catch(() => {});
+    s.pc.addEventListener('connectionstatechange', () => {
+      clearTimeout(s.stuck);
+      if (this.sending !== s) return;
+      if (s.pc.connectionState === 'failed') this.sendAgain();
+      if (s.pc.connectionState === 'disconnected') s.stuck = setTimeout(() => { if (this.sending === s && s.pc.connectionState !== 'connected') this.sendAgain(); }, ICE_RESTART_AFTER);
+    });
+    return true;
+  }
+  /** The connection to Cloudflare was lost: a new one, and the others follow through my presence. */
+  async sendAgain() {
+    if (!this.active || !this.publishing || this._again) return;
+    this._again = true;
+    try {
+      for (let i = 0; i < CLOUD_TRIES && this.active; i++) {
+        if (await this.startSending()) return;
+        if (this._sendCode === 'off' || this._sendCode === 'not_on_stage') break;
+        await new Promise(r => setTimeout(r, 1500 * (i + 1)));
+      }
+      if (this.active) this.stopSending(); // phone to phone from here
+    } finally {
+      this._again = false;
+      if (this.active) { this.pushPresence(); this.reconcile(); }
+    }
+  }
+  stopSending() { const s = this.sending; this.sending = null; if (s) { clearTimeout(s.stuck); try { s.pc.close(); } catch {} } }
+  /** Back online: what goes through Cloudflare and isn't connected is made again. */
+  restartCloud() {
+    if (!this.active) return;
+    if (this.sending && this.sending.pc.connectionState !== 'connected') this.sendAgain();
+    for (const c of [...this.conns.values()]) if (c.cloud && c.wasUp && c.pc.connectionState !== 'connected') this.cloudLost(c, 'offline');
+  }
+  openCloud(uid) {
+    const w = this.cloudWait.get(uid);
+    if (w && w.until > Date.now()) return;
+    const p = this.peers.get(uid), pc = watchingPc(this.ice);
+    pc.peerUid = uid; // diagnostics only
+    const c = { uid, pc, remoteSession: p.session, cloud: p.cf.s, pendingIce: [], markClosed() {} };
+    this.conns.set(uid, c);
+    pc.ontrack = e => { e.track.onunmute = () => this.emit(); e.track.onended = () => this.emit(); this.emit(); };
+    pc.onsignalingstatechange = () => this.emit();
+    pc.onconnectionstatechange = () => {
+      clearTimeout(c.stuckTimer);
+      if (this.conns.get(uid) !== c) return;
+      if (pc.connectionState === 'connected') { c.wasUp = true; c.stuckTimer = setTimeout(() => this.cloudWait.delete(uid), 10000); }
+      if (c.wasUp && pc.connectionState === 'failed') return this.cloudLost(c, 'failed');
+      if (c.wasUp && pc.connectionState === 'disconnected') c.stuckTimer = setTimeout(() => { if (pc.connectionState !== 'connected') this.cloudLost(c, 'disconnected'); }, ICE_RESTART_AFTER);
+      this.emit();
+    };
+    watchFromCloud(pc, { host: this.host, from: uid, lite: !!perfPolicy().liveLowQuality })
+      .then(() => { if (this.toldFull) { this.toldFull = false; this.full = false; this.onState('connected'); } })
+      .catch(e => this.cloudLost(c, e.code || e.message));
+    this.emit();
+  }
+  /** Not connected, or not any more: try again a few times, then phone to phone. */
+  cloudLost(c, code) {
+    if (this.conns.get(c.uid) !== c) return; // closed on purpose
+    this.closeConn(c.uid);
+    if (!this.active) return;
+    const n = this.cloudWait.get(c.uid)?.n || 0;
+    let ms = 1000 * 2 ** Math.min(n, 4), next = n + 1;
+    if (code === 'full') { this.toldFull = true; ms = 15000; next = n; }   // the Worker counts too: ask again later
+    else if (code === 'blocked') ms = 60000;
+    else {
+      console.warn('[cloud] watch', code);
+      if (code === 'not_ready') next = n + 0.34;                  // their camera is still on its way
+      if (code === 'off' || next >= CLOUD_TRIES) { this.cloudOk = false; this.cloudWait.clear(); this.pushPresence(); return this.reconcile(); }
+    }
+    this.cloudWait.set(c.uid, { n: next, until: Date.now() + ms });
+    setTimeout(() => { if (this.active) this.reconcile(); }, ms + 20);
+    this.reconcile();
+  }
+  /** The host's phone has Cloudflare cut off whoever was removed: here no phone sends to them, so none can stop. */
+  dropRefused() {
+    if (this.me !== this.host || !this.sending) return;
+    for (const [uid, p] of this.peers) if (!this.isPub(uid)) this.seen.set(uid, p.session);
+    const out = [...this.seen].filter(([uid, s]) => !this.isPub(uid) && this.policy.isRefused(uid, s) && !this.dropped.has(`${uid}:${s}`));
+    if (!out.length) return;
+    out.forEach(([uid, s]) => this.dropped.add(`${uid}:${s}`));
+    rtc('drop', { host: this.host, uids: out.map(([uid]) => uid) }).catch(e => {
+      console.warn('[cloud] drop', e.code || e.message);
+      setTimeout(() => { out.forEach(([uid, s]) => this.dropped.delete(`${uid}:${s}`)); if (this.active) this.dropRefused(); }, 5000);
+    });
+  }
+
   /** Each phone encodes one copy of its video per receiver: with 3+ people on stage the tiles
    *  are small, so send half resolution at a lower bitrate (about 4× less encoding work).
    *  A receiver in Data saver (presence lq) gets the small, 15 fps version; this phone in Data
@@ -377,6 +511,21 @@ export class LiveStage {
         }
         sender.setParameters(prm).catch(() => {});
       }
+    }
+    this.tuneSending(this.sizes());
+  }
+  tuneSending(sizes) {
+    for (const sender of this.sending?.pc.getSenders() || []) {
+      if (!sender.track) continue;
+      const prm = sender.getParameters(), list = prm.encodings || [];
+      let changed = false;
+      const set = (e, k, v) => { if (e[k] !== v) { e[k] = v; changed = true; } };
+      list.forEach((e, i) => {
+        if (sender.track.kind === 'audio') { set(e, 'priority', 'high'); set(e, 'networkPriority', 'high'); return; }
+        const want = sizes.find(s => s.rid === e.rid) || sizes[i];
+        if (want) for (const k of ['scaleResolutionDownBy', 'maxBitrate', 'maxFramerate']) set(e, k, want[k]);
+      });
+      if (changed) sender.setParameters(prm).catch(() => {});
     }
   }
   /** The live incoming track of a kind on a connection, from its negotiated transceivers. */
@@ -424,8 +573,8 @@ export class LiveStage {
     // Messages from sessions that never show up expire there after 30 s.
     if (!p || p.session !== m.fs) { this.early.push(m); return; }
     let c = this.conns.get(m.from);
-    if (!c && this.wanted(m.from)) c = this.openConn(m.from, { answerer: true });
-    if (!c || c.remoteSession !== m.fs) { this.early.push(m); return; } // not ready yet → later
+    if (!c && this.wanted(m.from) && !this.cloud(m.from, this.me)) c = this.openConn(m.from, { answerer: true });
+    if (!c || c.cloud || c.remoteSession !== m.fs) { this.early.push(m); return; } // not ready yet → later
     const data = JSON.parse(m.data || '""');
     if (m.type === 'sdp' && data.type === 'offer') {
       if (c.pc.signalingState !== 'stable') {
@@ -498,6 +647,7 @@ export class LiveStage {
     next.enabled = this.camState;
     const prev = this.local.video;
     for (const c of this.conns.values()) for (const sender of c.pc.getSenders()) if (sender.track === prev) await this.guard(c, sender.replaceTrack(next)).catch(() => {});
+    for (const sender of this.sending?.pc.getSenders() || []) if (sender.track === prev) await sender.replaceTrack(next).catch(() => {});
     this.local.stream.removeTrack(prev); this.local.stream.addTrack(next); prev.stop();
     this.local.video = next; this.facing = facing;
     this.emit();
@@ -518,6 +668,7 @@ export class LiveStage {
     this.active = false;
     this._unsubs.splice(0).forEach(u => { try { u(); } catch {} });
     for (const uid of [...this.conns.keys()]) this.closeConn(uid);
+    this.stopSending(); this.cloudOk = false; this.toldFull = false; this.limit = 0;
     this.early = []; clearTimeout(this._earlyTimer); this._earlyTimer = null; this._queues.clear();
     clearTimeout(this._rejoinTimer); this._rejoinTimer = null; this._rtdbUp = undefined; this._dropped = false; this._rejoinFails = 0;
     const ref = this.meRef; this.meRef = null;

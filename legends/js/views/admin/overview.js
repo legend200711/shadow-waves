@@ -6,7 +6,7 @@ import { panel, statCard, loading, errorBlock, n, metric, ago, words, actionBtn 
 
 const HEALTH_LABEL = {
   firestore: 'Database (Firestore)', realtime_database: 'Realtime database (presence)', auth_admin: 'Account admin (sign-in blocking, email lookup)',
-  r2_storage: 'File storage (R2)', service_account: 'Server credentials', turn_relay: 'Live relay (TURN)', gifting: 'Gifting', maintenance: 'Maintenance mode',
+  r2_storage: 'File storage (R2)', service_account: 'Server credentials', turn_relay: 'Live relay (TURN)', cloud_video: 'Live video through Cloudflare', gifting: 'Gifting', maintenance: 'Maintenance mode',
 };
 
 export async function render(el, { can, go }) {

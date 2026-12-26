@@ -340,6 +340,24 @@ const noSideScroll = page => page.evaluate(() => document.documentElement.scroll
     await fill(owner.page, {}, 'SAVE');
     return (await submit(owner.page)).closed;
   };
+  // Live video through Cloudflare: off, then tried on one Legend's lives, then off again
+  const was = owner.page.viewportSize(); await owner.page.setViewportSize({ width: 390, height: 844 });
+  const videoTab = async () => { await enter(owner.page, 'settings'); await owner.page.click('[data-tab="app"]'); await owner.page.waitForSelector('[data-setting="videoMode"]', { timeout: 10000 }); };
+  const saveVideo = async () => { await owner.page.click('[data-action="save-video"]'); await fill(owner.page, {}, 'SAVE'); return (await submit(owner.page)).closed; };
+  const videoDoc = () => H.adminGet('siteSettings/liveVideo');
+  await videoTab();
+  ok((await owner.page.inputValue('[data-setting="videoMode"]')) === 'off' && !(await owner.page.isVisible('[data-setting="videoHosts"]')) && !!(await owner.page.$('[data-video-keys="missing"]')), 'live video through Cloudflare is off, and says that its keys are missing');
+  await owner.page.selectOption('[data-setting="videoMode"]', 'test');
+  const raeName = (await H.adminGet(`users/${rae.uid}`)).username;
+  await owner.page.fill('[data-setting="videoHosts"]', `@${raeName}`);
+  await owner.page.locator('[data-setting="videoHosts"]').scrollIntoViewIfNeeded(); await shot(owner.page, '85-live-video');
+  ok(await saveVideo() && (await videoDoc())?.mode === 'test' && (await videoDoc()).hosts.join() === rae.uid, 'the owner tries it on one Legend\'s lives');
+  await videoTab();
+  ok((await owner.page.inputValue('[data-setting="videoHosts"]')) === `@${raeName}` && await owner.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'it shows there next time, and fits a phone');
+  await owner.page.selectOption('[data-setting="videoMode"]', 'off');
+  ok(await saveVideo() && (await videoDoc()).mode === 'off', 'and switches it off again');
+  await owner.page.setViewportSize(was);
+  await owner.page.click('[data-tab="features"]');
   ok(await setFeature('live', false), 'the owner pauses going live');
   await H.go(rae.page, '/go-live');
   await rae.page.waitForSelector('[data-start-live]', { timeout: 10000 });
