@@ -17,7 +17,7 @@ import * as L from '../services/live.js';
 // reloads itself once (core/router.js) instead of missing this.
 import { setGuestCamOff, chatMutedUntil } from '../services/live.js';
 import * as B from '../services/battles.js';
-import { LiveStage, LiveUnavailableError, MAX_VIDEO_VIEWERS } from '../services/media.js';
+import { LiveStage, LiveUnavailableError, MAX_VIDEO_VIEWERS, warmUp } from '../services/media.js';
 import { avatar, followButton, empty, userRow } from '../ui/components.js';
 import { openSheet, actionSheet, confirmSheet, closeAllSheets } from '../ui/sheet.js';
 import { openGiftPanel, playGiftFx } from '../ui/gifts-ui.js';
@@ -46,6 +46,7 @@ const LAYOUT_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none"
 export async function render(root, { params }) {
   const hostUid = params.hostUid;
   const me = store.get().user.uid;
+  warmUp(); // while the live itself loads
   const isHost = hostUid === me;
   const cleanups = [];
   let toldT = 0, room = null, role = null, stage = null, connecting = false, participants = [], videoNote = '', ended = false;

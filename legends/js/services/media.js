@@ -57,9 +57,14 @@ const CLOUD_TRIES = 3;               // then this phone goes on phone to phone
 const STUN = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
 
 /* ── ICE servers: STUN, plus Cloudflare TURN when the Worker has it configured ── */
-let iceCache = null;
-async function iceServers() {
-  if (iceCache && iceCache.exp > Date.now()) return iceCache.servers;
+let iceCache = null, iceAsked = null;
+function iceServers() {
+  if (iceCache && iceCache.exp > Date.now()) return Promise.resolve(iceCache.servers);
+  return iceAsked ||= askIce().finally(() => { iceAsked = null; });
+}
+/** Asked for ahead of time (the Live Feed, a live that is opening), so the picture doesn't wait for it. */
+export const warmUp = () => { if (auth.currentUser) iceServers().catch(() => {}); };
+async function askIce() {
   // Two tries, 8 s each. A STUN-only fallback is kept for a minute only, so a phone that needs
   // TURN gets it on its next join instead of half an hour later.
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -160,9 +165,12 @@ export class LiveStage {
     const base = `legendsMesh/${this.host}`;
     this.meRef = dbRef(rtdb, `${base}/peers/${me}`);
     try {
-      await dbRemove(dbRef(rtdb, `${base}/signals/${me}`)).catch(() => {}); // stale inbox
-      await onDisconnect(this.meRef).remove();
-      await dbSet(this.meRef, this.presence());
+      // Sent together: they arrive in this order, and only the last answer is worth waiting for.
+      await Promise.all([
+        dbRemove(dbRef(rtdb, `${base}/signals/${me}`)).catch(() => {}), // stale inbox
+        onDisconnect(this.meRef).remove(),
+        dbSet(this.meRef, this.presence()),
+      ]);
     } catch (e) {
       this.stopSending(); this.stopLocal(); this.meRef = null;
       throw new LiveUnavailableError(/permission/i.test(e.message || '')
