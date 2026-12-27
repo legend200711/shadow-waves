@@ -1039,6 +1039,20 @@ async function opLiveList({ db, f, svc }) {
   const open = r => ['open', 'pending', 'reviewing'].includes(r.status);
   return { lives: rooms.map((r, i) => ({ ...roomRow(r, names, viewers[i]), reports: openReports.filter(x => open(x) && String(x.targetId || '').split('/')[0] === r._id).length })).sort((a, b) => num(b.viewers) - num(a.viewers)) };
 }
+/** How well the phones in the running lives keep up (RTDB liveHealth, services/phone-health.js), the worst first. */
+async function opLiveHealth({ db, f, svc }) {
+  const rooms = (await liveRoomsNow(db, f)).filter(r => !r.stale).slice(0, 60), t = Date.now(), order = ['bad', 'busy', 'ok'];
+  const all = await pool(rooms, 10, r => svc.rtdb(`liveHealth/${r._id}`).catch(() => null));
+  const found = rooms.flatMap((r, i) => Object.entries(all[i] || {}).filter(([, v]) => v && order.includes(v.s) && t - num(v.at) < 150e3).map(([uid, v]) => ({ uid, r, v })));
+  found.sort((a, b) => order.indexOf(a.v.s) - order.indexOf(b.v.s) || (b.v.role !== 'viewer') - (a.v.role !== 'viewer'));
+  const top = found.slice(0, 300), names = await namesFor(db, [...new Set(top.flatMap(x => [x.uid, x.r._id]))]);
+  const nm = u => names[u] || {};
+  return { lives: rooms.length, phones: top.map(({ uid, r, v }) => ({
+    uid, name: nm(uid).name || '', username: nm(uid).username || '', host: r._id, hostName: r.hostName || nm(r._id).name || '',
+    s: v.s, role: uid === r._id ? 'host' : r.seats?.[uid] ? 'guest' : 'viewer', cams: num(v.cams), out: num(v.out), light: v.light === true,
+    chg: typeof v.chg === 'boolean' ? v.chg : null, stageMs: v.role === 'viewer' ? null : num(v.stage) + Math.max(0, t - num(v.at)),
+  })) };
+}
 async function opLiveGet({ db, body, f, svc }) {
   const host = needUid(body.host);
   const r = await db.get(`liveRooms/${host}`);
@@ -1581,6 +1595,7 @@ const OPS = {
   'gifts/upload':           { fn: opGiftUpload, perm: 'gifts.manage', multipart: true },
   'live/list':              { fn: opLiveList, perm: 'live.view' },
   'live/get':               { fn: opLiveGet, perm: 'live.view' },
+  'live/health':            { fn: opLiveHealth, perm: 'live.view' },
   'live/end':               { fn: opLiveEnd, perm: 'live.manage' },
   'live/restrict':          { fn: c => restrict(c, 'live'), perm: 'live.manage' },
   'live/unrestrict':        { fn: c => lift(c, 'live'), perm: 'live.manage' },

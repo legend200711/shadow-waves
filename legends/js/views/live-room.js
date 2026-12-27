@@ -16,6 +16,7 @@ import * as L from '../services/live.js';
 // By name: an app that was open during the update still holds an older live.js without it, and then
 // reloads itself once (core/router.js) instead of missing this.
 import { setGuestCamOff, chatMutedUntil } from '../services/live.js';
+import { reportHealth, watchHealth } from '../services/phone-health.js';
 import * as B from '../services/battles.js';
 import { STAGE, CLOUD_STAGE } from '../../shared/live-video.js';
 import { LiveStage, LiveUnavailableError, MAX_VIDEO_VIEWERS, warmUp } from '../services/media.js';
@@ -225,6 +226,24 @@ export async function render(root, { params }) {
   cleanups.push(L.watchPresence(hostUid, list => {
     presence = list;
     if (isHost) { clearTimeout(countT); countT = setTimeout(() => L.publishViewerCount(hostUid, Math.max(0, list.filter(p => p.uid !== me).length)), 1500); }
+  }));
+
+  /* ── Phone health ── a phone that can't keep up is told, and so is the host (services/phone-health.js) */
+  let struggling = {};
+  cleanups.push(reportHealth(hostUid, me, {
+    read: () => (stage?.active && room && !ended ? { ...stage.load(), role } : null),
+    warn: ({ charging }) => {
+      const unplug = charging === false ? '' : charging ? 'Unplug it, or ' : 'Unplug it if it\'s charging, or ';
+      const rest = role === 'guest' ? 'take a break from the stage.' : role === 'host' ? 'take a break if it feels hot.' : 'stop watching for a while if it feels hot.';
+      const s = unplug + rest;
+      toast(`Your phone is working hard. ${s[0].toUpperCase()}${s.slice(1)}`, { ms: 12000,
+        action: role === 'guest' ? { label: 'Leave stage', onClick: () => L.leaveSeat(hostUid).catch(e => toast(errMsg(e), { type: 'error' })) } : null });
+    },
+  }));
+  if (isHost) cleanups.push(watchHealth(hostUid, all => {
+    const now = Object.fromEntries(Object.entries(all).filter(([u, v]) => v?.s === 'bad' && room?.seats[u]).map(([u]) => [u, true]));
+    for (const u of Object.keys(now)) if (!struggling[u]) toast(`${room.seats[u].name}'s phone is working hard. Give them a break from the stage?`, { ms: 9000 });
+    struggling = now; // (the guests sheet looks every second)
   }));
 
   /* ── Chat ── */
@@ -788,14 +807,14 @@ export async function render(root, { params }) {
       const sent = invites.filter(i => i.kind === 'invite' && i.status === 'pending');
       const viewers = presence.filter(p => p.uid !== me && !room.seats[p.uid]);
       const guests = Object.entries(room.seats).map(([uid, g]) => ({ uid, ...g })).sort((a, b) => a.slot - b.slot);
-      const next = JSON.stringify([room.stageMax, guests.map(g => [g.uid, !!g.forceMuted, !!g.forceCamOff]), invites.map(i => [i.uid, i.kind, i.status]), viewers.map(v => v.uid), room.mods, room.removed]);
+      const next = JSON.stringify([room.stageMax, guests.map(g => [g.uid, !!g.forceMuted, !!g.forceCamOff, !!struggling[g.uid]]), invites.map(i => [i.uid, i.kind, i.status]), viewers.map(v => v.uid), room.mods, room.removed]);
       if (next === sig) return;
       sig = next;
       mount(dynamic, 
         h('div.notice.info', `${seated + 1} of ${room.stageMax} positions filled.`),
         guests.length ? h('div.section', h('div.label', 'On stage')) : null,
         ...guests.map(g => h('div.list-item.guest-row', { 'data-guest': g.uid }, avatar(g, 'sm'),
-          h('div.meta', h('div.name', g.name, mod.badge(g.uid)), h('div.sub', `Position ${g.slot + 1}${g.forceMuted ? ' · muted by you' : ''}${g.forceCamOff ? ' · camera off by you' : ''}`)),
+          h('div.meta', h('div.name', g.name, mod.badge(g.uid)), h('div.sub', `Position ${g.slot + 1}${g.forceMuted ? ' · muted by you' : ''}${g.forceCamOff ? ' · camera off by you' : ''}${struggling[g.uid] ? ' · phone working hard' : ''}`)),
           h('div.row.gap-sm',
             h('button.btn.btn-xs', { 'data-guest-mute': g.uid, onclick: e => { e.target.disabled = true; toggleGuestMute({ uid: g.uid, name: g.name }); } }, g.forceMuted ? 'Unmute' : 'Mute'),
             h('button.btn.btn-xs', { 'data-guest-cam': g.uid, onclick: async e => { const b = e.target; b.disabled = true; if (!await guestCamera(g, !g.forceCamOff)) b.disabled = false; } }, g.forceCamOff ? 'Allow camera' : 'Turn off camera'),

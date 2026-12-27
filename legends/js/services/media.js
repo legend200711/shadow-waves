@@ -420,9 +420,10 @@ export class LiveStage {
    * and asks for less, for the rest of this live (going back and forth would only heat it again).
    */
   watchStrain() {
-    let bad = 0; const before = new Map();
+    this.health = 'ok'; // for services/phone-health.js: 'ok' | 'busy' (behind just now) | 'bad' (behind for half a minute)
+    let bad = 0, good = 0; const before = new Map();
     const t = setInterval(async () => {
-      if (!this.active || this.easy() || document.hidden) { bad = 0; before.clear(); return; }
+      if (!this.active || document.hidden) { bad = 0; before.clear(); return; }
       let behind = false, got = 0, dropped = 0;
       for (const pc of [this.sending?.pc, ...[...this.conns.values()].map(c => c.pc)]) {
         if (!pc || pc.connectionState !== 'connected') continue;
@@ -435,12 +436,20 @@ export class LiveStage {
           if (was && g >= was.g && d >= was.d) { got += g - was.g; dropped += d - was.d; }
         });
       }
-      bad = behind || (got > 50 && dropped / got > 0.25) ? bad + 1 : 0;
-      if (bad < STRAIN_TIMES || !this.active) return;
+      const slow = behind || (got > 50 && dropped / got > 0.25);
+      bad = slow ? bad + 1 : 0; good = slow ? 0 : good + 1;
+      if (bad >= STRAIN_TIMES) this.health = 'bad';
+      else if (this.health !== 'bad' || good >= STRAIN_TIMES) this.health = slow ? 'busy' : 'ok';
+      if (bad < STRAIN_TIMES || this.easy() || !this.active) return; // (easy: it has less to do already)
       this.strained = true; phoneIsBusy(); // (the subscription in connect() asks for less, and sends less)
       if (!isLight()) { this.askAgain(); this.tuneSenders(); } // High performance was chosen: this live only
     }, STRAIN_EVERY);
     this._unsubs.push(() => clearInterval(t));
+  }
+  /** What this phone is doing now, for services/phone-health.js. */
+  load() {
+    const sends = this.publishing && !!this.camState, direct = [...this.conns.values()].filter(c => !c.cloud && c.pc?.connectionState === 'connected').length;
+    return { s: this.health || 'ok', cams: this.cameras(), out: sends ? (this.sending ? 1 : 0) + direct : 0, light: this.light() || this.easy() };
   }
   /** What I ask for changed (lighter video, or not): the others are told, and Cloudflare is asked for the other size. */
   askAgain() {
