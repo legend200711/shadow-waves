@@ -85,7 +85,7 @@ function liveVideo(d) {
   return panel({ title: 'Live video through Cloudflare', id: 'live-video', sub: `Off: video goes from phone to phone, for up to 12 viewers. On: up to ${now.limit} viewers, and 9 boxes on stage instead of 6. Cloudflare charges for what viewers watch once the free monthly amount is used up.` },
     now.ready ? null : h('p.small', { 'data-video-keys': 'missing' }, 'The secret REALTIME_APP_SECRET isn\'t on the server yet, so nothing changes until it is.'),
     h('label.field', h('span', 'Use it for'), mode), who,
-    h('p.small.muted', 'A change counts from the next time somebody goes live. Turning it off also moves the viewers of a running live back to phone to phone when they next connect.'),
+    h('p.small.muted', 'Turning it on also moves lives that are already running, within a few seconds. Turning it off also moves the viewers of a running live back to phone to phone when they next connect.'),
     h('div.adm-actions', actionBtn('Save live video', async () => {
       const values = { mode: mode.value, names: names.value.split(/[\s,]+/).filter(Boolean) };
       if (values.mode === 'test' && !values.names.length) return toast('Add at least one username to try it on.', { type: 'error' });

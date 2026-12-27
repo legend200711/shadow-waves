@@ -33,15 +33,18 @@
  * way (`w`) get it from there, up to CLOUD_MAX_VIEWERS. Every pair of phones uses one way or the other, worked
  * out from the same presence on both sides, so anything that fails falls back to phone to phone by itself:
  * a camera that can't reach Cloudflare has no `cf`, a viewer who can't takes their `w` away.
+ * It doesn't stay that way: a phone on stage keeps trying quietly (also when the owner switches Cloudflare on
+ * while it is live), and the others follow through its presence. A viewer whose picture works is left alone; one
+ * who can't connect phone to phone either tries Cloudflare again.
  *
  * The LiveStage API (participants with Track-like objects that have attach()/detach())
  * is what live-room.js and battle-ui.js render from.
  */
-import { auth, rtdb } from '../core/firebase.js';
-import { dbRef, dbSet, dbRemove, dbPush, onValue, onChildAdded, onDisconnect } from '../core/fb.js';
+import { auth, rtdb, db } from '../core/firebase.js';
+import { doc, onSnapshot, dbRef, dbSet, dbRemove, dbPush, onValue, onChildAdded, onDisconnect } from '../core/fb.js';
 import { WORKER_URL, EMULATOR } from '../core/config.js';
 import { adaptive, policy as perfPolicy, isSaver } from '../core/adaptive.js';
-import { CLOUD_MAX_VIEWERS, STAGE, viaCloud, queuePlace } from '../../shared/live-video.js';
+import { CLOUD_MAX_VIEWERS, STAGE, cloudAllowed, sendsCloud, viaCloud, queuePlace } from '../../shared/live-video.js';
 import { rtc, sendToCloud, watchFromCloud, watchingPc } from './live-cloud.js';
 
 export class LiveUnavailableError extends Error {}
@@ -55,6 +58,8 @@ const VIDEO_SAVER_BITRATE = 350_000; // this phone is in Data saver
 const SAVER_FPS = 15, FULL_FPS = 30;
 const ICE_RESTART_AFTER = 5000;      // 'disconnected' this long → restart ICE (don't wait for 'failed')
 const CLOUD_TRIES = 3;               // then this phone goes on phone to phone
+const CLOUD_LATER = [5000, 10000, 20000, 40000, 60000]; // … and tries again after this long
+const CLOUD_STEADY = 60000;          // up this long: the next loss starts from the first of those again
 const STUN = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
 
 /* ── ICE servers: STUN, plus Cloudflare TURN when the Worker has it configured ── */
@@ -181,6 +186,13 @@ export class LiveStage {
     }
     this.active = true;
     if (this.sending && this.sending.pc.connectionState !== 'connected') this.sendAgain();
+    // The owner's switch: a camera that isn't going through Cloudflare starts to as soon as it may.
+    if (publish) this._unsubs.push(onSnapshot(doc(db, 'siteSettings', 'liveVideo'), s => {
+      const may = cloudAllowed(s.data(), this.host);
+      if (may && !this.maySend) this._laterN = 0;
+      this.maySend = may; this.cloudLater();
+    }, () => {}));
+    this.cloudLater();
     this._unsubs.push(onValue(dbRef(rtdb, `${base}/peers`), s => {
       this.peers = new Map(Object.entries(s.val() || {}));
       // Our presence is gone while we're connected (removed by the server for an earlier
@@ -319,6 +331,7 @@ export class LiveStage {
     const full = pubs.length > 0 && (pubs.every(u => !this.wanted(u)) || !!this.toldFull);
     if (full !== this.full) { this.full = full; if (full) this.onState('full'); }
     this.tuneSenders();
+    this.cloudLater();
     this.replayEarly();
     this.emit();
   }
@@ -411,6 +424,7 @@ export class LiveStage {
     if (this.local.stream !== stream || (!this.active && this.session !== of)) { s.pc.close(); return false; } // left meanwhile
     this.stopSending();
     this.sending = s;
+    s.steady = setTimeout(() => { if (this.sending === s) this._laterN = 0; }, CLOUD_STEADY);
     // The camera was flipped while it connected
     for (const x of s.pc.getSenders()) if (x.track?.kind === 'video' && x.track !== this.local.video) x.replaceTrack(this.local.video).catch(() => {});
     s.pc.addEventListener('connectionstatechange', () => {
@@ -420,6 +434,33 @@ export class LiveStage {
       if (s.pc.connectionState === 'disconnected') s.stuck = setTimeout(() => { if (this.sending === s && s.pc.connectionState !== 'connected') this.sendAgain(); }, ICE_RESTART_AFTER);
     });
     return true;
+  }
+  /** Is there a reason to try Cloudflare again? My camera isn't going through it; or somebody's is, and I can't see them phone to phone. */
+  cloudMissing() {
+    if (!this.active) return false;
+    if (this.publishing && !this.sending) return !!this.maySend;
+    return !this.cloudOk && [...this.peers.keys()].some(u => sendsCloud(this.peers.get(u)) && this.wanted(u) && this.conns.get(u)?.pc.connectionState !== 'connected');
+  }
+  /** Tries again after a while, longer each time, until there is no reason to. Nothing that works is touched before Cloudflare does. */
+  cloudLater() {
+    if (this._later || this._again || !this.cloudMissing()) return;
+    const n = this._laterN || 0; this._laterN = n + 1;
+    this._later = setTimeout(async () => {
+      const mine = this.session;
+      if (this.cloudMissing()) {
+        const ice = await iceServers(); // the Worker may not have answered when this phone joined
+        if (!this.active || this.session !== mine) { this._later = null; return this.cloudLater(); }
+        if (iceCache?.cloud) {
+          this.ice = ice;
+          if (this.publishing && !this.sending && !this._again) {
+            this._again = true;
+            try { if (await this.startSending()) { this.cloudOk = true; this.cloudWait.clear(); } } finally { this._again = false; }
+          } else if (!this.cloudOk) { this.cloudOk = true; this.cloudWait.clear(); }
+        }
+      }
+      this._later = null;
+      if (this.active) { this.pushPresence(); this.reconcile(); }
+    }, CLOUD_LATER[Math.min(n, CLOUD_LATER.length - 1)]);
   }
   /** The connection to Cloudflare was lost: a new one, and the others follow through my presence. */
   async sendAgain() {
@@ -437,7 +478,7 @@ export class LiveStage {
       if (this.active) { this.pushPresence(); this.reconcile(); }
     }
   }
-  stopSending() { const s = this.sending; this.sending = null; if (s) { clearTimeout(s.stuck); try { s.pc.close(); } catch {} } }
+  stopSending() { const s = this.sending; this.sending = null; if (s) { clearTimeout(s.stuck); clearTimeout(s.steady); try { s.pc.close(); } catch {} } }
   /** Back online: what goes through Cloudflare and isn't connected is made again. */
   restartCloud() {
     if (!this.active) return;
@@ -683,7 +724,7 @@ export class LiveStage {
     this.active = false;
     this._unsubs.splice(0).forEach(u => { try { u(); } catch {} });
     for (const uid of [...this.conns.keys()]) this.closeConn(uid);
-    this.stopSending(); this.cloudOk = false; this.toldFull = false; this.limit = 0;
+    this.stopSending(); this.cloudOk = false; clearTimeout(this._later); this._later = null; this._laterN = 0; this.maySend = false; this.toldFull = false; this.limit = 0;
     this.early = []; clearTimeout(this._earlyTimer); this._earlyTimer = null; this._queues.clear();
     clearTimeout(this._rejoinTimer); this._rejoinTimer = null; this._rtdbUp = undefined; this._dropped = false; this._rejoinFails = 0;
     const ref = this.meRef; this.meRef = null;
