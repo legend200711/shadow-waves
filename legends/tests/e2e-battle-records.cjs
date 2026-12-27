@@ -129,7 +129,7 @@ const commit = (x, writes) => x.page.evaluate(async writes => {
   const all = [H1, H2, V1, V2], hosts = [H1, H2];
   const who = s => String(s).split(H1.uid).join('host 1').split(H2.uid).join('host 2');
   const expOf = n => ({ [H1.uid]: EXP[n][0], [H2.uid]: EXP[n][1] });
-  const goLive = async (x, t) => { await H.go(x.page, '/go-live'); await x.page.fill('#liveTitle', t); await x.page.click('[data-start-live]'); await x.page.waitForFunction(u => location.hash === `#/live/${u}`, x.uid, { timeout: 20000 }); };
+  const goLive = async (x, t) => { await H.go(x.page, '/go-live'); await x.page.fill('#liveTitle', t); if (!await x.page.isChecked('[data-record-row] input')) await x.page.click('[data-record-row] label.switch'); await x.page.click('[data-start-live]'); await x.page.waitForFunction(u => location.hash === `#/live/${u}`, x.uid, { timeout: 20000 }); };
   /** Until every page shows both hosts' records in their boxes' corners as expected. */
   const cornersAre = (pages, exp, ms = 8000) => until(async () => {
     const cs = await Promise.all(pages.map(corners));

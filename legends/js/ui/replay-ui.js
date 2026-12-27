@@ -11,7 +11,7 @@ import { openSheet, confirmSheet } from './sheet.js';
 import { toast, errMsg } from './toast.js';
 import { avatar } from './components.js';
 import { fmtNum, timeAgo } from '../core/format.js';
-import { CLIP_POLICIES, replaySettings, momentLabel, MOMENTS } from '../services/replays.js';
+import { CLIP_POLICIES, replaySettings, recordsLives, momentLabel, MOMENTS } from '../services/replays.js';
 // The recorder (with its WebM engine) loads only where it's needed: the save sheet after a live
 // and the saving chip. Screens that just list replays don't download it.
 let Rec = null;
@@ -246,11 +246,11 @@ export function replaySettingsRows() {
   };
   const select = (opts, value, onchange, attr) => h('select.select', { style: { width: 'auto', maxWidth: '46vw' }, [attr]: '1', onclick: e => e.stopPropagation(), onchange: e => onchange(e.target.value) },
     opts.map(([v, l]) => h('option', { value: v, selected: v === value }, l)));
-  const input = h('input', { type: 'checkbox', checked: st.record !== false, 'aria-label': 'Record my lives', 'data-set-record': '1',
-    onchange: e => save({ record: e.target.checked }, e.target.checked ? 'Your lives will be recorded.' : 'Your lives won\'t be recorded.') });
+  const input = h('input', { type: 'checkbox', checked: recordsLives(st), 'aria-label': 'Record my lives', 'data-set-record': '1',
+    onchange: e => save({ record: e.target.checked, recordChosen: true }, e.target.checked ? 'Your lives will be recorded.' : 'Your lives won\'t be recorded.') });
   const row = (ic, title, sub, right) => h('div.set-row', raw(icon(ic, 20)), h('div.grow', h('div', title), sub ? h('div', sub) : null), right);
   return [
-    row('record', 'Record my lives', 'Turned on when you go live (you can switch it off for one live). Recording happens on your phone and uploads as you stream.', h('label.switch', input, h('span'))),
+    row('record', 'Record my lives', 'Off unless you turn it on, here or on the Go Live page. Recording happens on your phone and uploads as you stream.', h('label.switch', input, h('span'))),
     row('globe', 'New replays are shown to', 'What the end-of-live sheet suggests; you choose for every replay.',
       select(VISIBILITY.map(([v, l]) => [v, l]), st.visibility, v => save({ visibility: v }, 'Saved.'), 'data-set-visibility')),
     row('scissors', 'Viewer clips', 'Whether viewers can clip your new replays. Change it per replay anytime.',

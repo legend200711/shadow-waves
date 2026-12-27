@@ -23,6 +23,7 @@
  * congestion control lowers bitrate, resolution and frame rate for that viewer alone. Audio is
  * sent at high priority. A viewer in Data saver asks publishers for lighter video (presence
  * `lq`); a publisher in Data saver sends lighter video to everyone.
+ * A phone that can't keep up (hot, old, or with many boxes) is treated like one in Data saver: watchStrain().
  * Recovery: when this phone's Realtime Database connection drops, its presence is removed on the
  * server, so the other phones drop their connections to it. Once it reconnects it joins again
  * with a new session and everyone reconnects; a seat on stage is never given up for it.
@@ -55,7 +56,8 @@ const VIDEO_MAX_BITRATE = 600_000;   // per receiver — keeps a phone's upload 
 const VIDEO_SMALL_BITRATE = 250_000; // 3+ people on stage: tiles are small, send half resolution
 const VIDEO_TINY_BITRATE = 180_000;  // more than 6 on stage: smaller still, so 9 cameras take a viewer about as much data as 6
 const VIDEO_SAVER_BITRATE = 350_000; // this phone is in Data saver
-const SAVER_FPS = 15, FULL_FPS = 30;
+const SAVER_FPS = 15, FULL_FPS = 30, BOXES_FPS = 20; // four or more cameras: every phone draws them all, so fewer pictures of each
+const STRAIN_EVERY = 10000, STRAIN_TIMES = 3; // a phone that can't keep up this often in a row gets less to do (watchStrain)
 const ICE_RESTART_AFTER = 5000;      // 'disconnected' this long → restart ICE (don't wait for 'failed')
 const CLOUD_TRIES = 3;               // then this phone goes on phone to phone
 const CLOUD_LATER = [5000, 10000, 20000, 40000, 60000]; // … and tries again after this long
@@ -212,13 +214,12 @@ export class LiveStage {
     const onOnline = () => { this.restartStuck(true); this.restartCloud(); };
     window.addEventListener('online', onOnline);
     this._unsubs.push(() => window.removeEventListener('online', onOnline));
+    this.watchStrain();
     let lowQ = perfPolicy().liveLowQuality, saver = isSaver();
     this._unsubs.push(adaptive.subscribe(() => {
       const nextLowQ = perfPolicy().liveLowQuality, nextSaver = isSaver();
       if (nextLowQ !== lowQ) {
-        lowQ = nextLowQ; this.pushPresence();
-        for (const [uid, c] of [...this.conns]) if (c.cloud) this.closeConn(uid); // asked for again, in the other size
-        this.reconcile();
+        lowQ = nextLowQ; this.askAgain();
       }
       if (nextSaver !== saver) { saver = nextSaver; this.tuneSenders(); }
     }));
@@ -236,7 +237,7 @@ export class LiveStage {
     const p = { session: this.session, publish: this.publishing, cam: !!this.camState, mic: !!this.micState, ts: this.joinedAt };
     if (this.cloudOk) p.w = 1;
     if (this.sending) p.cf = this.sending.cf;
-    if (!this.publishing && perfPolicy().liveLowQuality) p.lq = true; // Data saver: lighter video, please
+    if (!this.publishing && this.light()) p.lq = true; // Data saver: lighter video, please
     return p;
   }
   pushPresence() { if (this.meRef && this.active) dbSet(this.meRef, this.presence()).catch(() => {}); }
@@ -408,11 +409,49 @@ export class LiveStage {
   }
   /* ── Through Cloudflare ── */
   /** The two sizes of my video. Three or more on stage: the boxes are small, so both are smaller. */
+  /** This phone is in Data saver, or can't keep up (watchStrain). */
+  easy() { return isSaver() || !!this.strained; }
+  /** A viewer's: lighter video, please. */
+  light() { return perfPolicy().liveLowQuality || !!this.strained; }
+  fps(pubs) { return this.easy() ? SAVER_FPS : pubs >= 4 ? BOXES_FPS : FULL_FPS; }
+  /**
+   * A hot or busy phone falls behind: the browser says its processor holds the sending back, or a good part of
+   * the pictures that arrive are dropped before they are shown. Three times in a row, half a minute: this phone sends
+   * and asks for less, for the rest of this live (going back and forth would only heat it again).
+   */
+  watchStrain() {
+    let bad = 0; const before = new Map();
+    const t = setInterval(async () => {
+      if (!this.active || this.strained || document.hidden) { bad = 0; before.clear(); return; }
+      let behind = false, got = 0, dropped = 0;
+      for (const pc of [this.sending?.pc, ...[...this.conns.values()].map(c => c.pc)]) {
+        if (!pc || pc.connectionState !== 'connected') continue;
+        (await pc.getStats().catch(() => new Map())).forEach(r => {
+          if (r.kind !== 'video') return;
+          if (r.type === 'outbound-rtp' && r.qualityLimitationReason === 'cpu') behind = true;
+          if (r.type !== 'inbound-rtp') return;
+          const was = before.get(r.id), g = r.framesReceived || 0, d = r.framesDropped || 0;
+          before.set(r.id, { g, d });
+          if (was && g >= was.g && d >= was.d) { got += g - was.g; dropped += d - was.d; }
+        });
+      }
+      bad = behind || (got > 50 && dropped / got > 0.25) ? bad + 1 : 0;
+      if (bad < STRAIN_TIMES || !this.active) return;
+      this.strained = true; this.askAgain(); this.tuneSenders();
+    }, STRAIN_EVERY);
+    this._unsubs.push(() => clearInterval(t));
+  }
+  /** What I ask for changed (lighter video, or not): the others are told, and Cloudflare is asked for the other size. */
+  askAgain() {
+    this.pushPresence();
+    for (const [uid, c] of [...this.conns]) if (c.cloud) this.closeConn(uid);
+    this.reconcile();
+  }
   /** How many cameras share the screen with mine when it is one of the small ones (a guest while two lives are linked); 0: count this live's own. */
   setBoxes(n) { if (n !== this.boxes) { this.boxes = n; if (this.active) this.tuneSenders(); } }
   sizes() {
-    const pubs = this.cameras(), small = pubs >= 3, saver = isSaver();
-    const maxFramerate = saver ? SAVER_FPS : FULL_FPS, top = Math.min(boxBitrate(pubs), saver ? VIDEO_SAVER_BITRATE : Infinity);
+    const pubs = this.cameras(), small = pubs >= 3, saver = this.easy();
+    const maxFramerate = this.fps(pubs), top = Math.min(boxBitrate(pubs), saver ? VIDEO_SAVER_BITRATE : Infinity);
     return [{ rid: 'a', scaleResolutionDownBy: small ? 2 : 1, maxBitrate: top, maxFramerate }, { rid: 'b', scaleResolutionDownBy: small ? 4 : 2, maxBitrate: 150_000, maxFramerate: SAVER_FPS }];
   }
   /** Sends my camera to Cloudflare. Not possible (switched off for this live, no way there): phone to phone. */
@@ -502,7 +541,7 @@ export class LiveStage {
       if (c.wasUp && pc.connectionState === 'disconnected') c.stuckTimer = setTimeout(() => { if (pc.connectionState !== 'connected') this.cloudLost(c, 'disconnected'); }, ICE_RESTART_AFTER);
       this.emit();
     };
-    watchFromCloud(pc, { host: this.host, from: uid, lite: !!perfPolicy().liveLowQuality })
+    watchFromCloud(pc, { host: this.host, from: uid, lite: this.light() })
       .then(() => { if (this.toldFull) { this.toldFull = false; this.full = false; this.onState('connected'); } })
       .catch(e => this.cloudLost(c, e.code || e.message));
     this.emit();
@@ -546,12 +585,12 @@ export class LiveStage {
   cameras() { return Math.max(this.boxes || 0, [...this.peers.keys()].filter(u => this.isPub(u)).length); }
   tuneSenders() {
     const pubs = this.cameras();
-    const saver = isSaver();
+    const saver = this.easy();
     for (const c of this.conns.values()) {
       const lq = !!this.peers.get(c.uid)?.lq;
       const scale = pubs >= 3 || lq ? 2 : 1;
       const maxBitrate = Math.min(boxBitrate(lq ? Math.max(3, pubs) : pubs), saver ? VIDEO_SAVER_BITRATE : Infinity);
-      const maxFramerate = lq || saver ? SAVER_FPS : FULL_FPS;
+      const maxFramerate = lq ? SAVER_FPS : this.fps(pubs);
       for (const sender of c.pc.getSenders()) {
         const kind = sender.track?.kind;
         if (!kind) continue;

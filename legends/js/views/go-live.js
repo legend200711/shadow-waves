@@ -8,7 +8,7 @@ import { LIVE_CATEGORIES } from '../core/config.js';
 import { toast, errMsg } from '../ui/toast.js';
 import { giftingOpen } from '../core/android-app.js';
 import { toggle } from '../ui/components.js';
-import { replaySettings, saveReplaySettings } from '../services/replays.js';
+import { recordsLives, saveReplaySettings } from '../services/replays.js';
 import { recordingSupported } from '../media/stage-recorder.js';
 import { openTeamSheet } from '../ui/live-mod.js';
 import { closeAllSheets } from '../ui/sheet.js';
@@ -41,13 +41,13 @@ export async function render(root) {
   setTimeout(() => { goBtn.style.pointerEvents = ''; }, 600);
   // Live replay: recorded on this phone and saved to the Legend File when the live ends.
   const canRecord = recordingSupported();
-  let record = canRecord && replaySettings().record !== false;
+  let record = canRecord && recordsLives();
   /** One line of the settings card: an icon, a name, what it does, and its switch or arrow. */
   const row = (tag, attrs, ic, name, lines, end) => h(`${tag}.ls-record`, attrs, h('span.ls-ico', raw(icon(ic, 18))),
     h('span.ls-text', h('span.ls-name', name), lines.map(l => h('span.ls-sub', l))), end);
   const arrow = () => raw(icon('back', 16, 'mod-chev'));
-  const recordRow = row('div', { 'data-record-row': '1' }, 'record', 'Record a replay', [canRecord ? 'You choose who can watch it.' : 'This browser can\'t record lives.'],
-    canRecord ? toggle(record, v => { record = v; saveReplaySettings({ record: v }).catch(() => {}); }, 'Record a replay') : null);
+  const recordRow = row('div', { 'data-record-row': '1' }, 'record', 'Record a replay', [canRecord ? 'You choose who can watch it. Off keeps your phone cooler.' : 'This browser can\'t record lives.'],
+    canRecord ? toggle(record, v => { record = v; saveReplaySettings({ record: v, recordChosen: true }).catch(() => {}); }, 'Record a replay') : null);
   // Moderators saved for every live, and what they did in earlier ones.
   const modRow = row('button.ls-mods', { type: 'button', 'data-mod-team': '1', onclick: () => openTeamSheet(store.get().user.uid) }, 'shield', 'Moderators', ['Trusted people who help in your lives.'], arrow());
   // The revenue split, before anyone earns.
