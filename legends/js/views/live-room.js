@@ -65,6 +65,14 @@ export async function render(root, { params }) {
   const giftsChip = h('span.pill.pill-dark', { 'data-gift-count': '1', title: 'Gifts this live' }, raw(icon('gift', 12)), '0');
   const flamesChip = h('span.pill.pill-dark', { 'data-room-flames': '1', role: 'img', title: 'Flames (likes) in this live' });
   const hostChip = h('div.host-chip');
+  // Only the host sees how long they have been live: next to LIVE, on the server's clock, so a reload carries on counting.
+  const liveTime = isHost ? h('span', { 'data-live-time': '1', title: 'How long you have been live', style: { fontVariantNumeric: 'tabular-nums' } }) : null;
+  function paintLiveTime() {
+    const from = ms(room?.startedAt); if (from == null || ended) return;
+    const s = Math.max(0, Math.floor((B.serverNow() - from) / 1000)), two = n => String(n).padStart(2, '0'), hours = Math.floor(s / 3600);
+    liveTime.textContent = hours ? `${hours}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
+  }
+  if (isHost) { const tick = setInterval(paintLiveTime, 1000); cleanups.push(() => clearInterval(tick)); }
   const topRight = h('div.row.gap-sm');
   const bar = h('div.room-bar');
   const tools = h('div.room-tools', { 'aria-label': 'Live tools' });
@@ -561,7 +569,8 @@ export async function render(root, { params }) {
         h('div.hc-name.truncate', room.hostName), h('div.hc-sub.truncate', room.title)),
       !isHost ? followButton(hostUid, { size: 'xs' }) : null);
     const rec = isHost ? (recorder?.recording ? (recorder.session.state === 'paused' ? 'paused' : 'on') : null) : room.recording?.state || null;
-    mount(topRight, recBadge(rec), h('span.pill.pill-live', 'LIVE'), flamesChip);
+    mount(topRight, recBadge(rec), h('span.pill.pill-live', 'LIVE', liveTime), flamesChip);
+    if (isHost) paintLiveTime();
     paintFlames();
   }
   function paintFlames() {
