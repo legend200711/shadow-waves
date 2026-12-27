@@ -1,6 +1,6 @@
 /**
  * post-card.js — one post of the Global Feed: who, when, their words, their pictures, and flames,
- * comments, share. The full-screen version for videos and Home's pictures is reel.js.
+ * comments, share. Videos are full screen instead: reel.js.
  */
 import { h, raw, mount, safeUrl } from '../core/dom.js';
 import { icon } from './icons.js';

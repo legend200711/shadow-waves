@@ -66,7 +66,7 @@ export function render(root, { query }) {
     suggestedLegends(store.get().user.uid, store.get().following, 6)
       .then(u => my === gen && mount(sugg, ...(u.length ? u.map(x => userRow(x)) : [h('p.muted.small', 'You\'re following everyone we know. Impressive.')])))
       .catch(e => mount(sugg, h('p.muted.small', errMsg(e))));
-    feedPage('trending').then(r => my === gen && mount(trending, ...(r.posts.length ? r.posts.map(p => postTile(p)) : [h('p.muted.small', 'Nothing trending yet.')])))
+    feedPage('trending', null, null, { everything: true }).then(r => my === gen && mount(trending, ...(r.posts.length ? r.posts.map(p => postTile(p)) : [h('p.muted.small', 'Nothing trending yet.')])))
       .catch(e => mount(trending, h('p.muted.small', errMsg(e))));
   }
 

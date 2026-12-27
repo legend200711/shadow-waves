@@ -19,37 +19,37 @@ async function until(fn, ms = 10000) { const t = Date.now(); while (Date.now() -
   await H.register(B.page, { name: 'Bex Vale', username: 'bexvale', email: 'bex@test.dev' });
   const a = A.page, b = B.page, aUid = await H.uidOf(a), bUid = await H.uidOf(b);
   const posts = () => H.adminList('videos'), find = text => until(async () => (await posts()).find(p => p.caption === text));
-  const seed = (id, extra, ago) => H.adminSet(`videos/${id}`, { creatorId: 'cy', creatorName: 'Cy', creatorUsername: 'cylive', status: 'published', visibility: 'public', caption: id, createdAt: new Date(Date.now() - ago * 60000), ...extra });
+  const seed = (id, extra, ago) => H.adminSet(`videos/${id}`, { creatorId: 'cy', creatorName: 'Cy', creatorUsername: 'cylive', status: 'published', visibility: 'public', views: 3, caption: id, createdAt: new Date(Date.now() - ago * 60000), ...extra });
   const cards = p => p.$$eval('[data-card]', els => els.map(e => e.dataset.card));
   const onHome = async (p, tab) => { await H.go(p, '/search'); await H.go(p, `/home?feed=${tab}`); await p.waitForSelector('.reel'); await wait(1500); return p.$$eval('.reel[data-post]', els => els.map(e => e.dataset.post)); };
 
   await seed('vid1', { mediaType: 'video', videoUrl: '/legends/tests/fixtures/clip.webm' }, 5);
-  await seed('homepic', { mediaType: 'photo', photoUrls: ['/icon-512.png'] }, 6);
+  await seed('vid2', { mediaType: 'video', videoUrl: '/legends/tests/fixtures/clip.webm' }, 6);
 
   // Posting
   await a.click('.nav [data-nav="global"]'); await a.waitForSelector('#globalText');
   ok(await a.evaluate(() => location.hash === '#/global' && document.querySelector('.nav [data-nav="global"]').classList.contains('active')), 'Global is in the menu, and lit when open');
-  ok(!!(await until(() => a.evaluate(() => /Nothing here yet/.test(document.querySelector('.gf').textContent)))), 'with only videos and Home pictures in LEGENDS, it is empty and says so');
+  ok(!!(await until(() => a.evaluate(() => /Nothing here yet/.test(document.querySelector('.gf').textContent)))), 'with only videos in LEGENDS, it is empty and says so');
   ok(await a.isDisabled('[data-gf-post]'), 'nothing written: Post is off');
   await a.fill('#globalText', 'Hello everyone #first @bexvale <b>hi</b>'); await a.click('[data-gf-post]');
   const words = await find('Hello everyone #first @bexvale <b>hi</b>');
-  ok(words?.mediaType === 'text' && words.place === 'global' && words.visibility === 'public' && words.creatorId === aUid, 'words are posted for everyone');
+  ok(words?.mediaType === 'text' && words.visibility === 'public' && words.creatorId === aUid, 'words are posted for everyone');
   ok(!!(await until(async () => (await cards(a))[0] === words.id)), 'the post is at the top at once');
   ok(await a.evaluate(() => document.querySelector('#globalText').value === '' && !document.querySelector('.pc-words b')), 'the box is empty again; typed HTML stays text');
   ok(!!(await until(async () => (await H.adminList(`notifications/${bUid}/items`)).some(n => n.type === 'mention' && n.postId === words.id))), 'a person named with @ is told');
   await a.setInputFiles('#globalPhotos', [PHOTO, PHOTO]); await a.waitForFunction(() => document.querySelectorAll('.gf-composer .th').length === 2);
   await a.fill('#globalText', 'Two pictures'); await a.click('[data-gf-post]');
   const pics = await until(async () => (await posts()).find(p => p.caption === 'Two pictures'), 20000);
-  ok(pics?.mediaType === 'photo' && pics.place === 'global' && pics.photoUrls.length === 2 && !!pics.thumbnailUrl, 'pictures are posted, with a small preview');
+  ok(pics?.mediaType === 'photo' && pics.photoUrls.length === 2 && !!pics.thumbnailUrl, 'pictures are posted, with a small preview');
   await a.fill('#globalText', 'a draft'); await H.go(a, '/search'); await H.go(a, '/global'); await a.waitForSelector('#globalText');
   ok(await a.inputValue('#globalText') === 'a draft', 'what was typed is still there after leaving the page'); await a.fill('#globalText', '');
 
   // Somebody else reads it
   await H.go(b, '/global');
-  ok(JSON.stringify(await until(async () => { const c = await cards(b); return c.length === 2 && c; })) === JSON.stringify([pics.id, words.id]), 'another person sees both, newest first, and no videos or Home pictures');
+  ok(JSON.stringify(await until(async () => { const c = await cards(b); return c.length === 2 && c; })) === JSON.stringify([pics.id, words.id]), 'another person sees both, newest first, and no videos');
   ok(!!(await until(() => b.evaluate(() => { const i = document.querySelector('.pc-strip img'); return i.complete && i.naturalWidth > 0; }))), 'the picture loads');
   await b.screenshot({ path: `${OUT}/global-feed.png` });
-  for (const tab of ['foryou', 'trending']) { const ids = await onHome(b, tab); ok(ids.length === (tab === 'foryou' ? 2 : ids.length) && !ids.includes(pics.id) && !ids.includes(words.id), `Home (${tab}) shows none of it`); }
+  for (const tab of ['foryou', 'trending']) { const ids = await onHome(b, tab); ok(ids.length === 2 && !ids.includes(pics.id) && !ids.includes(words.id), `Home (${tab}) shows none of it`); }
   await H.go(b, '/global'); await b.waitForSelector(`[data-flame="${words.id}"]`);
   await b.click(`[data-flame="${words.id}"]`);
   ok(!!(await until(async () => (await H.adminGet(`videos/${words.id}`)).flames === 1)), 'a flame counts');
@@ -67,13 +67,18 @@ async function until(fn, ms = 10000) { const t = Date.now(); while (Date.now() -
   await H.go(b, `/post/vid1`); ok(!!(await b.waitForSelector('.reel[data-post="vid1"]').catch(() => null)), 'a video still opens full screen');
   await H.go(b, `/legend/${aUid}?tab=notes`); ok(!!(await b.waitForSelector(`.tile[data-post="${words.id}"]`).catch(() => null)), 'the words are on the Legend File too');
 
-  // Create → Shadow Note goes there; Create → Photos goes to Home
+  // What is made with Create: words and pictures go there too, never to Home; a picture post from before as well
   await H.go(a, '/create/text'); await a.fill('#postCaption', 'A Shadow Note'); await a.click('[data-publish]');
-  ok((await find('A Shadow Note'))?.place === 'global', 'a Shadow Note from Create is for the Global Feed');
+  ok((await find('A Shadow Note'))?.mediaType === 'text', 'a Shadow Note is made with Create');
   await H.go(a, '/create/photo'); await a.setInputFiles('#mediaInput', [PHOTO]); await a.fill('#postCaption', 'A Home picture'); await a.click('[data-publish]');
   const homePic = await until(async () => (await posts()).find(p => p.caption === 'A Home picture'), 20000);
-  ok(homePic && !homePic.place && homePic.photoUrls.length === 1 && !!homePic.thumbnailUrl, 'a picture from Create is for Home, as before');
-  ok((await onHome(b, 'foryou')).includes(homePic.id), '… and shows there');
+  ok(homePic?.photoUrls.length === 1 && !!homePic.thumbnailUrl, 'a picture is posted with Create');
+  await seed('oldpic', { mediaType: 'photo', photoUrls: ['/icon-512.png'] }, 7);
+  for (const tab of ['foryou', 'trending']) { const ids = await onHome(b, tab); ok(ids.length > 0 && ids.every(i => /^vid[12]$/.test(i)), `Home (${tab}) is videos only (${ids})`); }
+  await H.adminSet(`videos/vidA`, { creatorId: aUid, creatorName: 'Ash Nova', status: 'published', visibility: 'public', mediaType: 'video', videoUrl: '/legends/tests/fixtures/clip.webm', caption: 'vidA', createdAt: new Date() });
+  await H.go(b, `/legend/${aUid}`); await b.click('[data-follow]'); await until(() => H.adminGet(`follows/${bUid}_${aUid}`));
+  ok(JSON.stringify(await onHome(b, 'legends')) === '["vidA"]', 'Home (Legends) is videos only too');
+  await H.go(b, '/global'); ok(!!(await until(async () => { const c = await cards(b); return c.includes(homePic.id) && c.includes('oldpic'); })), 'the pictures are in the Global Feed, also one from before it existed');
 
   // Followers only
   await H.go(a, '/global'); await a.waitForSelector('#globalText'); await a.click('[data-gf-who]');
@@ -85,9 +90,9 @@ async function until(fn, ms = 10000) { const t = Date.now(); while (Date.now() -
 
   // Long posts, many videos in between, paging
   const long = 'A long story. '.repeat(90).trim();
-  await seed('longone', { mediaType: 'text', place: 'global', caption: long }, 1);
+  await seed('longone', { mediaType: 'text', caption: long }, 1);
   for (let i = 0; i < 45; i++) await seed(`v${i}`, { mediaType: 'video', videoUrl: '/legends/tests/fixtures/clip.webm' }, 10 + i);
-  for (let i = 0; i < 24; i++) await seed(`g${i}`, { mediaType: 'text', place: 'global', caption: `Older words ${i}` }, 100 + i);
+  for (let i = 0; i < 24; i++) await seed(`g${i}`, { mediaType: 'text', caption: `Older words ${i}` }, 100 + i);
   await b.click('[data-gf-refresh]'); await b.waitForSelector('[data-card="longone"]');
   ok(await b.evaluate(() => { const c = document.querySelector('[data-card="longone"]'), w = c.querySelector('.pc-words'), before = w.clientHeight; c.querySelector('.pc-text .link-btn').click(); return before < 220 && w.clientHeight > before * 1.5; }), 'a long post is folded, and opens with Read more');
   const all = await until(async () => { await b.evaluate(() => scrollTo(0, 1e6)); await b.mouse.wheel(0, 9000); const c = await cards(b); return c.includes('g23') && c; }, 20000);

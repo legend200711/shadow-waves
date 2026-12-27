@@ -92,18 +92,17 @@ const senders = (page, host, to) => page.evaluate(async ([h, to]) => {
   try { check = execFileSync('node', [path.join(__dirname, '../tools/preload.mjs'), '--check'], { encoding: 'utf8' }); } catch (e) { check = `FAILED ${e.stdout || ''}${e.stderr || ''}`; }
   ok(/up to date/.test(check) && !/FAILED/.test(check), `index.html module preloading and sw.js pre-cache match the code (${check.trim()})`);
 
-  /* Fixtures: 4 creators, 12 public posts (photo / video alternating), media from the static server. */
+  /* Fixtures: 4 creators, 12 public videos (Home shows nothing else), media from the static server. */
   for (let c = 0; c < 5; c++) { // creator4 has no posts
     await H.adminSet(`users/creator${c}`, { uid: `creator${c}`, displayName: `Creator ${c}`, username: `creator${c}`, usernameLower: `creator${c}`, avatar: `${MEDIA}photo.jpg?av=${c}`, bio: 'Fixture', followerCount: 10 + c, followingCount: 3, postCount: 3, createdAt: new Date(Date.now() - 864e5) });
   }
   for (let i = 0; i < 12; i++) {
-    const c = i % 4, photo = i % 2 === 0;
+    const c = i % 4;
     await H.adminSet(`videos/perf${String(i).padStart(2, '0')}`, {
       creatorId: `creator${c}`, creatorName: `Creator ${c}`, creatorUsername: `creator${c}`, creatorAvatar: `${MEDIA}photo.jpg?av=${c}`,
       caption: `Fixture post ${i}`, status: 'published', visibility: 'public', kind: 'post', allowComments: true,
       flames: 0, comments: 0, shares: 0, views: 0, createdAt: new Date(Date.now() - i * 60000), topic: 'Music',
-      ...(photo ? { mediaType: 'photo', photoUrls: [`${MEDIA}photo.jpg?p=${i}`], thumbnailUrl: `${MEDIA}photo.jpg?p=${i}`, width: 800, height: 1000 }
-        : { mediaType: 'video', videoUrl: `${MEDIA}clip.webm?v=${i}`, thumbnailUrl: `${MEDIA}photo.jpg?cover=${i}`, width: 720, height: 1280, duration: 6 }),
+      mediaType: 'video', videoUrl: `${MEDIA}clip.webm?v=${i}`, thumbnailUrl: `${MEDIA}photo.jpg?cover=${i}`, width: 720, height: 1280, duration: 6,
     });
   }
 

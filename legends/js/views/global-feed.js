@@ -1,4 +1,4 @@
-/** GLOBAL FEED — what everybody has to say: words, with or without pictures. Videos stay on Home. */
+/** GLOBAL FEED — what everybody has to say: words and pictures. Videos are on Home. */
 import { h, raw, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { avatar, empty, loader, infiniteScroll } from '../ui/components.js';
@@ -106,7 +106,7 @@ function composer(onPosted) {
     paint(); note.textContent = 'Posting…';
     try {
       const media = files.length ? await uploadPhotos(files, { signal: abort.signal, onStep: (i, n) => { note.textContent = i < n ? `Uploading photo ${i + 1} of ${n}…` : 'Posting…'; } }) : {};
-      const { id, mentions } = await createPost({ mediaType, caption, visibility, media, place: 'global' });
+      const { id, mentions } = await createPost({ mediaType, caption, visibility, media });
       notifyMentions(id, mentions, caption);
       text.value = draft = ''; files = []; paintThumbs();
       toast(visibility === 'public' ? 'Posted to the Global Feed.' : 'Posted. Only your Legends can see it, on your Legend File.', { type: 'success' });

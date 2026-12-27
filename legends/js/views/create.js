@@ -25,8 +25,8 @@ function renderHub(root) {
     h('div.section-head', h('h1.display', { style: { fontSize: '20px' } }, 'Create'), h('span.muted.small', 'Share your world')),
     h('div.create-hero',
       tile('.live', 'live', 'Go Live', 'Broadcast now. Invite up to five co-hosts or start a battle.', '/go-live'),
-      tile('', 'video', 'Video', 'Upload a vertical video up to 2 GB.', '/create/video'),
-      tile('', 'image', 'Photos', 'Share up to 10 photos in one post.', '/create/photo'),
+      tile('', 'video', 'Video', 'For Home. Upload a vertical video up to 2 GB.', '/create/video'),
+      tile('', 'image', 'Photos', 'Up to 10 photos in one post, for the Global Feed.', '/create/photo'),
       tile('', 'edit', 'Shadow Note', 'Your words, for the Global Feed.', '/create/text'))));
 }
 
