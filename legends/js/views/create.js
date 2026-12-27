@@ -4,10 +4,9 @@ import { icon } from '../ui/icons.js';
 import { navigate, currentPath } from '../core/router.js';
 import { pageHeader, toggle } from '../ui/components.js';
 import { toast, errMsg } from '../ui/toast.js';
-import { checkFile, uploadImage, uploadVideo, probeVideo } from '../services/uploads.js';
+import { checkFile, uploadImage, uploadPhotos, uploadVideo, probeVideo } from '../services/uploads.js';
 import { createPost } from '../services/posts.js';
-import { notify } from '../services/notifications.js';
-import { getUserByUsername } from '../services/users.js';
+import { notifyMentions } from '../services/notifications.js';
 import { TOPICS, APP } from '../core/config.js';
 import { fmtBytes } from '../core/format.js';
 import { store } from '../core/store.js';
@@ -28,7 +27,7 @@ function renderHub(root) {
       tile('.live', 'live', 'Go Live', 'Broadcast now. Invite up to five co-hosts or start a battle.', '/go-live'),
       tile('', 'video', 'Video', 'Upload a vertical video up to 2 GB.', '/create/video'),
       tile('', 'image', 'Photos', 'Share up to 10 photos in one post.', '/create/photo'),
-      tile('', 'edit', 'Shadow Note', 'A text post, styled for the feed.', '/create/text'))));
+      tile('', 'edit', 'Shadow Note', 'Your words, for the Global Feed.', '/create/text'))));
 }
 
 function renderComposer(root, kind) {
@@ -103,26 +102,14 @@ function renderComposer(root, kind) {
         Object.assign(media, { videoUrl: v.url, r2Key: v.r2Key || null, storagePath: v.path || null, duration: probe.duration, width: probe.width, height: probe.height });
         if (probe.thumb) { progLabel.textContent = 'Creating cover…'; media.thumbnailUrl = (await uploadImage('thumbnails', new File([probe.thumb], 'cover.jpg', { type: 'image/jpeg' }), { maxDim: 720 })).url; }
       } else if (kind === 'photo') {
-        media.photoUrls = [];
-        for (let i = 0; i < files.length; i++) {
-          progLabel.textContent = `Uploading photo ${i + 1} of ${files.length}…`;
-          const r = await uploadImage('posts', files[i], { signal: abort.signal, onProgress: p => { progress.style.width = `${Math.round(((i + p) / files.length) * 95)}%`; } });
-          media.photoUrls.push(r.url);
-        }
-        // A small copy of the first photo for grids, previews and Data saver (the photos
-        // themselves stay full size). Optional: without it the first photo is used, as before.
-        if (files[0].type !== 'image/gif') {
-          progLabel.textContent = 'Creating preview…';
-          media.thumbnailUrl = (await uploadImage('thumbnails', files[0], { maxDim: 640, quality: 0.8, signal: abort.signal }).catch(e => {
-            if (e?.cancelled) throw e;
-            console.warn('[create] preview', e?.message || e);
-            return null;
-          }))?.url || undefined;
-        }
+        Object.assign(media, await uploadPhotos(files, { signal: abort.signal, onStep: (i, n, p) => {
+          progLabel.textContent = i < n ? `Uploading photo ${i + 1} of ${n}…` : 'Creating preview…';
+          progress.style.width = `${Math.round(Math.min(1, (i + p) / n) * 95)}%`;
+        } }));
       }
       progLabel.textContent = 'Publishing…'; progress.style.width = '98%';
       const { id, mentions } = await createPost({ mediaType: kind, caption: caption.value, visibility, topic, allowComments, media });
-      for (const m of mentions) { const u = await getUserByUsername(m).catch(() => null); if (u) notify(u.uid, 'mention', { postId: id, text: caption.value.slice(0, 120) }); }
+      notifyMentions(id, mentions, caption.value);
       progress.style.width = '100%';
       // Only jump to the new post if the creator is still on this composer.
       if (currentPath() === `/create/${kind}`) { toast('Posted to LEGENDS.', { type: 'success' }); navigate(`/post/${id}`, { replace: true }); }

@@ -50,6 +50,12 @@ async function ring(to, id) {
 }
 
 /** A notification to myself, e.g. my own Daily Flame level-up (kept in my notification history). */
+/** Tells the people named with @ in a post. */
+export async function notifyMentions(postId, mentions, text) {
+  if (!mentions?.length) return;
+  const { getUserByUsername } = await import('./users.js');
+  for (const m of mentions) { const u = await getUserByUsername(m).catch(() => null); if (u) notify(u.uid, 'mention', { postId, text: text.slice(0, 120) }); }
+}
 export async function notifySelf(type, payload = {}) {
   const { user, profile } = store.get();
   if (!user) return;

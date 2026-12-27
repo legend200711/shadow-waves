@@ -82,7 +82,9 @@ message instead of freezing. The service worker revalidates `legends/` files wit
 right after a deploy. New code should still prefer namespace imports (`import * as X`) or fallbacks
 when it relies on something newly added to an existing module, as `services/daily-flame.js` does.
 
-Primary navigation (4 buttons): **HOME · CREATE · LEGEND · LIVE FEED**.
+Primary navigation (5 buttons): **HOME · GLOBAL · CREATE · LEGEND · LIVE FEED**.
+
+HOME is videos and pictures, full screen. GLOBAL (`#/global`, `views/global-feed.js`, `ui/post-card.js`) is a scrolling page of words, with or without pictures, with a "What's on your mind?" box. Its posts are `videos/{id}` like the others, marked `place: 'global'` (every text post is one): they show there and on Legend Files, not on Home. No rules or index of its own: `globalPage()` reads the newest public posts and keeps the global ones.
 Search, Messages and Notifications sit in the top bar.
 
 **Logo and install icons.** They all come from one picture, `legends/brand/legends-logo-source.png`:

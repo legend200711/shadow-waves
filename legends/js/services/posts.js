@@ -1,6 +1,7 @@
 /**
  * posts.js — posts are stored in the existing `videos` collection so classic
  * Wave uploads appear in Legends.  mediaType: 'video' | 'photo' | 'text'.
+ * place: 'global' = made for the Global Feed (words, or words with pictures; every text post): not on Home.
  * kind: 'post' (default), 'replay' (a saved live) or 'clip' (cut from a replay) — see replays.js.
  */
 import { db } from '../core/firebase.js';
@@ -44,6 +45,7 @@ export function normalizePost(id, d = {}) {
     duration: d.duration || 0,
     createdAt: d.createdAt || null,
     // Live replays and clips (replays.js)
+    place: d.place === 'global' || mediaType === 'text' ? 'global' : '',
     kind: d.kind === 'replay' || d.kind === 'clip' ? d.kind : 'post',
     moment: d.moment || '',
     r2Key: d.r2Key || '',
@@ -90,10 +92,34 @@ export async function feedPage(mode, cursor = null, topic = null) {
   if (fromCache && !docs.length) throw Object.assign(new Error('The feed needs a connection.'), { code: 'unavailable', offline: true });
   return {
     // Full live replays live in Live Feed → Replays and on Legend Files; clips show here like any video.
-    posts: docs.map(d => normalizePost(d.id, d.data())).filter(p => visible(p) && p.kind !== 'replay'),
+    // What was made for the Global Feed stays there (a topic, in Search, shows both).
+    posts: docs.map(d => normalizePost(d.id, d.data())).filter(p => visible(p) && p.kind !== 'replay' && (topic || p.place !== 'global')),
     cursor: last,
     done: !fromCache && docs.length < APP.feedPageSize,
   };
+}
+
+/**
+ * Global Feed, newest first. Read in the same order as Home (an index the database already has) and
+ * sorted out here, so it needs no index of its own: at most 5 reads of 20 posts for one page.
+ */
+export async function globalPage(cursor = null) {
+  const size = 20, posts = [];
+  const filters = [where('status', '==', 'published'), where('visibility', '==', 'public')];
+  for (let i = 0; i < 5; i++) {
+    const page = cursor ? [startAfter(cursor), limit(size)] : [limit(size)];
+    const { docs, last, fromCache } = await getDocsIndexed('Global Feed',
+      query(collection(db, COL.posts), ...filters, orderBy('createdAt', 'desc'), ...page), query(collection(db, COL.posts), ...filters, ...page), desc('createdAt'));
+    if (fromCache && !docs.length) {
+      if (posts.length) break;
+      throw Object.assign(new Error('The feed needs a connection.'), { code: 'unavailable', offline: true });
+    }
+    posts.push(...docs.map(d => normalizePost(d.id, d.data())).filter(p => p.place === 'global' && visible(p)));
+    cursor = last || cursor;
+    if (!fromCache && docs.length < size) return { posts, cursor, done: true };
+    if (posts.length >= 8) break;
+  }
+  return { posts, cursor, done: false };
 }
 
 export async function getPost(id) {
@@ -127,7 +153,7 @@ export async function userPosts(uid, { mediaType = null, cursor = null, max = 24
   return { posts, cursor: snap.docs.at(-1) || null, done: snap.docs.length < max };
 }
 
-export async function createPost({ mediaType, caption = '', visibility = 'public', topic = '', allowComments = true, media = {} }) {
+export async function createPost({ mediaType, caption = '', visibility = 'public', topic = '', allowComments = true, media = {}, place = '' }) {
   const { user, profile } = store.get();
   if (!user || !profile) throw new Error('Sign in first.');
   if (restrictionOf(profile).blocked) throw Object.assign(new Error('restricted'), { userMessage: 'Your account is restricted, so you can\'t post right now.' });
@@ -157,6 +183,7 @@ export async function createPost({ mediaType, caption = '', visibility = 'public
     views: 0, likes: 0, flames: 0, dailyFlames: 0, comments: 0, shares: 0, giftCoins: 0,
     status: 'published',
     app: 'legends',
+    ...(place === 'global' || mediaType === 'text' ? { place: 'global' } : {}),
     createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
   };
   const ref = await addDoc(collection(db, COL.posts), data);

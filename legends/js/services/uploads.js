@@ -111,6 +111,26 @@ async function workerImageUpload(folder, blob, { onProgress, signal } = {}) {
     xhr.send(form);
   });
 }
+/**
+ * The photos of a post → { photoUrls, thumbnailUrl }. onStep(i, n, part) before and during photo i; (n, n) for the preview.
+ * The preview is a small copy of the first photo for grids and Data saver (the photos themselves stay
+ * full size). Optional: without it the first photo is used.
+ */
+export async function uploadPhotos(files, { signal, onStep = () => {} } = {}) {
+  const photoUrls = [], n = files.length;
+  for (let i = 0; i < n; i++) {
+    onStep(i, n, 0);
+    photoUrls.push((await uploadImage('posts', files[i], { signal, onProgress: p => onStep(i, n, p) })).url);
+  }
+  if (files[0].type === 'image/gif') return { photoUrls };
+  onStep(n, n, 0);
+  const small = await uploadImage('thumbnails', files[0], { maxDim: 640, quality: 0.8, signal }).catch(e => {
+    if (e?.cancelled) throw e;
+    console.warn('[upload] preview', e?.message || e);
+    return null;
+  });
+  return { photoUrls, thumbnailUrl: small?.url || undefined };
+}
 
 /** Upload a video. Returns { url, r2Key? , path? } */
 export async function uploadVideo(file, { onProgress, signal, folder = 'videos', convId } = {}) {
