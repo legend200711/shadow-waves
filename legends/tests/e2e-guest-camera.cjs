@@ -80,6 +80,7 @@ const received = (page, uid) => page.evaluate(async uid => {
   await H.go(host.page, '/go-live');
   await host.page.fill('#liveTitle', 'Camera test');
   await until(() => host.page.evaluate(() => !!document.querySelector('.live-setup video')?.srcObject), 20000); // the button works once the preview is on
+  await host.page.click('[data-record-row] label.switch'); // recorded
   await host.page.click('[data-start-live]');
   await host.page.waitForFunction(uid => location.hash === `#/live/${uid}`, host.uid, { timeout: 20000 });
   for (const x of [G1, G2, V]) await H.go(x.page, `/live/${host.uid}`);

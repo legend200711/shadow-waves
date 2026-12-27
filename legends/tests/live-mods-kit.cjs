@@ -49,7 +49,7 @@ async function kit() {
   async function startLive(host, title, { record = false } = {}) {
     await H.go(host.page, '/go-live');
     await host.page.fill('#liveTitle', title);
-    if (!record) await host.page.evaluate(() => { const sw = document.querySelector('[data-record-row] input'); if (sw?.checked) sw.click(); });
+    await host.page.evaluate(want => { const sw = document.querySelector('[data-record-row] input'); if (sw && sw.checked !== want) sw.click(); }, record);
     await host.page.click('[data-start-live]');
     await host.page.waitForFunction(uid => location.hash === `#/live/${uid}`, host.uid, { timeout: 20000 });
     return until(async () => (await roomDoc(host))?.status === 'live' && roomDoc(host), 15000);

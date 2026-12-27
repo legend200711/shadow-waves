@@ -58,13 +58,15 @@ const hasText = (page, t) => page.evaluate(x => document.body.innerText.includes
   /* ═════ Creator settings ═════ */
   await H.go(host.page, '/settings');
   await host.page.waitForSelector('[data-replay-settings]');
-  ok(await host.page.isChecked('[data-set-record]'), 'Settings: "Record my lives" is on by default');
+  ok(!(await host.page.isChecked('[data-set-record]')), 'Settings: "Record my lives" is off until the host turns it on');
   ok((await host.page.inputValue('[data-set-viewer-clips]')) === 'off' && (await host.page.inputValue('[data-set-visibility]')) === 'public', 'Settings: viewer clips Off, new replays shown to Everyone by default');
 
   /* ═════ Live #1: record with a co-host, failed uploads, pause/resume ═════ */
   await H.go(host.page, '/go-live');
   await host.page.waitForSelector('[data-record-row] input[type=checkbox]', { state: 'attached' });
-  ok(await host.page.isChecked('[data-record-row] input[type=checkbox]'), 'Go Live: "Record a replay" switch is on');
+  ok(!(await host.page.isChecked('[data-record-row] input[type=checkbox]')), 'Go Live: "Record a replay" is off');
+  await host.page.locator('[data-record-row] label.switch').click();
+  ok(await host.page.isChecked('[data-record-row] input[type=checkbox]'), 'the host turns it on');
   await host.page.fill('#liveTitle', 'Replay night');
   await host.page.click('[data-start-live]');
   await host.page.waitForFunction(u => location.hash === `#/live/${u}`, host.uid, { timeout: 20000 });
@@ -340,6 +342,7 @@ const hasText = (page, t) => page.evaluate(x => document.body.innerText.includes
   /* ═════ A live without recording ═════ */
   await H.go(host.page, '/go-live');
   await host.page.waitForSelector('[data-record-row] input[type=checkbox]', { state: 'attached' });
+  ok(await host.page.isChecked('[data-record-row] input[type=checkbox]'), 'it stays on for the next live');
   await host.page.locator('[data-record-row] label.switch').click();
   ok(!(await host.page.isChecked('[data-record-row] input[type=checkbox]')), 'switch turned off');
   await host.page.click('[data-start-live]');

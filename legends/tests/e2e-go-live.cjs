@@ -82,7 +82,8 @@ const answer = yes => { const c = window.__camera; c.mode = yes ? 'give' : 'refu
   await ana.page.fill('#liveTitle', 'The title in the end');
   await ana.page.evaluate(() => [...document.querySelectorAll('.live-setup .chips .chip')][2].click());
   const category = await ana.page.evaluate(() => document.querySelector('.live-setup .chip.active').textContent);
-  await ana.page.click('[data-record-row] .switch'); // no replay: it stays off for the lives below
+  ok(!await ana.page.isChecked('[data-record-row] input'), 'a replay is only recorded for who turns it on');
+  await ana.page.click('[data-record-row] .switch'); await ana.page.click('[data-record-row] .switch'); // a replay, no: no replay
   ok((await button()).text === 'Waiting for your camera…', 'more taps, a new title, another category, no replay: it still waits');
   await ana.page.evaluate(answer, true);
   ok(await started(), 'the camera is on: the live starts by itself');
