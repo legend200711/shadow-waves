@@ -44,7 +44,7 @@
 import { auth, rtdb, db } from '../core/firebase.js';
 import { doc, onSnapshot, dbRef, dbSet, dbRemove, dbPush, onValue, onChildAdded, onDisconnect } from '../core/fb.js';
 import { WORKER_URL, EMULATOR } from '../core/config.js';
-import { adaptive, policy as perfPolicy, isSaver } from '../core/adaptive.js';
+import { adaptive, policy as perfPolicy, isSaver, isLight, phoneIsBusy } from '../core/adaptive.js';
 import { CLOUD_MAX_VIEWERS, STAGE, cloudAllowed, sendsCloud, viaCloud, queuePlace } from '../../shared/live-video.js';
 import { rtc, sendToCloud, watchFromCloud, watchingPc } from './live-cloud.js';
 
@@ -215,9 +215,9 @@ export class LiveStage {
     window.addEventListener('online', onOnline);
     this._unsubs.push(() => window.removeEventListener('online', onOnline));
     this.watchStrain();
-    let lowQ = perfPolicy().liveLowQuality, saver = isSaver();
+    let lowQ = this.light(), saver = this.easy();
     this._unsubs.push(adaptive.subscribe(() => {
-      const nextLowQ = perfPolicy().liveLowQuality, nextSaver = isSaver();
+      const nextLowQ = this.light(), nextSaver = this.easy();
       if (nextLowQ !== lowQ) {
         lowQ = nextLowQ; this.askAgain();
       }
@@ -409,10 +409,10 @@ export class LiveStage {
   }
   /* ── Through Cloudflare ── */
   /** The two sizes of my video. Three or more on stage: the boxes are small, so both are smaller. */
-  /** This phone is in Data saver, or can't keep up (watchStrain). */
-  easy() { return isSaver() || !!this.strained; }
+  /** This phone is in Data saver, is an older one (core/adaptive.js), or can't keep up (watchStrain). */
+  easy() { return isSaver() || isLight() || !!this.strained; }
   /** A viewer's: lighter video, please. */
-  light() { return perfPolicy().liveLowQuality || !!this.strained; }
+  light() { return perfPolicy().liveLowQuality || isLight() || !!this.strained; }
   fps(pubs) { return this.easy() ? SAVER_FPS : pubs >= 4 ? BOXES_FPS : FULL_FPS; }
   /**
    * A hot or busy phone falls behind: the browser says its processor holds the sending back, or a good part of
@@ -422,7 +422,7 @@ export class LiveStage {
   watchStrain() {
     let bad = 0; const before = new Map();
     const t = setInterval(async () => {
-      if (!this.active || this.strained || document.hidden) { bad = 0; before.clear(); return; }
+      if (!this.active || this.easy() || document.hidden) { bad = 0; before.clear(); return; }
       let behind = false, got = 0, dropped = 0;
       for (const pc of [this.sending?.pc, ...[...this.conns.values()].map(c => c.pc)]) {
         if (!pc || pc.connectionState !== 'connected') continue;
@@ -437,7 +437,8 @@ export class LiveStage {
       }
       bad = behind || (got > 50 && dropped / got > 0.25) ? bad + 1 : 0;
       if (bad < STRAIN_TIMES || !this.active) return;
-      this.strained = true; this.askAgain(); this.tuneSenders();
+      this.strained = true; phoneIsBusy(); // (the subscription in connect() asks for less, and sends less)
+      if (!isLight()) { this.askAgain(); this.tuneSenders(); } // High performance was chosen: this live only
     }, STRAIN_EVERY);
     this._unsubs.push(() => clearInterval(t));
   }

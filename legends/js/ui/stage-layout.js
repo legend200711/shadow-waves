@@ -21,6 +21,7 @@
  * the Auto grid. People on stage who aren't battling sit small along the bottom (the bench).
  * Recomputed when people join or leave, the screen turns or resizes, or a camera's size changes.
  */
+import { isLight } from '../core/adaptive.js';
 export const DIVIDER = 2; // px between two boxes
 const TEAM_DIVIDER = 4; // px between two teams
 /** Where a filled picture sits in its box (object-position, %): centred, a little above the middle. */
@@ -553,7 +554,7 @@ function place(t, r, aspect, framing, c = { w: r.width, h: r.height }, avoid = [
   const fx = f ? f.x : FOCUS.x, fy = f ? f.y : fill ? battleFocusY(t, c.w, c.h, fa) : FOCUS.y;
   t.style.setProperty('--fx', `${fx}%`);
   t.style.setProperty('--fy', `${fy}%`);
-  backdrop(t, v, !fill);
+  backdrop(t, v, !fill && !isLight());
   sizeClass(t, { width: c.w, height: c.h }, { fill, aspect: fa, fx, fy, avoid });
 }
 

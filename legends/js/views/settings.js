@@ -33,7 +33,7 @@ export async function render(root, { query }) {
   const paintPerf = () => {
     const a = adaptive.get();
     modeSel.value = a.choice;
-    modeSub.textContent = a.choice === 'auto' ? `Now ${a.label} · ${why(a)}` : {
+    modeSub.textContent = a.choice === 'auto' ? `Now ${a.label} · ${why(a)}${a.light ? ' · lighter video for this phone' : ''}` : {
       high: 'Prepares more of the feed ahead of time',
       balanced: 'The everyday setting',
       saver: 'Less downloaded ahead, smaller photos where available, lower-quality live video, no decorative animations',
