@@ -496,10 +496,11 @@ export function layoutStage(stage, tiles, { bench = [], sides = null, reserve = 
     bench.forEach((t, i) => place(t, snap({ left: bx + i * (bw + DIVIDER), top: by, width: bw, height: bh }), aspect, framing, { w: bw, h: bh }));
     end = by + bh;
   }
-  /* A battle's guests: each side centred under its own half. Boxes a little wider than an upright camera, so faces are bigger. */
+  /* A battle's guests: each side centred under its own half. Boxes a little wider than an upright camera, so faces are
+     bigger, but only as wide as leaves the shoulders above the name (battleFocusY: head to shoulders is 0.46 of the picture). */
   function placeSides(area, stageW, y, rh, nRows) {
     const per = Math.max(1, Math.ceil(most / nRows)), ratio = aspect < 1 ? Math.max(aspect, 0.88) : aspect;
-    const room = (area.w - TEAM_DIVIDER) / 2, bw = Math.min(rh * ratio, (room - DIVIDER * (per - 1)) / per), bh = Math.min(rh, bw / Math.min(aspect, 1));
+    const room = (area.w - TEAM_DIVIDER) / 2, bw = Math.min(rh * ratio, aspect < 1 ? Math.max(rh * aspect, ((rh - 26) / 0.46) * aspect) : Infinity, (room - DIVIDER * (per - 1)) / per), bh = Math.min(rh, bw / Math.min(aspect, 1));
     const need = per * bw + (per - 1) * DIVIDER, half = Math.min(room, Math.max(need, (stageW - TEAM_DIVIDER) / 2)), mid = area.x + area.w / 2;
     let low = y;
     [bench.slice(0, sides), bench.slice(sides)].forEach((side, k) => {
@@ -561,10 +562,10 @@ function place(t, r, aspect, framing, c = { w: r.width, h: r.height }, avoid = [
    makes short boxes, and an upright picture filling one is cut at the top and bottom: from
    FOCUS, the name would be over the shoulders. Then the picture moves up, just enough for the
    shoulders to clear the name, never past the top of the head (the chip is in the corner,
-   beside the head). Other boxes, and anyone's own framing, keep FOCUS. Name heights as in
+   beside the head). The same for the hosts' guests under a Host vs Host battle. Other boxes, and anyone's own framing, keep FOCUS. Name heights as in
    legends.css. */
 function battleFocusY(t, w, h, a) {
-  if (!t.classList.contains('sb-in') || !t.closest('.stage[data-guest-layout]')) return FOCUS.y;
+  if (!t.dataset.duelGuest && (!t.classList.contains('sb-in') || !t.closest('.stage[data-guest-layout]'))) return FOCUS.y;
   const ph = Math.max(h, w / a); // the picture's height on screen, filling the box
   if (ph <= h + 1) return FOCUS.y; // cut at the sides only
   const xs = h < 125 || w < 80, sm = h < 190 || w < 120;

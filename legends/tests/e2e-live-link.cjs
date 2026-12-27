@@ -90,7 +90,7 @@ async function hearing(page, hostUid, peer) {
 
   /* ── Both lives show both hosts, no battle ── */
   ok(await until(async () => { const p = await playing(VA.page); return p.length === 3 && p.includes(B.uid); }, 60000), `Anna's viewer sees Anna, Gia and Chris (${await playing(VA.page)})`);
-  ok(await until(async () => { const p = await playing(VB.page); return p.length === 2 && p.includes(A.uid); }, 60000), `Chris's viewer sees Chris and Anna (${await playing(VB.page)})`);
+  ok(await until(async () => { const p = await playing(VB.page); return p.length === 3 && p.includes(A.uid) && p.includes(GA.uid); }, 60000), `Chris's viewer sees Chris, Anna and Anna's co-host Gia (${await playing(VB.page)})`);
   ok(await until(async () => (await playing(GA.page)).includes(B.uid), 30000) && await until(async () => (await playing(A.page)).includes(B.uid), 30000) && await until(async () => (await playing(B.page)).includes(A.uid), 30000), 'Anna, Gia and Chris see each other');
   ok(await VA.page.$(`[data-seat="${B.uid}"] .tl-linked`) && await A.page.$(`[data-seat="${B.uid}"] [data-link-battle]`) && !(await VA.page.$('[data-link-battle]')), 'Chris\'s tile is marked CO-HOST LIVE; only Anna gets Battle / End on it');
   // Battle / End sit in a corner of Chris's camera, below the middle of the picture (the face) and clear of his name.
