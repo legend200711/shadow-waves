@@ -9,7 +9,9 @@ import { flameButton } from './flame.js';
 import { fmtNum, timeAgo } from '../core/format.js';
 import { navigate } from '../core/router.js';
 import { store } from '../core/store.js';
+import { giftingOpen } from '../core/android-app.js';
 import { openComments } from './comments-ui.js';
+import { openGiftPanel } from './gifts-ui.js';
 import { postMenu, sharePost } from './post-actions.js';
 import { policy } from '../core/adaptive.js';
 
@@ -64,6 +66,7 @@ export function postCard(post, { full = false, onDeleted } = {}) {
     h('footer.pc-actions',
       flameButton(post),
       h('button.rail-btn', { 'aria-label': 'Comments', 'data-comments': post.id, onclick: () => openComments(post, n => { comments.textContent = fmtNum(n); }) }, h('span.rail-ico', raw(icon('comment', 20))), comments),
+      post.creatorId !== me && giftingOpen() ? h('button.rail-btn', { 'aria-label': 'Send gift', 'data-gift-post': post.id, onclick: () => openGiftPanel({ uid: post.creatorId, name: post.creatorName }, { type: 'post', id: post.id }) }, h('span.rail-ico', raw(icon('gift', 20))), post.giftCoins ? fmtNum(post.giftCoins) : 'Gift') : null,
       h('button.rail-btn', { 'aria-label': 'Share', onclick: async () => { await sharePost(post); if (post.shares) shares.textContent = fmtNum(post.shares); } }, h('span.rail-ico', raw(icon('share', 19))), shares)));
   return card;
 }

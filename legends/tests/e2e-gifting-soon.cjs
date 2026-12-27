@@ -57,14 +57,14 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   const post = { creatorId: b.uid, creatorName: 'Ben Host', mediaType: 'text', caption: 'Hello Legends', status: 'published', visibility: 'public', createdAt: new Date() };
   const host = 'livehost', stage = 'stagehost', duel = 'duelhost', rival = 'duelrival';
   await Promise.all([
-    H.adminSet('videos/p1', post), H.adminSet('videos/r1', { ...post, kind: 'replay', mediaType: 'video', videoUrl: '/legends/tests/fixtures/clip.webm', replay: { clipPolicy: 'off' } }),
+    H.adminSet('videos/p1', { ...post, mediaType: 'video', videoUrl: '/legends/tests/fixtures/clip.webm' }), H.adminSet('videos/n1', { ...post, place: 'global' }), H.adminSet('videos/r1', { ...post, kind: 'replay', mediaType: 'video', videoUrl: '/legends/tests/fixtures/clip.webm', replay: { clipPolicy: 'off' } }),
     H.adminSet(`liveRooms/${host}`, room({ uid: host })),
     H.adminSet(`liveRooms/${stage}`, { ...room({ uid: stage }), battleId: 'st', battleKind: 'stage', seats: { [b.uid]: { name: 'Ben', slot: 1 } } }),
     H.adminSet('battles/st', { kind: 'stage', room: stage, a: stage, participants: [stage, b.uid], teamOf: { [stage]: 't0', [b.uid]: 't1' }, points: { [stage]: 0, [b.uid]: 0 }, scores: { t0: 0, t1: 0 }, teams: 2, format: '1v1', ...run }),
     H.adminSet(`liveRooms/${duel}`, { ...room({ uid: duel }), battleId: 'du' }), H.adminSet(`liveRooms/${rival}`, { ...room({ uid: rival }), battleId: 'du' }),
     H.adminSet('battles/du', { kind: 'duel', a: duel, b: rival, participants: [duel, rival], aName: 'Duel', bName: 'Rival', scoreA: 0, scoreB: 0, series: 'du', round: 1, ...run }),
   ]);
-  const SCREENS = [['videos on Home', '/home', '.rail-btn[data-comments]'], ['a post', '/post/p1', '.rail-btn[data-comments]'], ['a replay', '/replay/r1', '.rail-btn[data-comments]'], ['a profile', `/legend/${b.uid}`, '[data-profile-more]'],
+  const SCREENS = [['videos on Home', '/home', '.rail-btn[data-comments]'], ['a post', '/post/p1', '.rail-btn[data-comments]'], ['the Global Feed', '/global', '.post-card [data-comments]'], ['a Shadow Note', '/post/n1', '.post-card [data-comments]'], ['a replay', '/replay/r1', '.rail-btn[data-comments]'], ['a profile', `/legend/${b.uid}`, '[data-profile-more]'],
     ['a live', `/live/${host}`, '[data-live-flame]'], ['a co-host or guest battle', `/live/${stage}`, '[data-stage-flame]'], ['a Host vs Host battle', `/live/${duel}`, '[data-battle-flame]']];
   for (const [name, route, ready] of SCREENS) {
     const count = async p => {
