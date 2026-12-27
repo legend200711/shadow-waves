@@ -97,7 +97,13 @@ const { kit, H, wait, until, OUT } = require('./live-mods-kit.cjs');
   await vic.page.evaluate(() => document.activeElement.blur());
   ok(await until(() => K.has(vic, `[data-stage-flame="${ana.uid}"]`), 12000), 'the battle is on');
   const f0 = await flames(), pts = () => vic.page.evaluate(u => Number(document.querySelector(`[data-points="${u}"]`).textContent.replace(/\D/g, '')), ana.uid), p0 = await pts();
-  const box = await vic.page.evaluate(u => { const r = document.querySelector(`.stage [data-seat="${u}"]`).getBoundingClientRect(); return { x: r.left + r.width * .5, y: r.top + r.height * .55 }; }, ana.uid);
+  // The stage is built again a few times as a battle starts, and has no size for an instant each time: tap once it rests.
+  let same = 0, last = '';
+  const box = await until(async () => {
+    const b = await vic.page.evaluate(u => { const r = document.querySelector(`.stage [data-seat="${u}"]`).getBoundingClientRect(); return { x: r.left + r.width * .5, y: r.top + r.height * .55, w: r.width }; }, ana.uid);
+    same = b.w > 0 && JSON.stringify(b) === last ? same + 1 : 0; last = JSON.stringify(b);
+    return same >= 4 && b;
+  }, 10000);
   for (let i = 0; i < 3; i++) { await vic.page.mouse.click(box.x, box.y); await wait(80); }
   ok(await until(async () => (await pts()) === p0 + 3, 4000), `three taps on a camera are three for that person (${await pts()})`);
   await wait(2500); ok((await flames()) === f0, 'they count in the battle, not twice');
