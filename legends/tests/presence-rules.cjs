@@ -84,6 +84,16 @@ const entry = u => ({ name: u.name, avatar: '', at: D.serverTimestamp() });
   ok(await outcome(D.set(at(viewer, `presence/${viewer.uid}`), { online: true })) === 'ok', 'presence/{uid}: a Legend still writes their own');
   ok(await outcome(D.set(at(intruder, `presence/${viewer.uid}`), { online: false })) === 'denied', 'presence/{uid}: still nobody else\'s');
 
+  // liveHealth: how well a phone keeps up (services/phone-health.js), private to that person and the host.
+  const hr = `liveHealth/${host.uid}`, he = (more = {}) => ({ s: 'ok', role: 'viewer', cams: 1, out: 0, light: false, chg: true, stage: 0, at: D.serverTimestamp(), ...more });
+  ok(await outcome(D.set(at(viewer, `${hr}/${viewer.uid}`), he())) === 'ok', 'phone health: a phone reports its own');
+  ok(await outcome(D.get(at(host, hr))) === 'ok' && await outcome(D.get(at(viewer, `${hr}/${viewer.uid}`))) === 'ok', 'phone health: the host reads it, and so does that person');
+  ok(await outcome(D.get(at(other, hr))) === 'denied' && await outcome(D.get(at(other, `${hr}/${viewer.uid}`))) === 'denied', 'phone health: other viewers can\'t');
+  ok(await outcome(D.set(at(intruder, `${hr}/${viewer.uid}`), he({ s: 'bad' }))) === 'denied' && await outcome(D.set(at(host, `${hr}/${viewer.uid}`), he())) === 'denied', 'phone health: nobody writes somebody else\'s, the host neither');
+  for (const [bad, why] of [[{ s: 'hot' }, 'an unknown state'], [{ role: 'boss' }, 'an unknown role'], [{ note: 'x' }, 'anything extra'], [{ cams: 'x'.repeat(5000) }, 'text for a number'], [{ at: 5 }, 'a made-up time']])
+    ok(await outcome(D.set(at(viewer, `${hr}/${viewer.uid}`), he(bad))) === 'denied', `phone health: ${why} is refused`);
+  ok(await outcome(D.remove(at(viewer, `${hr}/${viewer.uid}`))) === 'ok', 'phone health: a phone removes its own');
+
   for (const db of apps) D.goOffline(db);
   console.log(`\n${passes} passed, ${fails} failed`);
   process.exit(fails ? 1 : 0);

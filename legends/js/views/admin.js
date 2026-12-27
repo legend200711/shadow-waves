@@ -24,6 +24,7 @@ export const SECTIONS = [
   { id: 'revenue', label: 'Creator revenue', ic: 'chart', perms: ['wallets.view'] },
   { id: 'gifts', label: 'Gifts', ic: 'gift', perms: ['gifts.manage'] },
   { id: 'live', label: 'Livestreams', ic: 'live', perms: ['live.view'] },
+  { id: 'phones', label: 'Phone health', ic: 'bolt', perms: ['live.view'] },
   { id: 'battles', label: 'Battles', ic: 'battle', perms: ['battles.view'] },
   { id: 'moderation', label: 'Moderation', ic: 'shield', perms: ['moderation.view', 'appeals.manage'] },
   { id: 'notifications', label: 'Notifications', ic: 'bell', perms: ['notify.targeted', 'notify.announce'] },

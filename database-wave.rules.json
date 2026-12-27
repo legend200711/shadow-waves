@@ -117,6 +117,31 @@
       }
     },
 
+    // ── Phone health in a live ────────────────────────────────────────
+    // liveHealth/{hostUid}/{uid}: how well each phone keeps up with the
+    // video (legends/js/services/phone-health.js). A phone writes and
+    // removes only its own entry; only that person and the live's host
+    // can read it (and the admin server).
+    "liveHealth": {
+      "$host": {
+        ".read": "auth != null && auth.uid == $host",
+        "$uid": {
+          ".read": "auth != null && auth.uid == $uid",
+          ".write": "auth != null && auth.uid == $uid && auth.token.firebase.sign_in_provider != 'anonymous'",
+          ".validate": "newData.hasChildren(['s', 'role', 'at']) && newData.child('s').isString() && newData.child('s').val().matches(/^(ok|busy|bad)$/)",
+          "s": { ".validate": true },
+          "role": { ".validate": "newData.isString() && newData.val().matches(/^(host|guest|viewer)$/)" },
+          "cams": { ".validate": "newData.isNumber()" },
+          "out": { ".validate": "newData.isNumber()" },
+          "light": { ".validate": "newData.isBoolean()" },
+          "chg": { ".validate": "newData.isBoolean()" },
+          "stage": { ".validate": "newData.isNumber()" },
+          "at": { ".validate": "newData.val() == now" },
+          "$other": { ".validate": false }
+        }
+      }
+    },
+
     // ── Host → viewer video ───────────────────────────────────────────
     // viewers/{uid}: the offer, the answer and the network addresses of the
     // call between the host and that one viewer. Nobody else can see them,
