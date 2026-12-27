@@ -105,6 +105,9 @@ export async function render(root, { params }) {
   // what shows them on this screen, and the host's panel while the Battle sheet is open.
   let lobby = null, lobbyId = null, lobbyUnsub = null, lobbyEl = null, lobbyKey = '', guestPanel = null;
   const guestBattle = () => (battleCtl?.kind === 'stage' && battleCtl.active && battleCtl.guests ? battleCtl : null);
+  /** The other host's guests shown here while two lives are linked or battle (shared/live-video.js guestsShown). */
+  const theirGuests = () => (duelOn() && battleCtl.opponent ? battleCtl.theirGuests() : linkCtl?.mutual ? linkCtl.guests() : [])
+    .filter(g => g.uid !== hostUid).map(g => ({ ...g, theirs: true }));
   const linkAudio = () => (linkCtl?.mutual && !duelOn() ? linkCtl.audio() : []);
   root.append(wrap);
 
@@ -156,6 +159,7 @@ export async function render(root, { params }) {
     if (isHost) settleBattles(battleInvites);
     stopBattleIfSideLeft();
     stage?.reconcile?.(); // seats changed → who may send video changed
+    linkCtl?.sync(); battleCtl?.sync?.(); // … and how many of the other host's guests fit
     if (isHost) {
       // Co-hosting starts → offer the layouts (not when it starts with a battle: the battle
       // needs the room, and the layout button is there); back to a solo live → put them away.
@@ -399,7 +403,7 @@ export async function render(root, { params }) {
     // Remote audio tracks must be attached to play (also while a battle runs on the stage).
     syncAudio();
     const seats = Object.entries(room.seats).map(([uid, s]) => ({ uid, ...s })).sort((a, b) => a.slot - b.slot);
-    const everyone = [...[{ uid: hostUid, name: room.hostName, avatar: room.hostAvatar, host: true }, ...seats].slice(0, CLOUD_STAGE), ...linkedPeople()];
+    const everyone = [...[{ uid: hostUid, name: room.hostName, avatar: room.hostAvatar, host: true }, ...seats].slice(0, CLOUD_STAGE), ...linkedPeople(), ...theirGuests()];
     // Battles use this same stage: they only re-order and decorate the boxes, nobody's connection
     // changes. A stage battle shows its teams side by side; a duel with another live shows this
     // live's host and the other live's host side by side. People on stage who aren't battling sit
@@ -413,12 +417,14 @@ export async function render(root, { params }) {
     // if it fits the competitors still in it.
     const gl = sb?.guests ? guestLayoutKey(room.guestLayout, !!sb.battle?.hostPlays, GB.stillIn(sb.battle).length || null) : null;
     const gs = gl ? guestSpec(gl) : null;
-    let people = everyone, bench = [], team = null, duelLayout = null, hostBox = false;
+    let people = everyone, bench = [], team = null, duelLayout = null, hostBox = false, sides = null;
     if (duel) {
       // This live's host and the other live's host, in the battle layout the host picked
-      // (room.battleLayout, ui/stage-layout.js BATTLE_LAYOUTS); this live's co-hosts on the bench.
+      // (room.battleLayout, ui/stage-layout.js BATTLE_LAYOUTS); the guests of both on the bench,
+      // each side under its own host.
       people = [everyone[0], { ...duel.opponent, host: true, opponent: true }];
       bench = everyone.slice(1).filter(p => p.uid !== duel.opponent.uid);
+      sides = bench.filter(p => !p.theirs).length;
       duelLayout = { layout: battleLayoutKey(room.battleLayout), lead: duel.lead ?? null };
     } else if (sb) {
       ({ main: people, bench, team } = sb.arrange(everyone, { layout: gl, spot: gs?.spot && room.guestSpot?.battle === sb.id ? room.guestSpot.uid : null }));
@@ -440,7 +446,9 @@ export async function render(root, { params }) {
     if (lp) pmap.set(lp.identity, lp);
     const op = duel?.participant();
     if (op) pmap.set(op.identity, op);
+    for (const p of duel ? duel.parts() : linkCtl?.mutual ? linkCtl.parts() : []) if (!p.isLocal && !pmap.has(p.identity)) pmap.set(p.identity, p);
     syncMeter(pmap);
+    stage?.setBoxes(role === 'guest' && (duel || linkCtl?.mutual) ? ordered.length : 0); // a guest's box is a small one
     const tiles = ordered.map(person => cameraBox(person, pmap.get(person.uid), { sb, duel, big: ordered.length <= 2 }));
     // The host's own box in a Host vs Guests layout: on the stage, not the bench.
     if (hostBox) tiles.find(t => t.dataset.seat === hostUid)?.classList.replace('sb-bench', 'gb-host-box');
@@ -455,7 +463,7 @@ export async function render(root, { params }) {
     if (gl) stageEl.dataset.guestLayout = gl; else delete stageEl.dataset.guestLayout;
     // (Host in the middle / Host above draw the host's box last: without it, the competitors' row.)
     const gp = gl ? guestPlan(gl) : null;
-    lastLayout = { tiles: tiles.slice(0, people.length), bench: tiles.slice(people.length), team, duel: duelLayout, vs,
+    lastLayout = { tiles: tiles.slice(0, people.length), bench: tiles.slice(people.length), sides, team, duel: duelLayout, vs,
       layout: gp ? (!hostBox && /^guest-/.test(gp) ? 'side' : gp) : sb || duel ? 'auto' : lay.key };
     relayout();
     if (videoNote && !participants.length && !people.length) {
@@ -470,7 +478,7 @@ export async function render(root, { params }) {
      off faces. data-rec: what the host's live replay recording draws (media/stage-recorder.js). */
   function cameraBox(person, p, { sb, duel, big }) {
     const talking = meter.talking.has(person.uid);
-    const seat = room.seats[person.uid]; // a co-host's: what the host switched off
+    const seat = person.seat || room.seats[person.uid]; // a co-host's: what their host switched off
     const role = person.opponent ? 'opponent' : person.host ? 'host' : person.linked ? 'linked' : 'cohost';
     const tile = h(`div.tile-live${talking ? '.speaking' : ''}`, { 'data-seat': person.uid, 'data-slot': String(person.host ? 0 : person.slot), 'data-role': role, 'data-rec': 'bg', 'data-rec-fill': '#000' });
     if (p?.video) attachVideo(tile, p.video, p.isLocal);
@@ -488,7 +496,7 @@ export async function render(root, { params }) {
     // Who they are on this live (a battle shows its team or side here instead).
     if (role === 'host') tile.append(h('span.tl-tag.tl-tag-host', { 'data-role-tag': 'host', 'data-rec': '', 'data-rec-fill': '#ffc861' }, raw(icon('crown', 10)), 'HOST'));
     else if (role === 'linked') tile.append(h('span.tl-tag.tl-slot.tl-linked', { 'data-role-tag': 'linked', 'data-rec': '', 'data-rec-fill': '#c74a9a' }, 'CO-HOST LIVE'));
-    else if (role === 'cohost') tile.append(h('span.tl-tag', { 'data-role-tag': 'cohost', 'data-rec': '', 'data-rec-fill': 'rgba(0,0,0,.5)' }, 'CO-HOST'));
+    else if (role === 'cohost') tile.append(h('span.tl-tag', { 'data-role-tag': 'cohost', title: person.theirs ? 'On the other live' : null, 'data-rec': '', 'data-rec-fill': 'rgba(0,0,0,.5)' }, 'CO-HOST'));
     // Microphone (on / lit while talking / off / muted by the host), camera, connection.
     const forced = !!seat?.forceMuted;
     const mic = !p ? null : p.micOn
@@ -505,6 +513,7 @@ export async function render(root, { params }) {
     if (isHost && person.linked && !duel) tile.appendChild(h('div.tl-link-actions',
       h('button.chip', { 'data-link-battle': person.uid, onclick: () => battleLinked() }, raw(icon('battle', 14)), 'Battle'),
       h('button.chip', { 'data-link-end': person.uid, onclick: () => endLinkAsk() }, 'End')));
+    else if (person.theirs) { /* their own host manages them */ }
     else if (isHost && !person.host && !person.linked) tile.appendChild(h('button.tl-manage', { 'aria-label': `Manage ${person.name}`, 'data-manage': person.uid, onclick: () => manageGuest(person) }, raw(icon('more', 16))));
     // A moderator who may take guests off the stage; not on the cameras of a battle, where viewers tap (the dashboard has it there).
     else if (!isHost && !person.host && !person.linked && person.uid !== me && !battleCtl?.active && mod.can('unseat') && !mod.M.roleOf(person.uid)) tile.appendChild(h('button.tl-manage', { 'aria-label': `Moderate ${person.name}`, 'data-manage': person.uid, onclick: () => mod.person(person) }, raw(icon('more', 16))));
@@ -553,7 +562,7 @@ export async function render(root, { params }) {
       const sbHud = battleCtl?.kind === 'stage' && battleCtl.active ? battleCtl.hud : null;
       const duelHud = battleCtl?.kind === 'duel' && battleCtl.active ? battleCtl.hud : null;
       const L = layoutStage(stageEl, lastLayout.tiles, {
-        bench: lastLayout.bench, team: lastLayout.team, duel: lastLayout.duel, layout: lastLayout.layout, framing: framingNow(), vs: lastLayout.vs,
+        bench: lastLayout.bench, sides: lastLayout.sides, team: lastLayout.team, duel: lastLayout.duel, layout: lastLayout.layout, framing: framingNow(), vs: lastLayout.vs,
         reserve: { top: [topBar, sbHud, duelHud], bottom: [bar, !wide && toolsOn ? tools : null, trayOn ? layoutTray : null, dockOn ? lobbyDock : null], right: [tools], chat: true },
       });
       places = [...lastLayout.tiles, ...lastLayout.bench].map(t => ({ uid: t.dataset.seat, x: parseFloat(t.style.left), y: parseFloat(t.style.top), w: parseFloat(t.style.width), h: parseFloat(t.style.height) }));
@@ -1004,7 +1013,7 @@ export async function render(root, { params }) {
   /* ── Co-hosting with another live ── */
   function syncLink(link) {
     linkCtl?.destroy(); linkCtl = null;
-    if (link) linkCtl = mountLink({ hostUid, partner: link, isHost,
+    if (link) linkCtl = mountLink({ hostUid, partner: link, isHost, getRoom: () => room,
       // A battle with this live uses the link's connection as soon as it is up.
       onChange: () => { battleCtl?.refresh?.(); paintTray(); paintStage(); paintBar(); },
       onEnded: reason => {
@@ -1113,7 +1122,7 @@ export async function render(root, { params }) {
       ro.observe(battleCtl.hud); // the stage sits below the score bar: follow its height
     } else {
       // A duel draws on this same stage (the two hosts side by side, co-hosts below them).
-      battleCtl = mountBattle(battleLayer, { battleId: id, hostUid, isHost,
+      battleCtl = mountBattle(battleLayer, { battleId: id, hostUid, isHost, getRoom: () => room,
         getLink: uid => (linkCtl?.mutual && linkCtl.partner.uid === uid ? linkCtl : null),
         // This live is linking to the opponent's (accepting a battle links the lives): wait for it.
         linkIntended: uid => room?.link?.uid === uid,
@@ -1271,7 +1280,7 @@ export async function render(root, { params }) {
         h('button.chip', { type: 'button', 'data-frame-reset': who.uid, onclick: () => resetFraming(who.uid) }, 'Reset')));
   }
   function paintTray() {
-    const n = room ? Math.min(CLOUD_STAGE, 1 + Object.keys(room.seats).length) + linkedPeople().length : 1;
+    const n = room ? Math.min(CLOUD_STAGE, 1 + Object.keys(room.seats).length) + linkedPeople().length + theirGuests().length : 1;
     const duel = battleCtl?.kind === 'duel' && battleCtl.active;
     const show = isHost && trayOpen && room?.status === 'live' && (duel || n >= 2);
     const wasHidden = layoutTray.hidden;

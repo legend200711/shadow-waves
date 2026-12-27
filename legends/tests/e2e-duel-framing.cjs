@@ -67,7 +67,7 @@ const roomDoc = uid => H.adminGet(`liveRooms/${uid}`);
   (await until(() => B.page.$('[data-accept-battle]:not([disabled])'), 15000))?.click();
   ok(await until(async () => (await roomDoc(A.uid))?.battleId === id && (await roomDoc(B.uid))?.battleId === id, 15000), '1 vs 1 battle running between the two lives');
   const duelOn = (page, n) => until(async () => (await playing(page)).length === n && await page.evaluate(() => { const s = document.querySelector('.stage'); return s.classList.contains('dueling') && s.dataset.layout === 'duel'; }), 40000);
-  ok(!!(await duelOn(V.page, 3)) && !!(await duelOn(A.page, 3)) && !!(await duelOn(B.page, 2)), "the duel is on the stage: A and B playing for the viewer and both hosts, A's co-host still on screen");
+  ok(!!(await duelOn(V.page, 3)) && !!(await duelOn(A.page, 3)) && !!(await duelOn(B.page, 3)), "the duel is on the stage: A, B and A's co-host playing for the viewer and both hosts");
   const b = await H.adminGet(`battles/${id}`);
   await until(() => Date.now() > b.startsAt + 400, 20000, 100);
   ok(await until(async () => !(await V.page.$('[data-countdown]')) && !(await A.page.$('[data-countdown]')), 30000), 'countdown over, the battle is live');
@@ -107,7 +107,7 @@ const roomDoc = uid => H.adminGet(`liveRooms/${uid}`);
     await check('viewer', V, label, size, A.uid, B.uid, 1);
     await check('host A', A, label, size, A.uid, B.uid, 1);
   }
-  await check('host B', B, 'Android phone', phone, B.uid, A.uid, 0);
+  await check('host B', B, 'Android phone', phone, B.uid, A.uid, 1);
   for (const x of [V, A, B]) await x.page.setViewportSize(phone);
   await wait(1200);
   const oppAfter = await link(A.page, B.uid, B.uid), coAfter = await link(A.page, G.uid, A.uid);
