@@ -112,9 +112,10 @@ function renderComposer(root, kind) {
       notifyMentions(id, mentions, caption.value);
       progress.style.width = '100%';
       // Only jump to the new post if the creator is still on this composer.
-      // Words and pictures for everyone: on to the Global Feed, where the post is at the top.
-      const toGlobal = kind !== 'video' && visibility === 'public';
-      if (currentPath() === `/create/${kind}`) { toast(toGlobal ? 'Posted to the Global Feed.' : 'Posted to LEGENDS.', { type: 'success' }); navigate(toGlobal ? '/global' : `/post/${id}`, { replace: true }); }
+      // On to where the post is the newest: Home (For You) for a video, the Global Feed for words and pictures.
+      // "Legends only" posts are in neither, so the post itself opens.
+      const [feed, path] = visibility !== 'public' ? ['LEGENDS', `/post/${id}`] : kind === 'video' ? ['Home', '/home?feed=foryou'] : ['the Global Feed', '/global'];
+      if (currentPath() === `/create/${kind}`) { toast(`Posted to ${feed}.`, { type: 'success' }); navigate(path, { replace: true }); }
       else toast('Your post is live.', { type: 'success', action: { label: 'View', onClick: () => navigate(`/post/${id}`) } });
     } catch (e) {
       console.error('[create]', e);

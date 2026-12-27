@@ -51,11 +51,12 @@ async function until(fn, ms = 8000, step = 250) { const t = Date.now(); while (D
   await wait(1500);
   await A.page.fill('#postCaption', 'Shadow run #legends');
   await A.page.click('[data-publish]');
-  await A.page.waitForFunction(() => location.hash.startsWith('#/post/'), null, { timeout: 30000 }).catch(() => {});
+  await A.page.waitForFunction(() => location.hash.startsWith('#/home'), null, { timeout: 30000 }).catch(() => {});
   await A.page.screenshot({ path: `${OUT}/02b-video-post.png` });
   posts = await until(async () => { const l = await H.adminList('videos'); return l.find(p => p.mediaType === 'video') && l; }, 30000);
   const video = posts && posts.find(p => p.mediaType === 'video');
   ok(video && video.videoUrl && video.duration > 0, `video post uploaded (duration ${video?.duration})`);
+  ok(!!(await until(() => A.page.evaluate(id => location.hash.startsWith('#/home') && document.querySelector('.reel[data-post]')?.dataset.post === id && document.querySelector('[data-feed="foryou"]').classList.contains('active') && document.querySelector('.nav [data-nav="home"]').classList.contains('active'), video.id))), 'posting a video leads to Home, with the video first');
   ok((await H.adminGet(`users/${aUid}`)).postCount === 3, 'postCount = 3');
 
   // ── Feed as B ──
