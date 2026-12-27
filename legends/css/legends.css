@@ -1752,14 +1752,7 @@ html[data-motion="low"] .duel-record .dr-chip, html[data-motion="low"] .duel-rec
 
 /* ── Global Feed (views/global-feed.js, ui/post-card.js) ── */
 .page.gf { max-width: 640px; }
-.gf-composer, .post-card { padding: 14px; margin-bottom: 12px; }
-.gf-row { display: flex; gap: 10px; align-items: flex-start; }
-.gf-input { flex: 1; min-width: 0; min-height: 48px; padding: 13px 14px; resize: none; border: 1px solid var(--line); border-radius: 22px; background: rgba(4, 10, 22, .6); color: var(--text); font: inherit; font-size: 16px; line-height: 1.35; }
-.gf-input:focus { outline: none; border-color: var(--line-hi); }
-.gf-composer .thumbs { margin-top: 10px; }
-.gf-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
-.gf-tools [data-gf-post] { margin-left: auto; }
-@media (max-width: 359px) { .gf-tools { gap: 6px; } .gf-tools .btn { padding: 0 9px; } }
+.post-card { padding: 14px; margin-bottom: 12px; }
 .gf-end { text-align: center; padding: 14px 0 26px; }
 .pc-head { display: flex; align-items: center; gap: 8px; }
 .pc-who { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
