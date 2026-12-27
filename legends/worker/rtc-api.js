@@ -80,6 +80,35 @@ export async function handleRtc(request, env, c, H) {
   }
 }
 
+/* ── The relay (Cloudflare TURN), for phones that can't connect directly ── */
+/** The TURN key "Legends TURN" in the owner's Cloudflare account. Not a secret: it does nothing without TURN_KEY_API_TOKEN. */
+const TURN_ID = 'cc29e74da3c70a0769f01aef0fca6eab';
+const turnToken = env => String(env.TURN_KEY_API_TOKEN || '').trim();
+export const relayReady = env => !!turnToken(env);
+/** Relay addresses with a login that lasts a day (iceServers), or an error with .cloudflare = Cloudflare's status. */
+export async function relayServers(env, ttl = 86400) {
+  const own = String(env.TURN_KEY_ID || '').trim();
+  const base = `${API}/turn/keys/${/^[0-9a-f]{32}$/i.test(own) ? own : TURN_ID}/credentials`;
+  const ask = path => fetch(`${base}/${path}`, {
+    method: 'POST', headers: { Authorization: `Bearer ${turnToken(env)}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ttl }), signal: AbortSignal.timeout(10000),
+  });
+  let r = await ask('generate-ice-servers');
+  if (r.status === 404) r = await ask('generate'); // older API shape
+  const d = await r.json().catch(() => ({}));
+  const list = [].concat(d.iceServers || []);
+  if (!r.ok || !list.length) throw Object.assign(new Error(`TURN credentials ${r.status}`), { cloudflare: r.status });
+  return list;
+}
+/** For the health page: asks for a login that lasts a minute (free) to see that the token works. */
+export async function relayCheck(env) {
+  if (!relayReady(env)) return 'TURN_KEY_API_TOKEN not found (STUN only)';
+  try { await relayServers(env, 60); return 'token works'; }
+  catch (e) {
+    throw new Error([401, 403, 404].includes(e.cloudflare) ? `Cloudflare doesn't accept the token (${e.cloudflare})` : `Cloudflare's relay didn't answer${e.cloudflare ? ` (${e.cloudflare})` : ''}`);
+  }
+}
+
 /* ── Cloudflare's API ── */
 const emulated = env => env.LEGENDS_EMULATOR === '1' && !!env.FIRESTORE_EMULATOR_HOST;
 async function call(env, method, path, body) {

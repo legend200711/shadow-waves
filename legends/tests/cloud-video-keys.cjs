@@ -1,6 +1,6 @@
 /**
  * cloud-video-keys.cjs — live video through Cloudflare: which app and secret the Worker uses, and what the
- * admin's health page says about them (legends/worker/rtc-api.js). No servers; Cloudflare is stood in for here.
+ * admin's health page says about them; the same for the relay (TURN) (legends/worker/rtc-api.js). No servers; Cloudflare is stood in for here.
  *
  *   node legends/tests/cloud-video-keys.cjs
  */
@@ -9,13 +9,13 @@ let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? 'PASS' : 'FAIL'} ${m}`); };
 
 (async () => {
-  const { cloudVideoReady: ready, cloudVideoCheck: check, realtimeApp } = await import(pathToFileURL(path.join(__dirname, '../worker/rtc-api.js')).href);
-  const asked = [];
+  const { cloudVideoReady: ready, cloudVideoCheck: check, realtimeApp, relayReady, relayServers, relayCheck } = await import(pathToFileURL(path.join(__dirname, '../worker/rtc-api.js')).href);
+  const asked = [], relay = [{ urls: ['turn:turn.example:3478'], username: 'u', credential: 'c' }];
   let status = 201;
   globalThis.fetch = async (url, o) => {
-    asked.push({ url: String(url), auth: o.headers.Authorization });
+    asked.push({ url: String(url), auth: o.headers.Authorization, body: o.body });
     if (status === 'down') throw new TypeError('fetch failed');
-    return new Response(JSON.stringify(status === 201 ? { sessionId: 'a'.repeat(32) } : { errorCode: 'nope' }), { status });
+    return new Response(JSON.stringify(status === 201 && String(url).includes('/turn/') ? { iceServers: relay } : status === 201 ? { sessionId: 'a'.repeat(32) } : { errorCode: 'nope' }), { status });
   };
   console.warn = () => {};
   const said = env => check(env).then(d => `ok: ${d}`, e => `bad: ${e.message}`);
@@ -38,6 +38,17 @@ const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? 'PASS' : 'FAIL'} 
   status = 'down'; const down = await said(S);
   ok(down === "bad: Cloudflare's video service didn't answer", 'also when there is no answer at all');
   ok(!down.includes('shh'), 'and the secret is never shown');
+
+  const T = { TURN_KEY_API_TOKEN: ' shh-token\n' }, rel = env => relayCheck(env).then(d => `ok: ${d}`, e => `bad: ${e.message}`);
+  status = 201; asked.length = 0;
+  ok(!relayReady({}) && !relayReady({ TURN_KEY_ID: own }) && relayReady(T), 'the relay needs its token only');
+  ok(await rel({}) === 'ok: TURN_KEY_API_TOKEN not found (STUN only)' && !asked.length, 'health: says that the token is missing');
+  ok(JSON.stringify(await relayServers(T)) === JSON.stringify(relay) && /^https:\/\/rtc\.live\.cloudflare\.com\/v1\/turn\/keys\/[0-9a-f]{32}\/credentials\/generate-ice-servers$/.test(asked[0].url) && asked[0].auth === 'Bearer shh-token' && asked[0].body === '{"ttl":86400}', 'phones get a login for a day, with the built-in ID');
+  await relayServers({ ...T, TURN_KEY_ID: own }); await relayServers({ ...T, TURN_KEY_ID: 'Legends TURN' });
+  ok(asked[1].url.includes(own) && asked[2].url === asked[0].url, 'an ID on the Worker goes first, unless it isn\'t one');
+  ok(await rel(T) === 'ok: token works' && asked[3].body === '{"ttl":60}', 'health: the token works');
+  status = 401; ok(await rel(T) === "bad: Cloudflare doesn't accept the token (401)", 'health: a wrong token is said to be wrong');
+  status = 500; ok(await rel(T) === "bad: Cloudflare's relay didn't answer (500)", 'health: trouble at Cloudflare is told apart from it');
   console.log(`\nCloudflare video keys: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error('CRASH', e); process.exit(1); });

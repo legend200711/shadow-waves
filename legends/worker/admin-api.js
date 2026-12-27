@@ -26,7 +26,7 @@ import { GIFTS } from '../shared/gift-catalog.js';
 import { VIDEO_MODES, MAX_TEST_HOSTS, CLOUD_MAX_VIEWERS } from '../shared/live-video.js';
 import { oldSiteCopy } from '../shared/accounts.js';
 import { revenueOps, myEarnings } from './revenue-api.js';
-import { cloudVideoReady, cloudVideoCheck } from './rtc-api.js';
+import { cloudVideoReady, cloudVideoCheck, relayCheck } from './rtc-api.js';
 import {
   ROLES, ASSIGNABLE_ROLES, ROLE_PERMISSIONS, RANK, permissionsFor, isGrantable, WALLET_LIMITS, restrictionOf,
 } from '../shared/admin-roles.js';
@@ -586,7 +586,7 @@ async function opHealth({ db, env, svc, A, H }) {
     timed('auth_admin', () => svc.authAdmin('lookup', { localId: [A.uid] }).then(() => 'sign-in blocking available')),
     timed('r2_storage', async () => { if (!env.BUCKET) throw new Error('BUCKET binding missing'); return 'bound'; }),
     timed('service_account', async () => { if (!H.isEmu(env) && (!env.WAVE_SA_CLIENT_EMAIL || !env.WAVE_SA_PRIVATE_KEY)) throw new Error('secrets missing'); return 'configured'; }),
-    timed('turn_relay', async () => (env.TURN_KEY_ID && env.TURN_KEY_API_TOKEN ? 'configured' : 'not configured (STUN only)')),
+    timed('turn_relay', () => relayCheck(env)),
     timed('cloud_video', async () => { const s = await db.get('siteSettings/liveVideo'); return `${VIDEO_MODES.includes(s?.mode) ? s.mode : 'off'} (${await cloudVideoCheck(env)})`; }),
     timed('gifting', () => db.get('platformSettings/gifts').then(s => (s?.enabled === false ? 'turned off' : 'on'))),
     timed('maintenance', () => db.get('siteSettings/features').then(s => (s?.maintenance ? 'ON' : 'off'))),

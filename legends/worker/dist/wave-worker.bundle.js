@@ -1,6 +1,6 @@
 // GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/worker/media-api.js + legends/shared/live-video.js + legends/shared/accounts.js + legends/shared/live-mod.js + legends/worker/rtc-api.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
 // For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild with `npm run build:worker`.
-// esbuild 0.28.2 · sources sha256 c207ac2087a7b30241e01f6a25f5ac52bfbb4e83daa5601d01ff0bdaae0ca6c6
+// esbuild 0.28.2 · sources sha256 af0b9b65301fada3e1f48a2764340d13b5bc1e7a2ceccfc1fd981bb60e6dfdce
 
 // legends/shared/gift-catalog.js
 var GIFTS = [
@@ -651,6 +651,34 @@ async function handleRtc(request, env, c, H) {
   } catch (e) {
     if (e.refusal) return H.json(c, e.refusal, { error: e.message });
     throw e;
+  }
+}
+var TURN_ID = "cc29e74da3c70a0769f01aef0fca6eab";
+var turnToken = (env) => String(env.TURN_KEY_API_TOKEN || "").trim();
+var relayReady = (env) => !!turnToken(env);
+async function relayServers(env, ttl = 86400) {
+  const own = String(env.TURN_KEY_ID || "").trim();
+  const base = `${API}/turn/keys/${/^[0-9a-f]{32}$/i.test(own) ? own : TURN_ID}/credentials`;
+  const ask = (path) => fetch(`${base}/${path}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${turnToken(env)}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ ttl }),
+    signal: AbortSignal.timeout(1e4)
+  });
+  let r = await ask("generate-ice-servers");
+  if (r.status === 404) r = await ask("generate");
+  const d = await r.json().catch(() => ({}));
+  const list = [].concat(d.iceServers || []);
+  if (!r.ok || !list.length) throw Object.assign(new Error(`TURN credentials ${r.status}`), { cloudflare: r.status });
+  return list;
+}
+async function relayCheck(env) {
+  if (!relayReady(env)) return "TURN_KEY_API_TOKEN not found (STUN only)";
+  try {
+    await relayServers(env, 60);
+    return "token works";
+  } catch (e) {
+    throw new Error([401, 403, 404].includes(e.cloudflare) ? `Cloudflare doesn't accept the token (${e.cloudflare})` : `Cloudflare's relay didn't answer${e.cloudflare ? ` (${e.cloudflare})` : ""}`);
   }
 }
 var emulated = (env) => env.LEGENDS_EMULATOR === "1" && !!env.FIRESTORE_EMULATOR_HOST;
@@ -1594,7 +1622,7 @@ async function opHealth({ db, env, svc, A, H }) {
       if (!H.isEmu(env) && (!env.WAVE_SA_CLIENT_EMAIL || !env.WAVE_SA_PRIVATE_KEY)) throw new Error("secrets missing");
       return "configured";
     }),
-    timed("turn_relay", async () => env.TURN_KEY_ID && env.TURN_KEY_API_TOKEN ? "configured" : "not configured (STUN only)"),
+    timed("turn_relay", () => relayCheck(env)),
     timed("cloud_video", async () => {
       const s = await db.get("siteSettings/liveVideo");
       return `${VIDEO_MODES.includes(s?.mode) ? s.mode : "off"} (${await cloudVideoCheck(env)})`;
@@ -4827,16 +4855,9 @@ async function handleIce(request, env, c) {
   const body = await request.json().catch(() => ({}));
   if (!await verify(env, c, body.idToken)) return json(c, 401, { error: "unauthorized" });
   const cloud = cloudVideoReady(env);
-  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return json(c, 200, { iceServers: STUN_SERVERS, turn: false, cloud });
-  const base = `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(env.TURN_KEY_ID)}/credentials`;
-  const opts = { method: "POST", headers: { Authorization: `Bearer ${env.TURN_KEY_API_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ ttl: 86400 }) };
+  if (!relayReady(env)) return json(c, 200, { iceServers: STUN_SERVERS, turn: false, cloud });
   try {
-    let r = await fetch(`${base}/generate-ice-servers`, opts);
-    if (r.status === 404) r = await fetch(`${base}/generate`, opts);
-    const d = await r.json().catch(() => ({}));
-    const list = Array.isArray(d.iceServers) ? d.iceServers : d.iceServers ? [d.iceServers] : [];
-    if (!r.ok || !list.length) throw new Error(`TURN credentials ${r.status}`);
-    return json(c, 200, { iceServers: [...STUN_SERVERS, ...list], turn: true, cloud });
+    return json(c, 200, { iceServers: [...STUN_SERVERS, ...await relayServers(env)], turn: true, cloud });
   } catch (e) {
     console.warn("[legends] turn", e.message);
     return json(c, 200, { iceServers: STUN_SERVERS, turn: false, cloud });
