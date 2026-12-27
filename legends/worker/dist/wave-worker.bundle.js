@@ -1,6 +1,6 @@
 // GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/worker/media-api.js + legends/shared/live-video.js + legends/shared/accounts.js + legends/shared/live-mod.js + legends/worker/rtc-api.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
 // For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild with `npm run build:worker`.
-// esbuild 0.28.2 · sources sha256 af0b9b65301fada3e1f48a2764340d13b5bc1e7a2ceccfc1fd981bb60e6dfdce
+// esbuild 0.28.2 · sources sha256 29040650ae267a062ab674c570d587155ac1b65af753ebf15f80e7f12931c575
 
 // legends/shared/gift-catalog.js
 var GIFTS = [
@@ -744,6 +744,9 @@ async function watch(env, c, H, { uid, host, room, onStage, body }) {
   if (!UID.test(from) || from === uid) throw refuse(400, "bad_request");
   if (!onStage(from)) throw refuse(403, "not_on_stage");
   if (isBlocked(room, uid)) throw refuse(403, "blocked");
+  const opening = newSession(env);
+  opening.catch(() => {
+  });
   const peers = await presence(env, host, body.idToken);
   const src = peers.get(from);
   if (!peers.has(uid) || !src?.publish || !sendsCloud(src) || !SESSION.test(src.cf.s)) throw refuse(409, "not_ready");
@@ -751,7 +754,7 @@ async function watch(env, c, H, { uid, host, room, onStage, body }) {
     const place = queuePlace(new Map(peers).set(uid, { ...peers.get(uid), w: 1 }), uid, from, (u) => onStage(u) && peers.get(u)?.publish === true, (u) => isBlocked(room, u));
     if (place >= CLOUD_MAX_VIEWERS) throw refuse(409, "full");
   }
-  const session = await newSession(env);
+  const session = await opening;
   const layer = { preferredRid: body.lite === true ? "b" : "a", priorityOrdering: "asciibetical", ridNotAvailable: "asciibetical" };
   const kinds = ["audio", "video"].filter((k) => src.cf[k[0]] === true);
   if (!kinds.length) throw refuse(409, "not_ready");

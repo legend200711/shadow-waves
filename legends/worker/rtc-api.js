@@ -174,6 +174,8 @@ async function watch(env, c, H, { uid, host, room, onStage, body }) {
   if (!UID.test(from) || from === uid) throw refuse(400, 'bad_request');
   if (!onStage(from)) throw refuse(403, 'not_on_stage');
   if (isBlocked(room, uid)) throw refuse(403, 'blocked');
+  // Opened while the checks run (free, and nothing goes through it before they pass): the picture comes sooner.
+  const opening = newSession(env); opening.catch(() => {});
   const peers = await presence(env, host, body.idToken);
   const src = peers.get(from);
   if (!peers.has(uid) || !src?.publish || !sendsCloud(src) || !SESSION.test(src.cf.s)) throw refuse(409, 'not_ready');
@@ -182,7 +184,7 @@ async function watch(env, c, H, { uid, host, room, onStage, body }) {
     const place = queuePlace(new Map(peers).set(uid, { ...peers.get(uid), w: 1 }), uid, from, u => onStage(u) && peers.get(u)?.publish === true, u => isBlocked(room, u));
     if (place >= CLOUD_MAX_VIEWERS) throw refuse(409, 'full');
   }
-  const session = await newSession(env);
+  const session = await opening;
   const layer = { preferredRid: body.lite === true ? 'b' : 'a', priorityOrdering: 'asciibetical', ridNotAvailable: 'asciibetical' };
   const kinds = ['audio', 'video'].filter(k => src.cf[k[0]] === true);
   if (!kinds.length) throw refuse(409, 'not_ready');

@@ -22,14 +22,6 @@ export async function rtc(op, body) {
 }
 
 const fail = code => Object.assign(new Error(code), { code });
-/** Cloudflare gets one complete description: wait for this phone's addresses, but not for a slow server. */
-function gathered(pc, ms = 1500) {
-  if (pc.iceGatheringState === 'complete') return Promise.resolve();
-  return new Promise(res => {
-    const t = setTimeout(res, ms);
-    pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
-  });
-}
 function connected(pc, ms = 12000) {
   return new Promise((res, rej) => {
     const t = setTimeout(() => rej(fail('timeout')), ms);
@@ -51,7 +43,7 @@ export async function sendToCloud({ host, ice, stream, audio, video, sizes }) {
     if (video) list.push(['video', pc.addTransceiver(video, { direction: 'sendonly', streams: [stream], sendEncodings: sizes })]);
     if (!list.length) throw fail('nothing_to_send');
     await pc.setLocalDescription(await pc.createOffer());
-    await gathered(pc);
+    // This phone's own addresses aren't waited for: it is the one that calls Cloudflare, which has a public address.
     const d = await rtc('send', { host, sdp: pc.localDescription.sdp, tracks: list.map(([kind, t]) => ({ kind, mid: t.mid })) });
     await pc.setRemoteDescription({ type: 'answer', sdp: d.sdp });
     await connected(pc);
@@ -65,7 +57,6 @@ export async function watchFromCloud(pc, { host, from, lite }) {
   if (pc.signalingState === 'closed') throw fail('closed');
   await pc.setRemoteDescription({ type: 'offer', sdp: d.sdp });
   await pc.setLocalDescription(await pc.createAnswer());
-  await gathered(pc);
   if (pc.signalingState === 'closed') throw fail('closed');
   await rtc('answer', { session: d.session, key: d.key, sdp: pc.localDescription.sdp });
   await connected(pc);

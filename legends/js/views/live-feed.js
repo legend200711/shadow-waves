@@ -18,6 +18,8 @@ import { infiniteScroll } from '../ui/components.js';
 const TABS = [['live', 'Live', 'live'], ['moments', 'Moments', 'scissors'], ['replays', 'Replays', 'replay']];
 
 export function render(root, { query } = {}) {
+  // Someone here is about to open a live: what its video needs is fetched now.
+  import('../services/media.js').then(m => m.warmUp()).catch(() => {});
   let tab = TABS.some(t => t[0] === query?.get('tab')) ? query.get('tab') : 'live';
   let cat = 'All', rooms = null, err = null;
   const chips = h('div.chips', { style: { margin: '6px 0 14px' } });
