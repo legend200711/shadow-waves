@@ -419,6 +419,33 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .create-tile.live .ct-ico { background: rgba(255,59,107,.2); color: #ff8aa6; }
 .dropzone { border: 1.5px dashed var(--line-hi); border-radius: var(--r-lg); padding: 30px 16px; text-align: center; cursor: pointer; color: var(--muted); transition: .2s; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .dropzone:hover, .dropzone.drag { border-color: var(--electric); background: rgba(46,125,255,.06); color: var(--text); }
+.pick-media { display: flex; flex-direction: column; gap: 12px; }
+.record-choice { width: 100%; font: inherit; border-style: solid; background: rgba(46,125,255,.08); }
+.record-choice b { color: var(--text); }
+/* Recording a video for a post (ui/video-recorder.js) */
+.vr { position: fixed; inset: 0; z-index: 90; background: #000; color: #fff; overflow: hidden; }
+.vr > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.vr > .vr-watch { object-fit: contain; height: calc(100% - 96px - var(--safe-b)); }
+.vr-live.mirror { transform: scaleX(-1); }
+.vr .countdown { z-index: 3; }
+.vr-time { font-variant-numeric: tabular-nums; font-size: 13px; padding: 6px 12px; letter-spacing: 0; }
+.vr[data-state="recording"] .vr-time::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--live); animation: blink 1.2s infinite; }
+.vr-foot { position: absolute; z-index: 4; left: 0; right: 0; bottom: 0; padding: 40px 16px calc(18px + var(--safe-b)); display: flex; flex-direction: column; align-items: center; gap: 14px; background: linear-gradient(transparent, rgba(0,0,0,.72)); text-align: center; pointer-events: none; }
+.vr-foot > * { pointer-events: auto; }
+.vr[data-state="review"] .vr-foot { background: #000; padding-top: 14px; }
+.vr-idea { max-width: 420px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 16px; border-radius: 16px; background: rgba(0,0,0,.5); font-weight: 700; font-size: 16px; }
+.vr-idea .link-btn { min-height: 32px; }
+.vr-note { max-width: 420px; font-size: 14px; }
+.vr-note:empty { display: none; }
+.vr-bar { width: 100%; max-width: 420px; display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 48px; }
+.vr-bar .btn { flex: 1; }
+.vr-side { flex: 1; display: grid; place-items: center; }
+.vr-shoot { width: 78px; height: 78px; flex-shrink: 0; padding: 5px; border: 0; border-radius: 50%; cursor: pointer; display: grid; place-items: center; background: conic-gradient(var(--live) var(--done, 0%), #fff 0); }
+.vr-shoot i { width: 100%; height: 100%; border-radius: 50%; border: 5px solid #000; background: var(--live); display: block; }
+.vr-shoot:disabled { opacity: .5; }
+.vr[data-state="recording"] .vr-shoot i { border-width: 20px; border-radius: 50%; background: #fff; }
+.vr[data-state="counting"] .vr-shoot i { background: #fff; }
+@media (max-height: 480px) { .vr-idea { flex-direction: row; gap: 10px; font-size: 14px; padding: 6px 12px; } .vr-foot { gap: 8px; padding: 20px 16px calc(10px + var(--safe-b)); } .vr-shoot { width: 60px; height: 60px; } .vr[data-state="recording"] .vr-shoot i { border-width: 15px; } .vr > .vr-watch { height: calc(100% - 72px - var(--safe-b)); } .vr[data-state="review"] .vr-foot { padding-top: 8px; } }
 .preview-media { width: 100%; max-height: 52vh; border-radius: var(--r); background: #000; object-fit: contain; }
 .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
 .thumbs .th { position: relative; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: #000; }

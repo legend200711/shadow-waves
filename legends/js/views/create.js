@@ -10,6 +10,8 @@ import { notifyMentions } from '../services/notifications.js';
 import { TOPICS, APP } from '../core/config.js';
 import { fmtBytes } from '../core/format.js';
 import { store } from '../core/store.js';
+import { canRecordVideo } from '../media/recording.js';
+import { openVideoRecorder } from '../ui/video-recorder.js';
 
 export function render(root, { params }) {
   const kind = params.kind;
@@ -25,13 +27,13 @@ function renderHub(root) {
     h('div.section-head', h('h1.display', { style: { fontSize: '20px' } }, 'Create'), h('span.muted.small', 'Share your world')),
     h('div.create-hero',
       tile('.live', 'live', 'Go Live', 'Broadcast now. Invite up to five co-hosts or start a battle.', '/go-live'),
-      tile('', 'video', 'Video', 'For Home. Upload a vertical video up to 2 GB.', '/create/video'),
+      tile('', 'video', 'Video', 'For Home. Record one here, or upload one up to 2 GB.', '/create/video'),
       tile('', 'image', 'Photos', 'Up to 10 photos in one post, for the Global Feed.', '/create/photo'),
       tile('', 'edit', 'Shadow Note', 'Your words, for the Global Feed.', '/create/text'))));
 }
 
 function renderComposer(root, kind) {
-  let files = [], probe = null, visibility = store.get().profile?.isPrivate ? 'followers' : 'public', allowComments = true, topic = '', abort = null;
+  let files = [], probe = null, visibility = store.get().profile?.isPrivate ? 'followers' : 'public', allowComments = true, topic = '', abort = null, closeRecorder = null;
   const previewBox = h('div');
   const caption = h('textarea.textarea', { id: 'postCaption', maxlength: 2200, placeholder: kind === 'text' ? 'What\'s on your mind, Legend?' : 'Write a caption… use #tags and @mentions', rows: kind === 'text' ? 7 : 4 });
   const count = h('span.hint', '0 / 2200');
@@ -45,8 +47,12 @@ function renderComposer(root, kind) {
     onchange: e => addFiles([...e.target.files]) });
   const drop = h('div.dropzone', { tabindex: 0, role: 'button', onclick: () => input.click(), onkeydown: e => e.key === 'Enter' && input.click() },
     raw(icon(kind === 'video' ? 'video' : 'image', 36)),
-    h('b', kind === 'video' ? 'Select a video' : 'Select photos'),
+    h('b', kind === 'video' ? 'Upload a video' : 'Select photos'),
     h('span.small', kind === 'video' ? 'MP4, MOV or WebM · up to 2 GB · vertical looks best' : 'JPG, PNG, WebP or GIF · up to 10 photos'));
+  const recordBtn = kind === 'video' && canRecordVideo() ? h('button.dropzone.record-choice', { type: 'button', 'data-record-video': '1', onclick: () => {
+    closeRecorder = openVideoRecorder({ onUse: f => addFiles([f]), onUpload: () => input.click() });
+  } }, raw(icon('record', 36)), h('b', 'Record a video'), h('span.small', 'Open the camera and share a message · up to 60 seconds')) : null;
+  const pick = h('div.pick-media', recordBtn, drop);
   ['dragover', 'dragenter'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('drag'); }));
   ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, () => drop.classList.remove('drag')));
   drop.addEventListener('drop', e => { e.preventDefault(); addFiles([...e.dataTransfer.files]); });
@@ -58,8 +64,8 @@ function renderComposer(root, kind) {
       files = [f]; probe = null;
       const url = URL.createObjectURL(f);
       mount(previewBox, h('video.preview-media', { src: url, controls: true, playsInline: true, muted: true }),
-        h('div.row.between.small.muted', { style: { marginTop: '6px' } }, h('span', `${f.name} · ${fmtBytes(f.size)}`), h('button.link-btn', { onclick: () => { files = []; mount(previewBox); drop.classList.remove('hidden'); } }, 'Remove')));
-      drop.classList.add('hidden');
+        h('div.row.between.small.muted', { style: { marginTop: '6px' } }, h('span', `${f.recordedSec ? 'Your recording' : f.name} · ${fmtBytes(f.size)}`), h('button.link-btn', { onclick: () => { files = []; mount(previewBox); pick.classList.remove('hidden'); } }, 'Remove')));
+      pick.classList.add('hidden');
       probe = await probeVideo(f);
     } else {
       for (const f of list) {
@@ -89,7 +95,7 @@ function renderComposer(root, kind) {
 
   postBtn.addEventListener('click', async () => {
     err.textContent = '';
-    if (kind !== 'text' && !files.length) return (err.textContent = kind === 'video' ? 'Select a video first.' : 'Select at least one photo.');
+    if (kind !== 'text' && !files.length) return (err.textContent = kind === 'video' ? 'Add a video first.' : 'Select at least one photo.');
     if (kind === 'text' && caption.value.trim().length < 2) return (err.textContent = 'Write something to share.');
     postBtn.disabled = true; abort = new AbortController();
     progBox.classList.toggle('hidden', kind === 'text');
@@ -127,12 +133,12 @@ function renderComposer(root, kind) {
   const titles = { video: 'New video', photo: 'New photo post', text: 'New Shadow Note' };
   root.append(h('div.page',
     pageHeader(titles[kind], { back: true }),
-    kind !== 'text' ? h('div', input, drop, previewBox) : null,
+    kind !== 'text' ? h('div', input, pick, previewBox) : null,
     h('div', { style: { height: '16px' } }),
     h('label.field', h('span', kind === 'text' ? 'Your note' : 'Caption'), caption, count),
     h('div.field', h('span', 'Topic'), topicSel),
     h('div.field', h('span', 'Who can see this'), visSeg),
     h('div.row.between.field', h('span', 'Allow comments'), toggle(true, v => { allowComments = v; }, 'Allow comments')),
     progBox, err, postBtn));
-  return () => abort?.abort();
+  return () => { abort?.abort(); closeRecorder?.(); };
 }

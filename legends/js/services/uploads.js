@@ -44,7 +44,8 @@ export function probeVideo(file) {
     const v = document.createElement('video');
     v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
     const done = (thumb = null) => {
-      resolve({ thumb, duration: Math.round(v.duration || 0), width: v.videoWidth, height: v.videoHeight });
+      const sec = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : file.recordedSec || 0; // some browsers can't tell a recording's length
+      resolve({ thumb, duration: Math.round(sec), width: v.videoWidth, height: v.videoHeight });
       URL.revokeObjectURL(url);
     };
     v.onloadedmetadata = () => { v.currentTime = Math.min(1, (v.duration || 2) / 3); };
