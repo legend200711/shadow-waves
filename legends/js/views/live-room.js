@@ -1,5 +1,5 @@
 /**
- * LIVE ROOM — phone-to-phone video stage (host + up to 5 co-hosts), chat, flames,
+ * LIVE ROOM — phone-to-phone video stage (host + up to 5 co-hosts, 8 through Cloudflare), chat, flames,
  * gifts, moderation, co-host invites/requests, Live Battles (stage battles between the people
  * on this stage, services/battle-session.js, and duels with another live), and THE DAILY FLAME
  * (viewers' once-a-day loyalty flame for the host, with 60 levels per creator).
@@ -17,6 +17,7 @@ import * as L from '../services/live.js';
 // reloads itself once (core/router.js) instead of missing this.
 import { setGuestCamOff, chatMutedUntil } from '../services/live.js';
 import * as B from '../services/battles.js';
+import { STAGE, CLOUD_STAGE } from '../../shared/live-video.js';
 import { LiveStage, LiveUnavailableError, MAX_VIDEO_VIEWERS, warmUp } from '../services/media.js';
 import { avatar, followButton, empty, userRow } from '../ui/components.js';
 import { openSheet, actionSheet, confirmSheet, closeAllSheets } from '../ui/sheet.js';
@@ -163,6 +164,7 @@ export async function render(root, { params }) {
       if (!n) { trayOpen = false; previewLayout = null; }
       prevSeats = n;
       L.separateSeats(hostUid, r);
+      syncStageMax();
     }
     paintTray(); paintStage(); paintBar();
     recorder?.sync(r);
@@ -291,6 +293,16 @@ export async function render(root, { params }) {
     if (next === 'guest') toast('You\'re on stage!', { type: 'success' });
     await connect(next !== 'viewer');
   }
+  /* Host: nine boxes while my camera goes through Cloudflare, else six (shared/live-video.js). Whoever is on
+     stage already stays, also when Cloudflare is lost. */
+  let maxSent = 0;
+  function syncStageMax() {
+    if (!isHost || !room || ended || !stage?.active || !stage.publishing) return;
+    const n = stage.sending ? CLOUD_STAGE : STAGE;
+    if (n === room.stageMax || n === maxSent) return;
+    maxSent = n;
+    L.setStageMax(hostUid, n).catch(e => console.warn('[live] boxes', e.code || e.message)).finally(() => { maxSent = 0; });
+  }
   async function connect(publish) {
     if (ended) return;
     if (connecting) { connect.pending = publish; return; }
@@ -298,7 +310,7 @@ export async function render(root, { params }) {
     try {
       stage?.disconnect();
       const st = stage = new LiveStage({
-        onUpdate: p => { if (stage === st) { participants = p; paintStage(); } },
+        onUpdate: p => { if (stage === st) { participants = p; syncStageMax(); paintStage(); } },
         onState: s => {
           if (stage !== st) return;
           if (s === 'audio-blocked') showAudioUnlock();
@@ -342,7 +354,7 @@ export async function render(root, { params }) {
     hostOff = now;
   }
 
-  /* ── Stage rendering: 1–6 cameras, placed by ui/stage-layout.js ── */
+  /* ── Stage rendering: 1–9 cameras, placed by ui/stage-layout.js ── */
   // Keyed by the Track object, not its sid: publication sids survive a reconnect
   // (viewer ↔ guest), but the old Track objects are dead after it.
   let videoEls = new WeakMap();
@@ -387,7 +399,7 @@ export async function render(root, { params }) {
     // Remote audio tracks must be attached to play (also while a battle runs on the stage).
     syncAudio();
     const seats = Object.entries(room.seats).map(([uid, s]) => ({ uid, ...s })).sort((a, b) => a.slot - b.slot);
-    const everyone = [...[{ uid: hostUid, name: room.hostName, avatar: room.hostAvatar, host: true }, ...seats].slice(0, APP.maxSeats), ...linkedPeople()];
+    const everyone = [...[{ uid: hostUid, name: room.hostName, avatar: room.hostAvatar, host: true }, ...seats].slice(0, CLOUD_STAGE), ...linkedPeople()];
     // Battles use this same stage: they only re-order and decorate the boxes, nobody's connection
     // changes. A stage battle shows its teams side by side; a duel with another live shows this
     // live's host and the other live's host side by side. People on stage who aren't battling sit
@@ -648,7 +660,7 @@ export async function render(root, { params }) {
       rail.push(h('button.round-btn.off', { 'aria-label': 'Leave stage', 'data-leave-stage': '1', onclick: async () => { await L.leaveSeat(hostUid).catch(e => toast(errMsg(e), { type: 'error' })); } }, raw(icon('logout', 20))));
     } else {
       const requested = myInvite?.kind === 'request' && myInvite.status === 'pending';
-      const full = Object.keys(room.seats).length >= APP.maxSeats - 1;
+      const full = L.stageFull(room);
       btns.push(
         h(`button.round-btn${requested ? '.lit' : ''}`, { 'aria-label': requested ? 'Cancel stage request' : 'Request to join stage', 'data-request-seat': '1', disabled: full && !requested, onclick: async () => {
           try {
@@ -729,7 +741,7 @@ export async function render(root, { params }) {
     const body = h('div');
     let iv = null;
     let unLives = null;
-    openSheet({ title: 'Stage · up to 6', cls: 'sheet-tall', content: body, onClose: () => { clearInterval(iv); unLives?.(); } });
+    openSheet({ title: `Stage · up to ${room.stageMax}`, cls: 'sheet-tall', content: body, onClose: () => { clearInterval(iv); unLives?.(); } });
     // The search box is built once so typing survives repaints; the lists repaint
     // only when seats / invites / viewers actually change.
     const search = h('input.input', { placeholder: 'Invite any Legend by name…', id: 'inviteSearch' });
@@ -751,11 +763,11 @@ export async function render(root, { params }) {
       const sent = invites.filter(i => i.kind === 'invite' && i.status === 'pending');
       const viewers = presence.filter(p => p.uid !== me && !room.seats[p.uid]);
       const guests = Object.entries(room.seats).map(([uid, g]) => ({ uid, ...g })).sort((a, b) => a.slot - b.slot);
-      const next = JSON.stringify([guests.map(g => [g.uid, !!g.forceMuted, !!g.forceCamOff]), invites.map(i => [i.uid, i.kind, i.status]), viewers.map(v => v.uid), room.mods, room.removed]);
+      const next = JSON.stringify([room.stageMax, guests.map(g => [g.uid, !!g.forceMuted, !!g.forceCamOff]), invites.map(i => [i.uid, i.kind, i.status]), viewers.map(v => v.uid), room.mods, room.removed]);
       if (next === sig) return;
       sig = next;
       mount(dynamic, 
-        h('div.notice.info', `${seated + 1} of ${APP.maxSeats} positions filled.`),
+        h('div.notice.info', `${seated + 1} of ${room.stageMax} positions filled.`),
         guests.length ? h('div.section', h('div.label', 'On stage')) : null,
         ...guests.map(g => h('div.list-item.guest-row', { 'data-guest': g.uid }, avatar(g, 'sm'),
           h('div.meta', h('div.name', g.name, mod.badge(g.uid)), h('div.sub', `Position ${g.slot + 1}${g.forceMuted ? ' · muted by you' : ''}${g.forceCamOff ? ' · camera off by you' : ''}`)),
@@ -767,7 +779,7 @@ export async function render(root, { params }) {
         ...requests.map(r => h('div.list-item', { 'data-request': r.uid }, avatar(r, 'sm'), h('div.meta', h('div.name', r.name)),
           h('div.row.gap-sm',
             h('button.btn.btn-xs', { onclick: async () => { await L.respondInvite(hostUid, r.uid, 'declined').catch(() => {}); } }, 'Decline'),
-            h('button.btn.btn-xs.btn-primary', { 'data-accept-request': r.uid, disabled: seated >= APP.maxSeats - 1, onclick: async e => {
+            h('button.btn.btn-xs.btn-primary', { 'data-accept-request': r.uid, disabled: L.stageFull(room), onclick: async e => {
               e.target.disabled = true;
               try { await L.seatGuest(hostUid, r, room); } catch (x) { toast(errMsg(x), { type: 'error' }); e.target.disabled = false; }
             } }, 'Accept')))),
@@ -780,7 +792,7 @@ export async function render(root, { params }) {
     const inviteBtn = target => {
       if (room.removed[target.uid]?.block) return h('span.tiny.muted', { 'data-blocked-user': target.uid }, 'Blocked from this live');
       const already = invites.some(i => i.uid === target.uid && i.status === 'pending');
-      return h('button.btn.btn-xs.btn-primary', { 'data-invite-user': target.uid, disabled: already || Object.keys(room.seats).length >= APP.maxSeats - 1, onclick: async e => {
+      return h('button.btn.btn-xs.btn-primary', { 'data-invite-user': target.uid, disabled: already || L.stageFull(room), onclick: async e => {
         e.stopPropagation(); e.target.disabled = true;
         try { await L.inviteToSeat(hostUid, target, room); toast(`Invited ${target.name}.`); } catch (x) { toast(errMsg(x), { type: 'error' }); e.target.disabled = false; }
       } }, already ? 'Invited' : 'Invite');
@@ -1259,7 +1271,7 @@ export async function render(root, { params }) {
         h('button.chip', { type: 'button', 'data-frame-reset': who.uid, onclick: () => resetFraming(who.uid) }, 'Reset')));
   }
   function paintTray() {
-    const n = room ? Math.min(APP.maxSeats, 1 + Object.keys(room.seats).length) + linkedPeople().length : 1;
+    const n = room ? Math.min(CLOUD_STAGE, 1 + Object.keys(room.seats).length) + linkedPeople().length : 1;
     const duel = battleCtl?.kind === 'duel' && battleCtl.active;
     const show = isHost && trayOpen && room?.status === 'live' && (duel || n >= 2);
     const wasHidden = layoutTray.hidden;

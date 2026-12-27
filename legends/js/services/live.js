@@ -13,7 +13,7 @@ import {
   serverTimestamp, increment, addDoc, deleteField, arrayUnion, arrayRemove, getDocs, runTransaction,
   dbRef, dbSet, onValue, onDisconnect, dbRemove, dbTimestamp,
 } from '../core/fb.js';
-import { COL, APP } from '../core/config.js';
+import { COL } from '../core/config.js';
 import { store } from '../core/store.js';
 import { notify } from './notifications.js';
 import { watchIndexed, desc } from '../core/index-fallback.js';
@@ -22,6 +22,7 @@ import { featureOn } from './platform.js';
 import { serverNow, clockSettled, onClock } from '../core/clock.js';
 import { savedBadges } from './live-mod.js';
 import { mutedUntil } from '../../shared/live-mod.js';
+import { STAGE, CLOUD_STAGE, stageMax } from '../../shared/live-video.js';
 
 export const roomNameFor = hostUid => `legends_${hostUid}`;
 const roomRef = hostUid => doc(db, COL.liveRooms, hostUid);
@@ -45,6 +46,7 @@ export function normalizeRoom(id, d = {}) {
     flames: Math.max(0, d.flames || d.likes || 0),
     giftCount: Math.max(0, d.giftCount || 0), // gifts received this live (written by the Worker)
     seats: seatsOf(d.seats),
+    stageMax: stageMax(d), // boxes on this stage (shared/live-video.js)
     mutedUids: d.mutedUids || [],
     // Moderators (written by the Worker, legends/worker/live-mod-api.js): who has a badge
     // { uid: 'mod' | 'lead' }, timed mutes { uid: until }, who was removed { uid: { at, block } },
@@ -260,14 +262,17 @@ export function watchPresence(hostUid, cb) {
 }
 export const publishViewerCount = (hostUid, n) => updateDoc(roomRef(hostUid), { viewers: n }).catch(() => {});
 
-/* ── Co-host seats (host + up to 5) ── */
-export function freeSlot(seats) {
+/* ── Co-host seats (host + up to 5; up to 8 while the live goes through Cloudflare) ── */
+export const setStageMax = (hostUid, n) => updateDoc(roomRef(hostUid), { stageMax: n });
+export const stageFull = room => Object.keys(room.seats).length >= room.stageMax - 1;
+const full = room => Object.assign(new Error('full'), { userMessage: `All ${room.stageMax} positions are filled.` });
+export function freeSlot(seats, max) {
   const used = new Set(Object.values(seats).map(s => s.slot));
-  for (let i = 1; i < APP.maxSeats; i++) if (!used.has(i)) return i;
+  for (let i = 1; i < max; i++) if (!used.has(i)) return i;
   return null;
 }
 export async function inviteToSeat(hostUid, target, room) {
-  if (Object.keys(room.seats).length >= APP.maxSeats - 1) throw Object.assign(new Error('full'), { userMessage: 'All 6 positions are filled.' });
+  if (stageFull(room)) throw full(room);
   await deleteDoc(doc(db, COL.liveRooms, hostUid, 'invites', target.uid)).catch(() => {});
   await setDoc(doc(db, COL.liveRooms, hostUid, 'invites', target.uid), {
     uid: target.uid, name: target.name || target.displayName || 'Legend', avatar: target.avatar || '',
@@ -301,11 +306,14 @@ const seating = new Map();
 /** Host seats a Legend (after accepting their request or seeing their accepted invite). */
 export async function seatGuest(hostUid, guest, room) {
   if (seating.has(guest.uid)) return; // on their way to the stage already
-  const slot = freeSlot({ ...Object.fromEntries(seating), ...room.seats });
-  if (slot == null) throw Object.assign(new Error('full'), { userMessage: 'All 6 positions are filled.' });
+  const taken = { ...Object.fromEntries(seating), ...room.seats }, slot = Object.keys(taken).length < room.stageMax - 1 ? freeSlot(taken, room.stageMax) : null;
+  if (slot == null) throw full(room);
   const done = updateDoc(roomRef(hostUid), { [`seats.${guest.uid}`]: { name: guest.name, avatar: guest.avatar || '', slot, joinedAt: Date.now(), forceMuted: false, forceCamOff: false } });
   seating.set(guest.uid, { slot, done });
-  try { await done; } finally { seating.delete(guest.uid); }
+  try { await done; } catch (e) {
+    if (e.code !== 'permission-denied' || Object.keys(taken).length < STAGE - 1) throw e;
+    throw Object.assign(new Error('rules'), { userMessage: `More than ${STAGE} boxes isn't possible yet: publish the new Firebase rules first.` });
+  } finally { seating.delete(guest.uid); }
   await deleteDoc(doc(db, COL.liveRooms, hostUid, 'invites', guest.uid)).catch(() => {});
   await systemLine(hostUid, `${guest.name} joined the stage`);
 }
@@ -323,7 +331,7 @@ export async function separateSeats(hostUid, room) {
     await runTransaction(db, async tx => {
       const seats = seatsOf((await tx.get(roomRef(hostUid))).data()?.seats), had = new Set(), change = {};
       for (const [uid, x] of Object.entries(seats).sort(([, a], [, b]) => (a.joinedAt || 0) - (b.joinedAt || 0))) {
-        const slot = had.has(x.slot) ? freeSlot(seats) : x.slot;
+        const slot = had.has(x.slot) ? freeSlot(seats, CLOUD_STAGE) : x.slot;
         if (slot == null) continue;
         if (slot !== x.slot) { change[`seats.${uid}.slot`] = slot; seats[uid] = { ...x, slot }; }
         had.add(slot);

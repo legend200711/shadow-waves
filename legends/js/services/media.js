@@ -41,7 +41,7 @@ import { auth, rtdb } from '../core/firebase.js';
 import { dbRef, dbSet, dbRemove, dbPush, onValue, onChildAdded, onDisconnect } from '../core/fb.js';
 import { WORKER_URL, EMULATOR } from '../core/config.js';
 import { adaptive, policy as perfPolicy, isSaver } from '../core/adaptive.js';
-import { CLOUD_MAX_VIEWERS, viaCloud, queuePlace } from '../../shared/live-video.js';
+import { CLOUD_MAX_VIEWERS, STAGE, viaCloud, queuePlace } from '../../shared/live-video.js';
 import { rtc, sendToCloud, watchFromCloud, watchingPc } from './live-cloud.js';
 
 export class LiveUnavailableError extends Error {}
@@ -50,6 +50,7 @@ export const MAX_VIDEO_VIEWERS = 12;
 const VIDEO = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 30 } };
 const VIDEO_MAX_BITRATE = 600_000;   // per receiver — keeps a phone's upload manageable
 const VIDEO_SMALL_BITRATE = 250_000; // 3+ people on stage: tiles are small, send half resolution
+const VIDEO_TINY_BITRATE = 180_000;  // more than 6 on stage: smaller still, so 9 cameras take a viewer about as much data as 6
 const VIDEO_SAVER_BITRATE = 350_000; // this phone is in Data saver
 const SAVER_FPS = 15, FULL_FPS = 30;
 const ICE_RESTART_AFTER = 5000;      // 'disconnected' this long → restart ICE (don't wait for 'failed')
@@ -110,6 +111,7 @@ function wrap(track, stage) {
   return w;
 }
 
+const boxBitrate = pubs => (pubs > STAGE ? VIDEO_TINY_BITRATE : pubs >= 3 ? VIDEO_SMALL_BITRATE : VIDEO_MAX_BITRATE);
 const newSession = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 
 /**
@@ -392,8 +394,8 @@ export class LiveStage {
   /* ── Through Cloudflare ── */
   /** The two sizes of my video. Three or more on stage: the boxes are small, so both are smaller. */
   sizes() {
-    const small = [...this.peers.keys()].filter(u => this.isPub(u)).length >= 3, saver = isSaver();
-    const maxFramerate = saver ? SAVER_FPS : FULL_FPS, top = Math.min(small ? VIDEO_SMALL_BITRATE : VIDEO_MAX_BITRATE, saver ? VIDEO_SAVER_BITRATE : Infinity);
+    const pubs = [...this.peers.keys()].filter(u => this.isPub(u)).length, small = pubs >= 3, saver = isSaver();
+    const maxFramerate = saver ? SAVER_FPS : FULL_FPS, top = Math.min(boxBitrate(pubs), saver ? VIDEO_SAVER_BITRATE : Infinity);
     return [{ rid: 'a', scaleResolutionDownBy: small ? 2 : 1, maxBitrate: top, maxFramerate }, { rid: 'b', scaleResolutionDownBy: small ? 4 : 2, maxBitrate: 150_000, maxFramerate: SAVER_FPS }];
   }
   /** Sends my camera to Cloudflare. Not possible (switched off for this live, no way there): phone to phone. */
@@ -502,7 +504,7 @@ export class LiveStage {
     for (const c of this.conns.values()) {
       const lq = !!this.peers.get(c.uid)?.lq;
       const scale = pubs >= 3 || lq ? 2 : 1;
-      const maxBitrate = Math.min(pubs >= 3 || lq ? VIDEO_SMALL_BITRATE : VIDEO_MAX_BITRATE, saver ? VIDEO_SAVER_BITRATE : Infinity);
+      const maxBitrate = Math.min(boxBitrate(lq ? Math.max(3, pubs) : pubs), saver ? VIDEO_SAVER_BITRATE : Infinity);
       const maxFramerate = lq || saver ? SAVER_FPS : FULL_FPS;
       for (const sender of c.pc.getSenders()) {
         const kind = sender.track?.kind;

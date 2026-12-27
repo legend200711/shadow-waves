@@ -1,6 +1,6 @@
 // GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/worker/media-api.js + legends/shared/live-video.js + legends/shared/accounts.js + legends/shared/live-mod.js + legends/worker/rtc-api.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
 // For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild with `npm run build:worker`.
-// esbuild 0.28.2 · sources sha256 29040650ae267a062ab674c570d587155ac1b65af753ebf15f80e7f12931c575
+// esbuild 0.28.2 · sources sha256 7ded2fec8432e6321b0236933e29eb08ec3fa3331ed03433dc47eaf0235bcdc2
 
 // legends/shared/gift-catalog.js
 var GIFTS = [
@@ -521,6 +521,9 @@ async function handleMedia(request, env, c, h) {
 var VIDEO_MODES = ["off", "test", "on"];
 var CLOUD_MAX_VIEWERS = 50;
 var MAX_TEST_HOSTS = 5;
+var STAGE = 6;
+var CLOUD_STAGE = 9;
+var stageMax = (room) => room?.stageMax === CLOUD_STAGE ? CLOUD_STAGE : STAGE;
 function cloudAllowed(cfg, hostUid) {
   if (cfg?.mode === "on") return true;
   return cfg?.mode === "test" && Array.isArray(cfg.hosts) && cfg.hosts.includes(hostUid);
@@ -598,7 +601,7 @@ var UID = /^[A-Za-z0-9_-]{1,128}$/;
 var SESSION = /^[A-Za-z0-9_-]{8,128}$/;
 var MID = /^[A-Za-z0-9]{1,8}$/;
 var MAX_SDP = 6e4;
-var KEEP = 12;
+var KEEP = 24;
 var TRACK = { audio: "mic", video: "camera" };
 var APP_ID = "eae2493531afe2703e7efe19ce25e4fd";
 function realtimeApp(env) {
@@ -2973,7 +2976,6 @@ async function handleMemberEndpoints(request, env, c, H) {
 var MAX_JSON2 = 16 * 1024;
 var ACTION_ID = /^[A-Za-z0-9_-]{8,40}$/;
 var DOC_ID = /^[A-Za-z0-9_-]{1,160}$/;
-var MAX_SEATS = 5;
 var at = (field, uid) => `${field}.\`${uid}\``;
 var reasonOf = (body) => str(body.reason, MAX_REASON);
 var nameOf = (u) => str(u?.displayName || u?.username || u?.usernameLower || "A Legend", 60);
@@ -3389,13 +3391,15 @@ var openRequest = (ctx, t) => {
   const r = ctx.D(askPath(ctx.host, t));
   if (!r || r.kind !== "request" || r.status !== "pending") throw fail(409, "request_gone");
 };
-var opApprove = (c) => onPerson(c, { perm: "approve", more: askOf }, (ctx, T, t) => {
+var VIDEO_CFG = "siteSettings/liveVideo";
+var opApprove = (c) => onPerson(c, { perm: "approve", more: (host, t) => [...askOf(host, t), VIDEO_CFG] }, (ctx, T, t) => {
   openRequest(ctx, t);
   if (isBlocked(ctx.room, t)) throw fail(409, "target_blocked");
   const seats = Object.entries(ctx.room.seats || {}).filter(([, s]) => Number.isInteger(s?.slot));
   if (seats.some(([u]) => u === t)) throw fail(409, "on_stage");
-  if (seats.length >= MAX_SEATS) throw fail(409, "stage_full");
-  const slot = Array.from({ length: MAX_SEATS }, (_, i) => i + 1).find((i) => !seats.some(([, s]) => s.slot === i));
+  const guests = (cloudAllowed(ctx.D(VIDEO_CFG), ctx.host) ? stageMax(ctx.room) : STAGE) - 1;
+  if (seats.length >= guests) throw fail(409, "stage_full");
+  const slot = Array.from({ length: guests }, (_, i) => i + 1).find((i) => !seats.some(([, s]) => s.slot === i));
   return { writes: [
     roomWrite(ctx, { seats: { [t]: { name: T.who.name, avatar: T.avatar, slot, joinedAt: ctx.now, forceMuted: false, forceCamOff: false } } }, [at("seats", t)]),
     ctx.db.del(askPath(ctx.host, t)),

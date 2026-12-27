@@ -21,7 +21,7 @@ import { CLOUD_MAX_VIEWERS, cloudAllowed, sendsCloud, queuePlace } from '../shar
 
 const API = 'https://rtc.live.cloudflare.com/v1';
 const UID = /^[A-Za-z0-9_-]{1,128}$/, SESSION = /^[A-Za-z0-9_-]{8,128}$/, MID = /^[A-Za-z0-9]{1,8}$/;
-const MAX_SDP = 60000, KEEP = 12;
+const MAX_SDP = 60000, KEEP = 24;
 const TRACK = { audio: 'mic', video: 'camera' };
 
 /** The app "Legends" in the owner's Cloudflare account. Not a secret: it does nothing without REALTIME_APP_SECRET. */

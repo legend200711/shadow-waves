@@ -55,7 +55,12 @@ async function kit() {
     return until(async () => (await roomDoc(host))?.status === 'live' && roomDoc(host), 15000);
   }
   async function join(host, ...who) {
-    await Promise.all(who.map(async x => { await H.go(x.page, '/home'); await H.go(x.page, `/live/${host.uid}`); await x.page.waitForSelector('#liveChatInput'); }));
+    await Promise.all(who.map(async x => { await H.go(x.page, '/home'); await H.go(x.page, `/live/${host.uid}`);
+      await x.page.waitForSelector('#liveChatInput').catch(async e => {
+        const says = await x.page.evaluate(() => `${location.hash} · ${document.querySelector('#view, main')?.innerText.replace(/\s+/g, ' ').slice(0, 300) || 'nothing'}`).catch(() => '?');
+        throw new Error(`${x.name} couldn't open the live (${says}; ${JSON.stringify(x.page.errors).slice(0, 500)}): ${e.message.split('\n')[0]}`);
+      });
+    }));
     await until(async () => { const seen = await host.page.evaluate(() => Number(document.querySelector('[data-viewers]')?.textContent)); return seen >= who.length; }, 15000);
   }
   /** Writes in the live's chat, and waits until everybody could have seen it. */

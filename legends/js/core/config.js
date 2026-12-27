@@ -56,7 +56,6 @@ export const COL = {
 
 export const APP = {
   name: 'LEGENDS',
-  maxSeats: 6,                 // host + 5 co-hosts
   battleSeconds: 180,
   battleCountdown: 5,
   dailyFlameValue: 10,
