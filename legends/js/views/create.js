@@ -112,7 +112,9 @@ function renderComposer(root, kind) {
       notifyMentions(id, mentions, caption.value);
       progress.style.width = '100%';
       // Only jump to the new post if the creator is still on this composer.
-      if (currentPath() === `/create/${kind}`) { toast('Posted to LEGENDS.', { type: 'success' }); navigate(`/post/${id}`, { replace: true }); }
+      // Words and pictures for everyone: on to the Global Feed, where the post is at the top.
+      const toGlobal = kind !== 'video' && visibility === 'public';
+      if (currentPath() === `/create/${kind}`) { toast(toGlobal ? 'Posted to the Global Feed.' : 'Posted to LEGENDS.', { type: 'success' }); navigate(toGlobal ? '/global' : `/post/${id}`, { replace: true }); }
       else toast('Your post is live.', { type: 'success', action: { label: 'View', onClick: () => navigate(`/post/${id}`) } });
     } catch (e) {
       console.error('[create]', e);
