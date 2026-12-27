@@ -98,6 +98,15 @@ const spy = () => {
   await H.go(p, '/create/video'); await open(); await p.click('[data-flip]'); await state('ready');
   ok(await p.evaluate(() => __t.asked.at(-1)) === 'environment' && await cams() === 1 && await p.evaluate(() => !document.querySelector('.vr-live').classList.contains('mirror')), 'the other camera: one camera on, not mirrored');
   await film(0); await p.click('[data-shoot]'); ok(await until(() => p.evaluate(() => /too short/.test(document.body.textContent))) && await state('ready'), 'under a second: told, and back to the camera');
+  // Stopped before the first frame: the recorder hands over nothing at all.
+  const kinds = () => p.evaluate(() => __t.kinds);
+  await p.evaluate(() => { const R = MediaRecorder; __t.kinds = []; __t.R = R; __t.empty = true; window.MediaRecorder = class extends R { constructor(s, o) { super(s, o); __t.kinds.push(o.mimeType); } set ondataavailable(f) { super.ondataavailable = e => { if (!__t.empty) f(e); }; } }; });
+  await until(() => p.evaluate(() => !document.querySelector('.toast')), 12000);
+  await film(0); await p.click('[data-shoot]');
+  ok(await until(() => p.evaluate(() => /too short/.test(document.querySelector('.toasts')?.textContent))) && await state('ready'), 'stopped before the first frame: also "too short"');
+  await p.evaluate(() => { __t.empty = false; }); await film(1300); await p.click('[data-shoot]');
+  const k = await kinds(); ok(await state('review') && k.length === 2 && k[0] === k[1], `and the next video is recorded the same way (${k})`);
+  await p.evaluate(() => { window.MediaRecorder = __t.R; }); await p.click('[data-again]'); await state('ready');
   await film(1500); await p.evaluate(() => { __t.skew += 60000; });
   ok(await state('review') && await p.textContent('[data-rec-time]') === '1:00', 'after 60 seconds it stops by itself and keeps the video');
   await p.click('[data-again]'); await state('ready'); await film(1500); await hide(true);

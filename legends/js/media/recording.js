@@ -23,7 +23,7 @@ async function withLength(blob, type) {
 }
 
 /**
- * Records a camera stream. onDone({ file, seconds }) comes once, after stop() or when the camera is taken
+ * Records a camera stream. onDone({ file, seconds }) (file null: stopped before the first frame) comes once, after stop() or when the camera is taken
  * away (a phone call); onFail(error) when nothing usable was recorded. cancel(): neither.
  * The file carries `recordedSec`, for browsers that can't tell its length (services/uploads.js probeVideo).
  */
@@ -40,8 +40,12 @@ export function recordStream(stream, { onDone, onFail }) {
   rec.onstop = async () => {
     if (over) return;
     to ||= performance.now();
-    if (!chunks.length) return fail(new Error('Nothing was recorded'));
-    const seconds = elapsed(), blob = await withLength(new Blob(chunks, { type }), type);
+    const seconds = elapsed();
+    if (!chunks.length) { // stopped before the first frame: too short, not a kind of file that doesn't work
+      if (seconds >= 1) return fail(new Error('Nothing was recorded'));
+      over = true; return onDone({ seconds, file: null });
+    }
+    const blob = await withLength(new Blob(chunks, { type }), type);
     if (over) return; // closed meanwhile
     over = true;
     onDone({ seconds, file: Object.assign(new File([blob], `recording.${type === 'video/mp4' ? 'mp4' : 'webm'}`, { type }), { recordedSec: seconds }) });
