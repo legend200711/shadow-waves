@@ -33,7 +33,7 @@ async function until(fn, ms = 8000, step = 250) { const t = Date.now(); while (D
   await H.go(A.page, '/create/text');
   await A.page.fill('#postCaption', 'First light in the shadows #legends');
   await A.page.click('[data-publish]');
-  await A.page.waitForFunction(() => location.hash.startsWith('#/post/'), null, { timeout: 15000 }).catch(() => {});
+  await A.page.waitForFunction(() => location.hash === '#/global', null, { timeout: 15000 }).catch(() => {});
   let posts = await until(async () => { const l = await H.adminList('videos'); return l.length >= 1 && l; });
   ok(posts && posts[0].mediaType === 'text' && posts[0].creatorId === aUid, 'text post created');
 
@@ -41,7 +41,7 @@ async function until(fn, ms = 8000, step = 250) { const t = Date.now(); while (D
   await A.page.setInputFiles('#mediaInput', path.join(FIX, 'photo.jpg'));
   await A.page.fill('#postCaption', 'Neon skyline #night');
   await A.page.click('[data-publish]');
-  await A.page.waitForFunction(() => location.hash.startsWith('#/post/'), null, { timeout: 20000 }).catch(() => {});
+  await A.page.waitForFunction(() => location.hash === '#/global', null, { timeout: 20000 }).catch(() => {});
   posts = await until(async () => { const l = await H.adminList('videos'); return l.find(p => p.mediaType === 'photo') && l; }, 20000);
   const photo = posts && posts.find(p => p.mediaType === 'photo');
   ok(photo && photo.photoUrls?.length === 1 && /9199|storage/.test(photo.photoUrls[0]), 'photo post uploaded to storage');

@@ -34,14 +34,14 @@ async function until(fn, ms = 10000) { const t = Date.now(); while (Date.now() -
   await H.go(a, '/create/text'); await a.fill('#postCaption', 'Hello everyone #first @bexvale <b>hi</b>'); await a.click('[data-publish]');
   const words = await find('Hello everyone #first @bexvale <b>hi</b>');
   ok(words?.mediaType === 'text' && words.visibility === 'public' && words.creatorId === aUid, 'words are posted for everyone');
-  await a.waitForSelector(`[data-card="${words.id}"]`); await H.go(a, '/global');
-  ok(!!(await until(async () => (await cards(a))[0] === words.id)), 'the post is at the top of the Global Feed');
+  ok(!!(await until(async () => await a.evaluate(() => location.hash === '#/global' && document.querySelector('.nav [data-nav="global"]').classList.contains('active')) && (await cards(a))[0] === words.id)), 'posting words leads to the Global Feed, with the post at the top');
   ok(await a.evaluate(() => !document.querySelector('.pc-words b')), 'typed HTML stays text');
   ok(!!(await until(async () => (await H.adminList(`notifications/${bUid}/items`)).some(n => n.type === 'mention' && n.postId === words.id))), 'a person named with @ is told');
   await H.go(a, '/create/photo'); await a.setInputFiles('#mediaInput', [PHOTO, PHOTO]); await a.waitForFunction(() => document.querySelectorAll('.thumbs img').length === 2);
   await a.fill('#postCaption', 'Two pictures'); await a.click('[data-publish]');
   const pics = await until(async () => (await posts()).find(p => p.caption === 'Two pictures'), 20000);
   ok(pics?.mediaType === 'photo' && pics.photoUrls.length === 2 && !!pics.thumbnailUrl, 'pictures are posted, with a small preview');
+  ok(!!(await until(async () => await a.evaluate(() => location.hash) === '#/global' && JSON.stringify(await cards(a)) === JSON.stringify([pics.id, words.id]))), 'posting pictures leads there too');
 
   // Somebody else reads it
   await H.go(b, '/global');
@@ -84,6 +84,7 @@ async function until(fn, ms = 10000) { const t = Date.now(); while (Date.now() -
   await a.fill('#postCaption', 'Only my Legends'); await a.click('[data-publish]');
   const priv = await find('Only my Legends');
   ok(priv?.visibility === 'followers', '"Legends only" is kept');
+  ok(!!(await until(() => a.evaluate(id => location.hash === `#/post/${id}` && !!document.querySelector(`[data-card="${id}"]`), priv.id))), '… and leads to the post itself, as it is not in the Global Feed');
   await H.go(b, '/search'); await H.go(b, '/global'); await until(async () => (await cards(b)).length >= 3);
   ok(!(await cards(b)).includes(priv.id), '… and others don\'t see it in the feed');
 
