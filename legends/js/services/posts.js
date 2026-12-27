@@ -1,6 +1,7 @@
 /**
  * posts.js — posts are stored in the existing `videos` collection so classic
  * Wave uploads appear in Legends.  mediaType: 'video' | 'photo' | 'text'.
+ * Home shows videos only; pictures and words are for the Global Feed (isGlobal).
  * kind: 'post' (default), 'replay' (a saved live) or 'clip' (cut from a replay) — see replays.js.
  */
 import { db } from '../core/firebase.js';
@@ -15,6 +16,8 @@ import { getDocsIndexed, desc } from '../core/index-fallback.js';
 import { requireFeature } from './platform.js';
 import { restrictionOf } from '../../shared/admin-roles.js';
 
+/** Pictures and words: they show in the Global Feed and never on Home. */
+export const isGlobal = p => p.mediaType !== 'video';
 export function normalizePost(id, d = {}) {
   const mediaType = d.mediaType || (d.videoUrl || d.r2Key || d.cloudflareVideoId ? 'video' : (d.photoUrls?.length ? 'photo' : 'text'));
   return {
@@ -71,7 +74,7 @@ const visible = p => READY.has(p.status) && !store.get().blocked.has(p.creatorId
 /**
  * Feed pages. mode: 'foryou' (newest public) | 'trending' (most viewed) | 'legends' (people I follow)
  */
-export async function feedPage(mode, cursor = null, topic = null) {
+export async function feedPage(mode, cursor = null, topic = null, { everything = !!topic } = {}) {
   const base = collection(db, COL.posts);
   const filters = [where('status', '==', 'published'), where('visibility', '==', 'public')];
   if (mode === 'legends') {
@@ -90,10 +93,34 @@ export async function feedPage(mode, cursor = null, topic = null) {
   if (fromCache && !docs.length) throw Object.assign(new Error('The feed needs a connection.'), { code: 'unavailable', offline: true });
   return {
     // Full live replays live in Live Feed → Replays and on Legend Files; clips show here like any video.
-    posts: docs.map(d => normalizePost(d.id, d.data())).filter(p => visible(p) && p.kind !== 'replay'),
+    // Home is videos only; Search asks for everything.
+    posts: docs.map(d => normalizePost(d.id, d.data())).filter(p => visible(p) && p.kind !== 'replay' && (everything || !isGlobal(p))),
     cursor: last,
     done: !fromCache && docs.length < APP.feedPageSize,
   };
+}
+
+/**
+ * Global Feed, newest first. Read in the same order as Home (an index the database already has) and
+ * sorted out here, so it needs no index of its own: at most 5 reads of 20 posts for one page.
+ */
+export async function globalPage(cursor = null) {
+  const size = 20, posts = [];
+  const filters = [where('status', '==', 'published'), where('visibility', '==', 'public')];
+  for (let i = 0; i < 5; i++) {
+    const page = cursor ? [startAfter(cursor), limit(size)] : [limit(size)];
+    const { docs, last, fromCache } = await getDocsIndexed('Global Feed',
+      query(collection(db, COL.posts), ...filters, orderBy('createdAt', 'desc'), ...page), query(collection(db, COL.posts), ...filters, ...page), desc('createdAt'));
+    if (fromCache && !docs.length) {
+      if (posts.length) break;
+      throw Object.assign(new Error('The feed needs a connection.'), { code: 'unavailable', offline: true });
+    }
+    posts.push(...docs.map(d => normalizePost(d.id, d.data())).filter(p => isGlobal(p) && visible(p)));
+    cursor = last || cursor;
+    if (!fromCache && docs.length < size) return { posts, cursor, done: true };
+    if (posts.length >= 8) break;
+  }
+  return { posts, cursor, done: false };
 }
 
 export async function getPost(id) {

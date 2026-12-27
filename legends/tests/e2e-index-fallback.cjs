@@ -114,6 +114,7 @@ if (require.main === module) (async () => {
   await adminSet('battles/b2', { a: C, b: A, participants: [C, A], status: 'ended', startsAt: now - 900e3, endsAt: now - 600e3, scoreA: 3, scoreB: 3, winner: 'draw' });
   await adminSet('battles/b3', { a: A, b: B, participants: [A, B], status: 'active', startsAt: now - 60e3, endsAt: now + 240e3, scoreA: 0, scoreB: 0 });
   const post = (id, d) => adminSet(`videos/${id}`, { creatorId: B, mediaType: 'text', caption: id, status: 'published', visibility: 'public', views: 0, likes: 0, ...d });
+  for (const [id, ago] of [['home_old', 2], ['home_new', 1]]) await post(id, { mediaType: 'video', videoUrl: '/legends/tests/fixtures/clip.webm', createdAt: new Date(Date.now() - ago * 60000) });
   await post('music_old', { topic: 'music', createdAt: ago(300) });
   await post('music_new', { topic: 'music', createdAt: ago(20) });
   await post('music_private', { topic: 'music', createdAt: ago(10), visibility: 'followers' });
@@ -150,7 +151,7 @@ if (require.main === module) (async () => {
     out.tag = (await posts.searchPosts('#legendary')).map(p => p.id);
     out.stats = await flames.creatorFlameStats(A);
     out.live = (await once(cb => live.watchLiveRooms(cb))).map(x => x.hostId);
-    out.feed = (await posts.feedPage('foryou')).posts.length;
+    out.feed = (await posts.feedPage('foryou')).posts.map(p => p.id); out.global = (await posts.globalPage()).posts.length;
     return out;
   }, { A, B, C });
   ok(JSON.stringify(r.convs) === JSON.stringify([C, B]), 'conversations: both, newest first, none of other people\'s');
@@ -163,7 +164,7 @@ if (require.main === module) (async () => {
   ok(JSON.stringify(r.tag) === JSON.stringify(['tag_high', 'tag_low']), `#tag search: most viewed first (${r.tag})`);
   ok(r.stats.week === 3 && r.stats.all === 4 && r.stats.today === 1, `weekly flames counted without the index (week ${r.stats.week}, all ${r.stats.all})`);
   ok(JSON.stringify(r.live) === JSON.stringify([C, B]), 'live feed: most viewers first');
-  ok(r.feed >= 4, 'the main feed (its index predates LEGENDS) is unaffected');
+  ok(JSON.stringify(r.feed) === JSON.stringify(['home_new', 'home_old']) && r.global >= 4, `Home and the Global Feed (their index predates LEGENDS) are unaffected (${r.feed}; ${r.global})`);
 
   /* ── Which queries were refused ── */
   const refused = [...new Set(await page.evaluate(() => globalThis.__indexRefusals))].sort();

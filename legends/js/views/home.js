@@ -1,4 +1,4 @@
-/** HOME — the everyday vertical video feed. */
+/** HOME — the everyday vertical video feed (videos only; pictures and words: global-feed.js). */
 import { h, raw, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { createReel } from '../ui/reel.js';
@@ -107,8 +107,8 @@ export async function render(root, { query }) {
         mount(list, ...(sugg.length ? sugg.map(u => userRow(u)) : [h('p.muted.small', 'No suggestions yet — invite your friends to LEGENDS.')]));
       } catch (e) { mount(list, h('p.muted.small', errMsg(e))); }
     } else {
-      box.append(empty({ icon: 'video', title: 'No posts yet', text: 'Be the first Legend to share a video or photo.',
-        action: h('button.btn.btn-primary', { onclick: () => navigate('/create') }, raw(icon('create', 18)), 'Create a post') }));
+      box.append(empty({ icon: 'video', title: 'No posts yet', text: 'Be the first Legend to share a video.',
+        action: h('button.btn.btn-primary', { onclick: () => navigate('/create/video') }, raw(icon('create', 18)), 'Share a video') }));
     }
   }
 

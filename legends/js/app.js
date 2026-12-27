@@ -34,6 +34,7 @@ route('/auth', v('auth'), { public: true, bare: true });
 route('/auth/:mode', v('auth'), { public: true, bare: true });
 route('/onboarding', v('onboarding'), { bare: true, onboarding: true });
 route('/home', v('home'), { nav: 'home', immersive: true });
+route('/global', v('global-feed'), { nav: 'global' });
 route('/create', v('create'), { nav: 'create' });
 route('/create/:kind', v('create'), { nav: 'create' });
 route('/go-live', v('go-live'), { nav: 'create', bare: true });
@@ -65,6 +66,7 @@ route('/maintenance', v('maintenance'), { bare: true, maintenance: true });
 /* ── Shell ── */
 const NAV = [
   { id: 'home', label: 'Home', icon: 'home', path: '/home' },
+  { id: 'global', label: 'Global', icon: 'globe', path: '/global' },
   { id: 'create', label: 'Create', icon: 'create', path: '/create' },
   { id: 'legend', label: 'Legend', icon: 'legend', path: '/legend' },
   { id: 'live', label: 'Live Feed', icon: 'live', path: '/live-feed' },
@@ -121,7 +123,7 @@ document.addEventListener('legends:route', e => {
   paintAnnouncements();
   app.dataset.immersive = opts.immersive ? '1' : '0';
   const active = r.startsWith('/live') || ['/replay/:id', '/clip/:id', '/moments'].includes(r) ? 'live' : r.startsWith('/legend') || ['/edit-profile', '/settings', '/delete-account', '/insights', '/replays'].includes(r) ? 'legend'
-    : r.startsWith('/create') || r === '/go-live' ? 'create' : ['/home', '/post/:id', '/search'].includes(r) ? 'home' : null;
+    : r.startsWith('/create') || r === '/go-live' ? 'create' : ['/home', '/post/:id', '/search'].includes(r) ? 'home' : r === '/global' ? 'global' : null;
   nav.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.nav === active));
   topbar.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('on', r.startsWith('/' + b.dataset.nav)));
 });
