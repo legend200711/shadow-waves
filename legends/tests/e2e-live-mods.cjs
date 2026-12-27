@@ -312,6 +312,8 @@ const { kit, H, wait, until } = require('./live-mods-kit.cjs');
   ok(await K.told(mia, 'Hana Host: thank you, keep an eye on him') && !(await K.toasts(leo)).some(t => t.includes('keep an eye')), 'the host answers her; Leo doesn\'t get that');
   ok(await direct(leo, `await fb.getDocs(fb.query(fb.collection(db, 'liveTeams', args.h, 'mods', args.m, 'chat'), fb.limit(5)))`, { h: host.uid, m: mia.uid }) === 'permission-denied', 'and can\'t read it in the database');
   await K.closeSheets(host);
+  // The host's own confirmation from the step before ("… can come back") has had its 3.5 seconds: only the moderators' messages count here.
+  await until(() => host.page.evaluate(() => !document.querySelector('.toast')), 8000);
   for (const t of ['first thing', 'second thing', 'third thing']) await server(mia, host, 'say', { to: host.uid, text: t });
   await K.told(host, 'third thing'); await wait(200);
   const onTop = await host.page.evaluate(() => [...document.querySelectorAll('.toast')].map(t => t.textContent));
