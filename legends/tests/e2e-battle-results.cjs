@@ -38,8 +38,8 @@ const cardProblems = async () => {
   const over = (a, b) => a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
   /** A tap there, at its middle and near its corners, reaches it. */
   const reached = (e, where = [[.5, .5], [.12, .2], [.88, .2], [.12, .8], [.88, .8]]) => { const r = R(e); return where.every(([x, y]) => e.contains(document.elementFromPoint(r.left + r.width * x, r.top + r.height * y))); };
-  // The live's own buttons
-  const buttons = [...document.querySelectorAll('.room-top button, .room-tools button, .room-bar button, .room-bar input')].filter(shown);
+  // The live's own buttons (.key-only shows only for a keyboard: likes come from tapping the screen)
+  const buttons = [...document.querySelectorAll('.room-top button, .room-tools button, .room-bar button, .room-bar input')].filter(e => shown(e) && !e.classList.contains('key-only'));
   for (const b of buttons) { if (over(c, R(b))) out.push(`covers ${name(b)}`); else if (!reached(b, [[.5, .5]])) out.push(`${name(b)} can't be tapped`); }
   if (buttons.length < 5) out.push(`only ${buttons.length} buttons on the screen`);
   // The card itself

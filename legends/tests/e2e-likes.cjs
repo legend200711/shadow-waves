@@ -107,5 +107,21 @@ const { kit, H, wait, until, OUT } = require('./live-mods-kit.cjs');
   for (let i = 0; i < 3; i++) { await vic.page.mouse.click(box.x, box.y); await wait(80); }
   ok(await until(async () => (await pts()) === p0 + 3, 4000), `three taps on a camera are three for that person (${await pts()})`);
   await wait(2500); ok((await flames()) === f0, 'they count in the battle, not twice');
+
+  // A tap while the boxes are being made again, before they have a size.
+  await vic.page.waitForTimeout(500);
+  const p1 = await pts(), f1 = await flames(), at = { x: box.x, y: box.y };
+  const target = await vic.page.evaluate(({ x, y }) => {
+    const stage = document.querySelector('.stage'), tiles = [...stage.querySelectorAll('.tile-live')], was = tiles.map(t => t.style.cssText);
+    tiles.forEach(t => { t.style.transition = 'none'; t.style.width = t.style.height = '0px'; });
+    const el = document.elementFromPoint(x, y);
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y }));
+    tiles.forEach((t, i) => { t.style.cssText = was[i]; });
+    return el.className;
+  }, at);
+  ok(/^stage/.test(target) && await until(async () => (await pts()) === p1 + 1, 4000), `a tap before the boxes have a size is for the person there (${await pts() - p1})`);
+  const gap = await vic.page.evaluate(() => { const S = document.querySelector('.stage').getBoundingClientRect(), b = [...document.querySelectorAll('.stage .tile-live')].map(t => t.getBoundingClientRect()); for (let y = S.bottom - 4; y > S.top; y -= 6) { const x = S.left + 50; if (!b.some(r => x >= r.left && x < r.right && y >= r.top - 2 && y < r.bottom + 2) && document.elementFromPoint(x, y)?.classList.contains('stage')) return { x, y }; } return null; });
+  if (gap) { await vic.page.mouse.click(gap.x, gap.y); ok(!!(await until(async () => (await flames()) === f1 + 1, 6000)), 'a tap beside the cameras is still a like for the live'); }
+  else ok(true, 'no free space beside the cameras on this screen');
   await K.finish('Likes and the comment box');
 })().catch(e => { console.error('CRASH', e); process.exit(1); });
