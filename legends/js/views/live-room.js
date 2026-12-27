@@ -503,7 +503,7 @@ export async function render(root, { params }) {
 
   /* Lays the cameras out in the area nothing covers (stage-layout.js), then puts the chat and the
      buttons around them: below the stage on an upright screen, beside it on a wide one. */
-  let lastLayout = null, layoutRaf = 0;
+  let lastLayout = null, layoutRaf = 0, places = []; // places: where each camera was put last, on the stage
   const framingNow = () => ({ ...(room?.framing || {}), ...framingLocal });
   function relayout() {
     cancelAnimationFrame(layoutRaf);
@@ -512,6 +512,7 @@ export async function render(root, { params }) {
       const R = wrap.getBoundingClientRect();
       // The score bars sit just below the header, wherever it ends (its badges and the phone's safe area set its height).
       wrap.style.setProperty('--head-b', `${Math.round(topBar.getBoundingClientRect().bottom - R.top)}px`);
+      places = [];
       const fit = !!lastLayout && stageEl.classList.contains('fit') && R.width > 0 && R.height > 0;
       const wide = R.width > R.height * 1.1;
       // A live with one camera keeps its full-screen picture and its button column.
@@ -543,6 +544,7 @@ export async function render(root, { params }) {
         bench: lastLayout.bench, team: lastLayout.team, duel: lastLayout.duel, layout: lastLayout.layout, framing: framingNow(), vs: lastLayout.vs,
         reserve: { top: [topBar, sbHud, duelHud], bottom: [bar, !wide && toolsOn ? tools : null, trayOn ? layoutTray : null, dockOn ? lobbyDock : null], right: [tools], chat: true },
       });
+      places = [...lastLayout.tiles, ...lastLayout.bench].map(t => ({ uid: t.dataset.seat, x: parseFloat(t.style.left), y: parseFloat(t.style.top), w: parseFloat(t.style.width), h: parseFloat(t.style.height) }));
       if (!L) return mod.place();
       // The picker's drawings are made for this screen's real free area (while there is one: on a small
       // phone lying down the open picker and a long score bar can take all of it).
@@ -687,12 +689,21 @@ export async function render(root, { params }) {
     const f = h('div.flame-float.flame-tap', { style: { '--dx': `${Math.random() * 50 - 25}px`, left: `${x - 17}px`, top: `${y - 17}px`, right: 'auto', bottom: 'auto' } }, raw(icon('flame', 34)));
     wrap.appendChild(f); setTimeout(() => f.remove(), 2000);
   }
+  /* The boxes are made again whenever something about them changes, a few times as a battle starts, and have no
+     size until the next frame. A tap in that moment reaches only the stage: it is for whoever's camera was there. */
+  function cameraAt(e) {
+    const hit = e.target.closest('.tile-live');
+    if (hit || !e.target.closest('.stage')) return hit;
+    const S = stageEl.getBoundingClientRect(), x = e.clientX - S.left, y = e.clientY - S.top;
+    const at = places.findLast(p => x >= p.x && x < p.x + p.w && y >= p.y && y < p.y + p.h);
+    return at ? [...stageEl.querySelectorAll('.tile-live')].find(t => t.dataset.seat === at.uid) : null;
+  }
   let wasTyping = false; // the browser takes the focus away between the touch and the click
   wrap.addEventListener('pointerdown', () => { wasTyping = document.activeElement === chatInput; }, true);
   wrap.addEventListener('click', e => {
     if (!room || ended || out || !e.target.closest('.stage, .room-chat') || e.target.closest('button, a, input, [role="button"], .chat-line b')) return;
     if (wasTyping) { wasTyping = false; return chatInput.blur(); } // this tap only puts the keyboard away
-    const theirs = e.target.closest('.tile-live')?.querySelector('[data-stage-flame], [data-battle-flame]');
+    const theirs = cameraAt(e)?.querySelector('[data-stage-flame], [data-battle-flame]');
     if (theirs) return theirs.click();
     if (isHost) return;
     const r = wrap.getBoundingClientRect();
