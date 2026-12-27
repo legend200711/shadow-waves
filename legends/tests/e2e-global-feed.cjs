@@ -1,5 +1,5 @@
 /**
- * e2e-global-feed.cjs — the Global Feed: posting words and pictures from its box, what shows there and what
+ * e2e-global-feed.cjs — the Global Feed: words and pictures made with Create, what shows there and what
  * shows on Home, flames, comments, fold, menu, followers-only posts, blocks, paging, phone sizes.
  */
 const H = require('./harness.cjs');
@@ -27,22 +27,21 @@ async function until(fn, ms = 10000) { const t = Date.now(); while (Date.now() -
   await seed('vid2', { mediaType: 'video', videoUrl: '/legends/tests/fixtures/clip.webm' }, 6);
 
   // Posting
-  await a.click('.nav [data-nav="global"]'); await a.waitForSelector('#globalText');
+  await a.click('.nav [data-nav="global"]'); await a.waitForSelector('.gf');
   ok(await a.evaluate(() => location.hash === '#/global' && document.querySelector('.nav [data-nav="global"]').classList.contains('active')), 'Global is in the menu, and lit when open');
   ok(!!(await until(() => a.evaluate(() => /Nothing here yet/.test(document.querySelector('.gf').textContent)))), 'with only videos in LEGENDS, it is empty and says so');
-  ok(await a.isDisabled('[data-gf-post]'), 'nothing written: Post is off');
-  await a.fill('#globalText', 'Hello everyone #first @bexvale <b>hi</b>'); await a.click('[data-gf-post]');
+  ok(!(await a.$('.gf textarea, .gf input')), 'it is for reading: no box to write in');
+  await H.go(a, '/create/text'); await a.fill('#postCaption', 'Hello everyone #first @bexvale <b>hi</b>'); await a.click('[data-publish]');
   const words = await find('Hello everyone #first @bexvale <b>hi</b>');
   ok(words?.mediaType === 'text' && words.visibility === 'public' && words.creatorId === aUid, 'words are posted for everyone');
-  ok(!!(await until(async () => (await cards(a))[0] === words.id)), 'the post is at the top at once');
-  ok(await a.evaluate(() => document.querySelector('#globalText').value === '' && !document.querySelector('.pc-words b')), 'the box is empty again; typed HTML stays text');
+  await a.waitForSelector(`[data-card="${words.id}"]`); await H.go(a, '/global');
+  ok(!!(await until(async () => (await cards(a))[0] === words.id)), 'the post is at the top of the Global Feed');
+  ok(await a.evaluate(() => !document.querySelector('.pc-words b')), 'typed HTML stays text');
   ok(!!(await until(async () => (await H.adminList(`notifications/${bUid}/items`)).some(n => n.type === 'mention' && n.postId === words.id))), 'a person named with @ is told');
-  await a.setInputFiles('#globalPhotos', [PHOTO, PHOTO]); await a.waitForFunction(() => document.querySelectorAll('.gf-composer .th').length === 2);
-  await a.fill('#globalText', 'Two pictures'); await a.click('[data-gf-post]');
+  await H.go(a, '/create/photo'); await a.setInputFiles('#mediaInput', [PHOTO, PHOTO]); await a.waitForFunction(() => document.querySelectorAll('.thumbs img').length === 2);
+  await a.fill('#postCaption', 'Two pictures'); await a.click('[data-publish]');
   const pics = await until(async () => (await posts()).find(p => p.caption === 'Two pictures'), 20000);
   ok(pics?.mediaType === 'photo' && pics.photoUrls.length === 2 && !!pics.thumbnailUrl, 'pictures are posted, with a small preview');
-  await a.fill('#globalText', 'a draft'); await H.go(a, '/search'); await H.go(a, '/global'); await a.waitForSelector('#globalText');
-  ok(await a.inputValue('#globalText') === 'a draft', 'what was typed is still there after leaving the page'); await a.fill('#globalText', '');
 
   // Somebody else reads it
   await H.go(b, '/global');
@@ -81,8 +80,8 @@ async function until(fn, ms = 10000) { const t = Date.now(); while (Date.now() -
   await H.go(b, '/global'); ok(!!(await until(async () => { const c = await cards(b); return c.includes(homePic.id) && c.includes('oldpic'); })), 'the pictures are in the Global Feed, also one from before it existed');
 
   // Followers only
-  await H.go(a, '/global'); await a.waitForSelector('#globalText'); await a.click('[data-gf-who]');
-  await a.fill('#globalText', 'Only my Legends'); await a.click('[data-gf-post]');
+  await H.go(a, '/create/text'); await a.click('.seg >> text=Legends only');
+  await a.fill('#postCaption', 'Only my Legends'); await a.click('[data-publish]');
   const priv = await find('Only my Legends');
   ok(priv?.visibility === 'followers', '"Legends only" is kept');
   await H.go(b, '/search'); await H.go(b, '/global'); await until(async () => (await cards(b)).length >= 3);
@@ -113,7 +112,7 @@ async function until(fn, ms = 10000) { const t = Date.now(); while (Date.now() -
     const bad = await a.evaluate(() => {
       const out = []; if (document.documentElement.scrollWidth > innerWidth) out.push('page wider than the screen');
       for (const s of document.querySelectorAll('.nav-btn span')) { const r = s.getBoundingClientRect(), p = s.parentElement.getBoundingClientRect(); if (r.left < p.left - 1 || r.right > p.right + 1) out.push(s.textContent); }
-      for (const e of document.querySelectorAll('.gf-composer, .post-card')) if (e.getBoundingClientRect().right > innerWidth) out.push(e.className);
+      for (const e of document.querySelectorAll('.post-card')) if (e.getBoundingClientRect().right > innerWidth) out.push(e.className);
       return out;
     });
     ok(!bad.length, `${w} px wide: everything fits${bad.length ? `: ${bad}` : ''}`);

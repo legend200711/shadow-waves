@@ -84,7 +84,7 @@ when it relies on something newly added to an existing module, as `services/dail
 
 Primary navigation (5 buttons): **HOME · GLOBAL · CREATE · LEGEND · LIVE FEED**.
 
-HOME is videos only, full screen. GLOBAL (`#/global`, `views/global-feed.js`, `ui/post-card.js`) is a scrolling page of pictures and words, with a "What's on your mind?" box. Its posts are `videos/{id}` like the others; what isn't a video (`isGlobal()` in `services/posts.js`) shows there and on Legend Files, never on Home, wherever it was posted from. No rules or index of its own: `globalPage()` reads the newest public posts and leaves the videos out.
+HOME is videos only, full screen. GLOBAL (`#/global`, `views/global-feed.js`, `ui/post-card.js`) is a scrolling page of pictures and words, made with Create (Photos, Shadow Note). Its posts are `videos/{id}` like the others; what isn't a video (`isGlobal()` in `services/posts.js`) shows there and on Legend Files, never on Home, wherever it was posted from. No rules or index of its own: `globalPage()` reads the newest public posts and leaves the videos out.
 Search, Messages and Notifications sit in the top bar.
 
 **Logo and install icons.** They all come from one picture, `legends/brand/legends-logo-source.png`:
