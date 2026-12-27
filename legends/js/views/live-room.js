@@ -122,13 +122,24 @@ export async function render(root, { params }) {
   let seenGift = new Set(), seenDf = new Set(), firstChat = true, lastMsgs = [], chatSince = null;
   // The chat collection is per host and outlives a broadcast: only show this live's lines.
   const ms = t => (t && typeof t.toMillis === 'function' ? t.toMillis() : null);
-  function paintChat() {
+  let lines = new Map(); // message id → its line on the screen
+  /** fresh: names and badges may look different now, so every line is made again. */
+  function paintChat(fresh = true) {
     const since = chatSince;
     const msgs = since == null ? lastMsgs : lastMsgs.filter(m => ms(m.createdAt) == null || ms(m.createdAt) >= since - 5000);
-    mount(chatEl, ...msgs.slice(-60).map(chatLine));
+    // Lines that are there already stay as they are: a new message adds one, it doesn't redraw sixty.
+    const keep = new Map();
+    let at = chatEl.firstChild;
+    for (const m of msgs.slice(-60)) {
+      const line = (!fresh && lines.get(m.id)) || chatLine(m); keep.set(m.id, line);
+      if (line === at) at = at.nextSibling; else chatEl.insertBefore(line, at);
+    }
+    while (at) { const next = at.nextSibling; at.remove(); at = next; }
+    lines = keep;
     chatEl.scrollTop = chatEl.scrollHeight;
   }
   /* ── Room doc ── */
+  let roomState = '', roomDrawn = 0;
   const stopRoom = L.watchRoom(hostUid, r => {
     const prev = room; room = r;
     if (out) return stillOut(r);
@@ -146,6 +157,11 @@ export async function render(root, { params }) {
     mount(viewersChip, raw(icon('eye', 12)), fmtNum(r.viewers));
     mount(giftsChip, raw(icon('gift', 12)), fmtNum(r.giftCount || 0));
     giftsChip.classList.toggle('hidden', !giftingOpen() && !r.giftCount); // nothing to count while gifting is closed
+    // Only a counter moved (every flame from everybody does that): nothing else on the screen changes, so the
+    // cameras, buttons and menus aren't built again. Once in a while they are, whatever changed.
+    const { flames, viewers, giftCount, heartbeatAt, updatedAt, ...rest } = r, state = JSON.stringify(rest);
+    if (prev && state === roomState && Date.now() - roomDrawn < 30000) return recorder?.sync(r);
+    roomState = state; roomDrawn = Date.now();
     const nextRole = isHost ? 'host' : r.seats[me] ? 'guest' : 'viewer';
     if (nextRole !== role) switchRole(nextRole, role);
     if (isHost && !toldT) toldT = setTimeout(tellMyLegends, 5000);
@@ -213,7 +229,7 @@ export async function render(root, { params }) {
 
   /* ── Chat ── */
   cleanups.push(L.watchChat(hostUid, msgs => {
-    lastMsgs = msgs; paintChat(); mod.chat(msgs);
+    lastMsgs = msgs; paintChat(false); mod.chat(msgs);
     msgs.filter(m => m.type === 'gift').forEach(m => {
       if (seenGift.has(m.id)) return; seenGift.add(m.id);
       if (!firstChat && m.userId !== me) playGiftFx(m.giftId, m.name, { username: m.username, test: !!m.test });

@@ -21,9 +21,15 @@
  *             lower quality, decorative animations stop.
  * Automatic unless the Legend picks one; the choice is kept on this device only.
  *
- * The page carries the result for CSS: <html data-perf="balanced" data-net="good" data-motion="full">.
+ * Older phones: `light` is on by itself on a phone with little memory, or one that couldn't keep up with a live
+ * in the last days (services/media.js watchStrain; browsers that say nothing about the phone, like Safari, are
+ * found that way). It sends and asks for lighter live video, and nothing decorative moves or blurs. Choosing
+ * High performance turns it off.
+ *
+ * The page carries the result for CSS: <html data-perf="balanced" data-net="good" data-motion="full"
+ * data-light="0">.
  */
-const KEY = 'legends.perfMode';
+const KEY = 'legends.perfMode', BUSY_KEY = 'legends.busyPhone', BUSY_DAYS = 3;
 export const CHOICES = ['auto', 'high', 'balanced', 'saver'];
 export const MODE_LABELS = { auto: 'Automatic', high: 'High performance', balanced: 'Balanced', saver: 'Data saver' };
 export const QUALITY_LABELS = { excellent: 'Excellent', good: 'Good', weak: 'Weak', offline: 'Offline', unknown: 'Not reported' };
@@ -54,7 +60,7 @@ export function readDevice() {
   const form = MQ.fine?.matches && !MQ.coarse?.matches ? 'computer' : touch && short < 600 ? 'phone' : touch ? 'tablet' : 'computer';
   // Low-end only on the browser's own memory figure: core counts alone aren't trusted (some
   // browsers report a fixed or rounded number).
-  const lowEnd = memory != null && (memory <= 2 || (memory <= 4 && cores != null && cores <= 2));
+  const lowEnd = memory != null && (memory <= 2 || (memory <= 4 && cores != null && cores <= 4));
   const capable = !lowEnd && (memory == null || memory >= 4) && (cores == null || cores >= 4);
   return {
     cores, memory, touch, form, lowEnd, capable,
@@ -63,6 +69,9 @@ export function readDevice() {
     reducedMotion: !!MQ.motion?.matches, reducedData: !!MQ.data?.matches,
   };
 }
+
+/** This phone fell behind in a live within the last days. */
+const wasBusy = () => { try { const t = Number(localStorage.getItem(BUSY_KEY)); return t > 0 && Math.abs(Date.now() - t) < BUSY_DAYS * 864e5; } catch { return false; } };
 
 export function readNetwork() {
   const c = conn();
@@ -103,16 +112,17 @@ function compute() {
   // Offline says nothing about how fast the connection will be: keep the mode it had.
   const auto = quality === 'offline' && state ? state.auto : autoMode(device, net, quality);
   const mode = choice === 'auto' ? auto : choice;
-  const motion = mode === 'saver' || device.reducedMotion || device.lowEnd ? 'low' : 'full';
-  return { choice, auto, mode, label: MODE_LABELS[mode], quality, motion, device, net, policy: POLICY[mode] };
+  const light = choice !== 'high' && (device.lowEnd || wasBusy());
+  const motion = mode === 'saver' || device.reducedMotion || light ? 'low' : 'full';
+  return { choice, auto, mode, light, label: MODE_LABELS[mode], quality, motion, device, net, policy: POLICY[mode] };
 }
 
 function apply(next) {
   const prev = state;
   state = next;
   const el = document.documentElement;
-  if (el) { el.dataset.perf = next.mode; el.dataset.net = next.quality; el.dataset.motion = next.motion; }
-  if (prev && prev.mode === next.mode && prev.quality === next.quality && prev.motion === next.motion && prev.choice === next.choice) return;
+  if (el) { el.dataset.perf = next.mode; el.dataset.net = next.quality; el.dataset.motion = next.motion; el.dataset.light = next.light ? '1' : '0'; }
+  if (prev && prev.mode === next.mode && prev.quality === next.quality && prev.motion === next.motion && prev.light === next.light && prev.choice === next.choice) return;
   subs.forEach(fn => { try { fn(next, prev); } catch (e) { console.error('[adaptive]', e); } });
 }
 
@@ -124,7 +134,7 @@ function refresh({ now = false } = {}) {
   clearTimeout(pendingTimer); pendingTimer = null;
   if (!modeChange || now) return apply(next);
   // The connection quality shows right away; the mode (and what follows from it) once the change has lasted.
-  const motion = state.mode === 'saver' || next.device.reducedMotion || next.device.lowEnd ? 'low' : 'full';
+  const motion = state.mode === 'saver' || next.device.reducedMotion || next.light ? 'low' : 'full';
   apply({ ...next, mode: state.mode, label: state.label, policy: state.policy, motion });
   pendingTimer = setTimeout(() => apply(compute()), 5000);
 }
@@ -141,6 +151,13 @@ export const adaptive = {
   refresh,
 };
 export const policy = () => adaptive.get().policy;
+/** An older or busy phone: less to do (see the top). */
+export const isLight = () => adaptive.get().light;
+/** This phone couldn't keep up with a live: light for the next days. */
+export function phoneIsBusy() {
+  try { localStorage.setItem(BUSY_KEY, String(Date.now())); } catch { /* this live only */ }
+  adaptive.refresh({ now: true });
+}
 export const isSaver = () => adaptive.get().mode === 'saver';
 
 /* Start once, at import. */
@@ -155,7 +172,7 @@ export function startAdaptive() {
   addEventListener('offline', () => refresh({ now: true }));
   for (const m of [MQ.motion, MQ.data]) m?.addEventListener?.('change', () => refresh({ now: true }));
   // Another tab changed the mode.
-  addEventListener('storage', e => { if (e.key === KEY) refresh({ now: true }); });
+  addEventListener('storage', e => { if (e.key === KEY || e.key === BUSY_KEY) refresh({ now: true }); });
   return state;
 }
 startAdaptive();

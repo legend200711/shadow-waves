@@ -103,8 +103,7 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .topbar {
   position: sticky; top: 0; z-index: 40; height: calc(var(--top-h) + var(--safe-t)); padding: var(--safe-t) 12px 0 16px;
   display: flex; align-items: center; gap: 8px;
-  background: linear-gradient(180deg, rgba(2, 4, 10, .92), rgba(2, 4, 10, .55));
-  backdrop-filter: blur(16px) saturate(1.3); -webkit-backdrop-filter: blur(16px) saturate(1.3);
+  background: linear-gradient(180deg, rgba(2, 4, 10, .97), rgba(2, 4, 10, .9)); /* (no blur: it is over moving video or a scrolling page all day) */
   border-bottom: 1px solid var(--line);
 }
 .topbar .spacer { flex: 1; }
@@ -121,7 +120,7 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
   position: fixed; z-index: 50; left: 0; right: 0; bottom: 0;
   height: calc(var(--nav-h) + var(--safe-b)); padding-bottom: var(--safe-b);
   display: grid; grid-template-columns: repeat(5, 1fr);
-  background: rgba(3, 7, 16, .86); backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  background: rgba(3, 7, 16, .95);
   border-top: 1px solid var(--line);
 }
 .nav-btn {
@@ -254,7 +253,7 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .av img { width: 100%; height: 100%; object-fit: cover; }
 .av-ring { padding: 2px; background: linear-gradient(135deg, var(--cyan), var(--blue) 60%, var(--violet)); clip-path: var(--hex); display: inline-grid; flex-shrink: 0; }
 .av-ring.live { background: linear-gradient(135deg, #ff7a9b, var(--live)); animation: ringPulse 1.6s infinite; }
-@keyframes ringPulse { 50% { filter: drop-shadow(0 0 8px rgba(255, 59, 107, .8)); } }
+@keyframes ringPulse { 50% { opacity: .72; } }
 .av-xs { --s: 24px; } .av-sm { --s: 32px; } .av-md { --s: 48px; } .av-lg { --s: 72px; } .av-xl { --s: 104px; }
 
 /* ── Lists ── */
@@ -320,7 +319,7 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 
 /* ════════ HOME FEED (vertical reels) ════════ */
 .feed-wrap { position: relative; }
-.feed-tabs { position: fixed; z-index: 45; top: calc(var(--safe-t) + 8px); left: 50%; transform: translateX(-50%); display: flex; gap: 4px; padding: 4px; border-radius: 99px; background: rgba(0, 0, 0, .35); backdrop-filter: blur(10px); border: 1px solid rgba(255, 255, 255, .08); }
+.feed-tabs { position: fixed; z-index: 45; top: calc(var(--safe-t) + 8px); left: 50%; transform: translateX(-50%); display: flex; gap: 4px; padding: 4px; border-radius: 99px; background: rgba(4, 8, 16, .58); border: 1px solid rgba(255, 255, 255, .08); }
 .feed-tabs button { border: 0; background: none; color: rgba(255, 255, 255, .65); font-weight: 800; font-size: 13px; padding: 7px 14px; border-radius: 99px; cursor: pointer; letter-spacing: .03em; }
 .feed-tabs button.active { color: #fff; background: rgba(46, 125, 255, .35); box-shadow: inset 0 0 0 1px rgba(127, 227, 255, .4); }
 @media (min-width: 960px) { .feed-tabs { left: calc(50% + 46px); } }
@@ -365,7 +364,7 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .reel-meta { margin-top: 6px; font-size: 12px; color: rgba(255,255,255,.7); display: flex; gap: 10px; align-items: center; }
 .reel-rail { position: absolute; right: 8px; bottom: 22px; z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .rail-btn { border: 0; background: none; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 3px; color: #fff; font-size: 12px; font-weight: 800; text-shadow: 0 1px 4px rgba(0,0,0,.7); padding: 0; }
-.rail-btn .rail-ico { width: 46px; height: 46px; display: grid; place-items: center; clip-path: var(--hex); background: rgba(10, 20, 40, .55); backdrop-filter: blur(8px); transition: transform .15s var(--ease), background .2s; }
+.rail-btn .rail-ico { width: 46px; height: 46px; display: grid; place-items: center; clip-path: var(--hex); background: rgba(10, 20, 40, .7); transition: transform .15s var(--ease), background .2s; }
 .rail-btn:hover .rail-ico { background: rgba(46, 125, 255, .4); }
 .rail-btn:active .rail-ico { transform: scale(.9); }
 .rail-av { position: relative; margin-bottom: 6px; cursor: pointer; }
@@ -1622,6 +1621,9 @@ body[data-bare="1"] .net-pill { top: calc(var(--safe-t) + 60px); } /* below the 
 .room .w-crown { animation-iteration-count: 4; }
 
 /* ════════ PERFORMANCE MODES (core/adaptive.js) ════════ */
+/* An older or busy phone (core/adaptive.js light): nothing is blurred anywhere. */
+html[data-light="1"] * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+html[data-light="1"] .pill-live::before, html[data-light="1"] .q-dot, html[data-light="1"] .df-btn-dot { animation: none; }
 /* Data saver, low-end devices and reduced motion (html[data-motion="low"]): decorative loops stop.
    Spinners, LIVE and REC dots, timers, countdowns and the reconnecting dot keep moving. */
 html[data-motion="low"] .av-ring.live, html[data-motion="low"] .skeleton, html[data-motion="low"] .auth::before,
