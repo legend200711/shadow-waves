@@ -809,6 +809,7 @@ body:has(.live-setup) .toasts { top: calc(var(--safe-t) + 62px); bottom: auto; }
 /* The person's photo while their camera is off, sized to the box. */
 .stage.fit .tile-live.tl-sm .tl-ph .av { --s: 60px; }
 .stage.fit .tile-live.tl-xs .tl-ph .av { --s: 38px; }
+.stage.fit .tile-live.tl-thumb .tl-ph .av { --s: 26px; }
 .stage.fit .tile-live.tl-xs .tl-ph .tiny, .stage.fit .tile-live.tl-thumb .tl-ph .tiny { display: none; }
 /* Small boxes (many people, small screens, the small row of Spotlight / Large host, the bench):
    smaller badges, so they stay in the corners above and below the face. */
@@ -906,6 +907,9 @@ body:has(.live-setup) .toasts { top: calc(var(--safe-t) + 62px); bottom: auto; }
    colour (this live on the left, blue, as in the score bar); this live's co-hosts below them. */
 .tile-live.duel-left { --team: var(--side-a); }
 .tile-live.duel-right { --team: var(--side-b); }
+/* The hosts' guests in a Host vs Host battle: a line in their side's colour. */
+.tile-live[data-duel-guest] { opacity: 1; }
+.tile-live[data-duel-guest]::after { content: ""; position: absolute; z-index: 3; left: 0; right: 0; top: 0; height: 3px; background: var(--team); pointer-events: none; }
 .tile-live.duel-side { box-shadow: inset 0 0 0 2px var(--team), 0 0 14px color-mix(in srgb, var(--team) 40%, transparent); }
 .battle-meta .vs { font-family: var(--font-display); font-weight: 900; font-size: 13px; letter-spacing: .06em; padding: 2px 8px; border-radius: 8px; color: #fff; background: linear-gradient(135deg, var(--side-a), var(--side-b)); box-shadow: 0 0 14px rgba(122,107,255,.55); }
 .sb-overlay { display: contents; }

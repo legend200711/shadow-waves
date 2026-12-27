@@ -4,6 +4,17 @@ A battle is not a livestream. It is a temporary competition between two hosts wh
 their own live, their own viewers and their own co-hosts the whole time. Starting, ending or
 restarting a battle only ever writes the battle; it never ends or reconnects either live.
 
+## Guests of both lives
+
+While two lives are linked (co-hosting or in a battle), each shows the other host's first guests: up to 2,
+or up to 4 when both lives go through Cloudflare (`guestsShown()` in `legends/shared/live-video.js`). Never
+more than 10 cameras on a screen; a live's own people come first. Their picture and voice come over the
+connection each phone already has to the other live. Only their own host manages them, and a microphone or
+camera their host switched off is off in both lives. They don't score. Nothing is stored for this: every
+phone works it out from the two rooms. More viewers per guest means more to send without Cloudflare, so the
+12 video places of a live are shared by the viewers of both, as before.
+Tested by `legends/tests/e2e-linked-guests.cjs`.
+
 This document covers what was there before, what changed, how it works, how it was tested and
 what is left.
 
@@ -105,7 +116,8 @@ with a phone 25 seconds fast). A phone coming back from the background catches u
    * Flame (tap) and Gift buttons on both hosts' boxes;
    * score pops, and gift pops on the box of the host who was gifted.
 
-   Viewers in both lives take part. Each live's co-hosts stay on their own stage, small.
+   Viewers in both lives take part. The guests of both hosts sit small below them, each on their own host's
+   side: see "Guests of both lives".
 5. **Results.** At the end, taps stop counting. The last ones in flight are counted for 2.5 seconds, then the challenger's phone finalises the result (the other host's phone does it 4 seconds later if it still needs doing).
    * **Everyone sees:** the winner (or a draw), both final scores, and the series: round, score, wins in a row and the earlier rounds.
    * **Each host gets three choices:**

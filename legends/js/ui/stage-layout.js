@@ -446,10 +446,11 @@ export function cameraAspect(videos) {
  * avoid { top: [els] (top bar, score bar), bottom: [els] (bottom bar, buttons, picker),
  * right: [els] (button column, wide screens only), chat (true: keep room for it) }. team: people
  * per team in a team battle. duel: { layout, lead } for a host vs host battle (BATTLE_LAYOUTS).
- * framing: uid → { x, y } picture positions set by the host.
+ * sides: in a host vs host battle, how many of the bench are this live's own (on the left, under
+ * their host; the other live's on the right). framing: uid → { x, y } picture positions set by the host.
  * Returns where the stage ended up, for the chat and the panels around it.
  */
-export function layoutStage(stage, tiles, { bench = [], reserve = {}, team = null, layout = 'auto', duel = null, framing = {}, vs = null } = {}) {
+export function layoutStage(stage, tiles, { bench = [], sides = null, reserve = {}, team = null, layout = 'auto', duel = null, framing = {}, vs = null } = {}) {
   const S = stage.getBoundingClientRect();
   if (!S.width || !S.height) return null;
   const edge = (els, f) => Math.max(0, ...els.filter(Boolean).map(e => { const r = e.getBoundingClientRect(); return r.height && r.width ? f(r) : 0; }));
@@ -460,7 +461,11 @@ export function layoutStage(stage, tiles, { bench = [], reserve = {}, team = nul
   // Wide screens: the chat gets a column on the left. Upright screens: it goes below the stage.
   const chatW = wide && reserve.chat ? Math.floor(Math.min(360, S.width * 0.3)) : 0;
   const chatH = !wide && reserve.chat ? Math.round(Math.max(80, Math.min(150, S.height * 0.13))) : 0;
-  const benchH = bench.length ? Math.round(Math.min(96, Math.max(60, S.height * 0.1))) : 0;
+  const rowH = Math.round(Math.min(96, Math.max(60, S.height * 0.1)));
+  const most = sides == null ? 0 : Math.max(sides, bench.length - sides);
+  // Three or four guests a side on an upright phone: two rows of bigger boxes, if the hosts keep enough room.
+  const two = most > 2 && !wide && S.width / 2 / most < 64 && S.height - top - bottom - chatH - 2 * (rowH + DIVIDER) >= 200;
+  const benchH = bench.length ? (two ? 2 * rowH + DIVIDER : rowH) : 0;
   const box = wide
     ? { x: chatW + 16, y: top, w: S.width - chatW - 16 - right, h: S.height - top - bottom - (benchH ? benchH + DIVIDER : 0) }
     : { x: 0, y: top, w: S.width, h: S.height - top - bottom - chatH - (benchH ? benchH + DIVIDER : 0) };
@@ -482,13 +487,31 @@ export function layoutStage(stage, tiles, { bench = [], reserve = {}, team = nul
     if (vsBox) Object.assign(vs.style, { left: `${Math.round(x0 + vsBox.x)}px`, top: `${Math.round(y0 + vsBox.y)}px`, width: `${Math.round(vsBox.w)}px`, height: `${Math.round(vsBox.h)}px`, fontSize: `${Math.round(vsBox.w * 0.36)}px` });
   }
   let end = y0 + p.h;
-  if (bench.length) {
+  if (bench.length && sides != null) end = placeSides(box, p.w, end + DIVIDER, rowH, two ? 2 : 1);
+  else if (bench.length) {
     let bw = benchH * aspect;
     bw = Math.min(bw, (box.w - DIVIDER * (bench.length - 1)) / bench.length);
     const bh = Math.min(benchH, bw / aspect), total = bench.length * bw + (bench.length - 1) * DIVIDER;
     const bx = box.x + (box.w - total) / 2, by = end + DIVIDER;
     bench.forEach((t, i) => place(t, snap({ left: bx + i * (bw + DIVIDER), top: by, width: bw, height: bh }), aspect, framing, { w: bw, h: bh }));
     end = by + bh;
+  }
+  /* A battle's guests: each side centred under its own half. Boxes a little wider than an upright camera, so faces are
+     bigger, but only as wide as leaves the shoulders above the name (battleFocusY: head to shoulders is 0.46 of the picture). */
+  function placeSides(area, stageW, y, rh, nRows) {
+    const per = Math.max(1, Math.ceil(most / nRows)), ratio = aspect < 1 ? Math.max(aspect, 0.88) : aspect;
+    const room = (area.w - TEAM_DIVIDER) / 2, bw = Math.min(rh * ratio, aspect < 1 ? Math.max(rh * aspect, ((rh - 26) / 0.46) * aspect) : Infinity, (room - DIVIDER * (per - 1)) / per), bh = Math.min(rh, bw / Math.min(aspect, 1));
+    const need = per * bw + (per - 1) * DIVIDER, half = Math.min(room, Math.max(need, (stageW - TEAM_DIVIDER) / 2)), mid = area.x + area.w / 2;
+    let low = y;
+    [bench.slice(0, sides), bench.slice(sides)].forEach((side, k) => {
+      const x0 = k ? mid + TEAM_DIVIDER / 2 : mid - TEAM_DIVIDER / 2 - half;
+      side.forEach((t, i) => {
+        const r = Math.floor(i / per), inRow = Math.min(per, side.length - r * per), left = x0 + (half - (inRow * bw + (inRow - 1) * DIVIDER)) / 2;
+        place(t, snap({ left: left + (i % per) * (bw + DIVIDER), top: y + r * (bh + DIVIDER), width: bw, height: bh }), aspect, framing, { w: bw, h: bh });
+        low = Math.max(low, y + r * (bh + DIVIDER) + bh);
+      });
+    });
+    return low;
   }
   stage.style.setProperty('--stage-top', `${Math.round(y0)}px`);
   stage.style.setProperty('--stage-bottom', `${Math.round(end)}px`);
@@ -539,10 +562,10 @@ function place(t, r, aspect, framing, c = { w: r.width, h: r.height }, avoid = [
    makes short boxes, and an upright picture filling one is cut at the top and bottom: from
    FOCUS, the name would be over the shoulders. Then the picture moves up, just enough for the
    shoulders to clear the name, never past the top of the head (the chip is in the corner,
-   beside the head). Other boxes, and anyone's own framing, keep FOCUS. Name heights as in
+   beside the head). The same for the hosts' guests under a Host vs Host battle. Other boxes, and anyone's own framing, keep FOCUS. Name heights as in
    legends.css. */
 function battleFocusY(t, w, h, a) {
-  if (!t.classList.contains('sb-in') || !t.closest('.stage[data-guest-layout]')) return FOCUS.y;
+  if (!t.dataset.duelGuest && (!t.classList.contains('sb-in') || !t.closest('.stage[data-guest-layout]'))) return FOCUS.y;
   const ph = Math.max(h, w / a); // the picture's height on screen, filling the box
   if (ph <= h + 1) return FOCUS.y; // cut at the sides only
   const xs = h < 125 || w < 80, sm = h < 190 || w < 120;

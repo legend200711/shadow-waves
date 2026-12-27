@@ -4,8 +4,8 @@
  * A battle is not a livestream: both hosts stay in their own lives the whole time. The duel uses
  * the same co-host video stage as everything else on a live (see views/live-room.js and
  * ui/stage-layout.js): this room's host and the opponent (the other live's host) in one of the
- * battle layouts the host picks (room.battleLayout), this live's co-hosts small below them,
- * nobody disconnected. This module adds
+ * battle layouts the host picks (room.battleLayout), the guests of both lives small below them,
+ * each under their own host, nobody disconnected. This module adds
  *   • preparation: both hosts, the battle's length and round, and a countdown;
  *   • the score bar (each side's live tap total), the timer, and who leads and by how much;
  *   • on each side's box: its colour, the Flame (tap) / Gift buttons, score pops and gift events,
@@ -20,7 +20,7 @@
  * endsAt, server time) and the server's clock (core/clock.js), so every phone agrees.
  *
  * mountBattle(container, opts) → { id, active, phase, battle, hud, opponent, note, lead,
- *   opponentGone, participant(), decorate(tile, person), setInvites(list), giftEvent(msg),
+ *   opponentGone, participant(), theirGuests(), parts(), sync(), decorate(tile, person), setInvites(list), giftEvent(msg),
  *   audioTracks(), refresh(), destroy() }
  */
 import { giftingOpen } from '../core/android-app.js';
@@ -33,6 +33,8 @@ import { fmtNum, fmtTimer } from '../core/format.js';
 import * as B from '../services/battles.js';
 import * as L from '../services/live.js';
 import { LiveStage, LiveUnavailableError } from '../services/media.js';
+import { guestsShown } from '../../shared/live-video.js';
+import { partnerPolicy } from './live-link.js';
 import { burst } from './flame.js';
 
 // While the two lives' link is being set up, wait this long for it before opening a second
@@ -43,7 +45,7 @@ const taps = n => `${fmtNum(n || 0)} ${n === 1 ? 'tap' : 'taps'}`;
 const minutes = s => `${Math.max(1, Math.round((s || 0) / 60))} min`;
 const now = () => (B.serverNow ? B.serverNow() : Date.now());
 
-export function mountBattle(container, { battleId, hostUid, isHost, getLink, linkIntended, onActiveChange, onChange, onLead, onGift }) {
+export function mountBattle(container, { battleId, hostUid, isHost, getRoom, getLink, linkIntended, onActiveChange, onChange, onLead, onGift }) {
   let battle = null, phase = 'none', destroyed = false, active = false;
   let oppStage = null, oppParts = [], oppUid = null, oppNote = '', oppRoom, oppRoomUnsub = null;
   let borrowed = null, unBorrow = [], linkWaitT = 0;
@@ -74,6 +76,14 @@ export function mountBattle(container, { battleId, hostUid, isHost, getLink, lin
   const scoreOf = (b, uid) => (uid === b.a ? b.scoreA : b.scoreB) || 0;
   const oppGone = () => oppRoom !== undefined && (!oppRoom || oppRoom.status !== 'live' || L.isStale(oppRoom));
 
+  const theirGuests = () => (oppUid && !oppGone() ? guestsShown(oppRoom, getRoom()) : []);
+  let guestsKey = '';
+  /** Their guests, or this live's own, changed. */
+  function sync() {
+    const key = JSON.stringify(theirGuests());
+    if (key === guestsKey) return;
+    guestsKey = key; oppStage?.reconcile(); if (active) onChange?.();
+  }
   const ctl = {
     id: battleId, hud,
     get active() { return active; },
@@ -87,9 +97,11 @@ export function mountBattle(container, { battleId, hostUid, isHost, getLink, lin
     get note() { return oppRoom?.awayAt > 0 && !oppGone() ? 'Reconnecting…' : oppNote; },
     /** The opponent's camera and microphone (from their live), when connected. */
     participant: () => oppParts.find(p => p.identity === oppUid) || null,
-    /** Side colour, Flame (tap) and Gift buttons on the two hosts' boxes; co-hosts on the bench stay as they are. */
+    /** The opponent's guests shown on this live (shared/live-video.js), and everyone received from there. */
+    theirGuests, parts: () => oppParts, sync,
+    /** Side colour, Flame (tap) and Gift buttons on the two hosts' boxes; guests only get their side's colour (they don't score). */
     decorate(tile, person) {
-      if (!battle || (person.uid !== hostUid && person.uid !== oppUid)) { tile.classList.add('sb-bench'); tile.dataset.duelGuest = '1'; return; }
+      if (!battle || (person.uid !== hostUid && person.uid !== oppUid)) { tile.classList.add('sb-bench', person.theirs ? 'duel-right' : 'duel-left'); tile.dataset.duelGuest = person.theirs ? 'right' : 'left'; return; }
       const side = sideOf(person.uid);
       tile.classList.add('duel-side', person.uid === hostUid ? 'duel-left' : 'duel-right');
       tile.dataset.side = person.uid === hostUid ? 'left' : 'right';
@@ -164,7 +176,7 @@ export function mountBattle(container, { battleId, hostUid, isHost, getLink, lin
     ownConnection();
   }
   async function ownConnection() {
-    const st = oppStage = new LiveStage({ onUpdate: partsChanged });
+    const st = oppStage = new LiveStage({ onUpdate: partsChanged, policy: partnerPolicy(oppUid, theirGuests, () => oppRoom) });
     try {
       await st.connect(L.roomNameFor(oppUid), { publish: false });
       if (destroyed || oppStage !== st) st.disconnect();
@@ -420,7 +432,7 @@ export function mountBattle(container, { battleId, hostUid, isHost, getLink, lin
       built = true;
       oppUid = hostUid === b.a ? b.b : b.a;
       // The other live: if it ends while the battle runs, the battle is cancelled (see tick).
-      oppRoomUnsub = L.watchRoom(oppUid, r => { oppRoom = r; if (phase === 'ended') paintOverlay(); });
+      oppRoomUnsub = L.watchRoom(oppUid, r => { oppRoom = r; sync(); if (phase === 'ended') paintOverlay(); });
       // Both hosts' records, live (the corner counters and the preparation card).
       if (B.watchRecord) recUnsubs = [hostUid, oppUid].map(u => B.watchRecord(u, r => {
         if (destroyed || !r) return;

@@ -14,6 +14,17 @@ export const STAGE = 6, CLOUD_STAGE = 9;
 /** The room's stageMax is written by the host's phone (views/live-room.js); the rules and the Worker check cloudAllowed() too. */
 export const stageMax = room => (room?.stageMax === CLOUD_STAGE ? CLOUD_STAGE : STAGE);
 
+/** Two linked lives (co-hosting or Host vs Host): how many of the other host's guests are shown here. More while both
+    lives go through Cloudflare; never more than LINKED_BOXES cameras on one screen, and this live's own people first. */
+export const THEIR_GUESTS = 2, CLOUD_THEIR_GUESTS = 4, LINKED_BOXES = 10;
+export function guestsShown(theirs, mine) {
+  if (!theirs || !mine) return [];
+  const own = mine.seats || {}, both = stageMax(theirs) === CLOUD_STAGE && stageMax(mine) === CLOUD_STAGE;
+  const max = Math.min(both ? CLOUD_THEIR_GUESTS : THEIR_GUESTS, LINKED_BOXES - 2 - Object.keys(own).length);
+  return Object.entries(theirs.seats || {}).filter(([uid]) => !own[uid] && uid !== mine.hostId && uid !== theirs.hostId)
+    .sort(([a, x], [b, y]) => x.slot - y.slot || (a < b ? -1 : 1)).slice(0, Math.max(0, max)).map(([uid, seat]) => ({ uid, name: seat.name, avatar: seat.avatar, slot: seat.slot, seat }));
+}
+
 /** siteSettings/liveVideo → may this host's lives go through Cloudflare? Anything unknown is "no". */
 export function cloudAllowed(cfg, hostUid) {
   if (cfg?.mode === 'on') return true;

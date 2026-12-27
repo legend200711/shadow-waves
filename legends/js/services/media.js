@@ -276,6 +276,8 @@ export class LiveStage {
 
   /* ── Who connects to whom ── */
   isPub(uid) { const p = this.peers.get(uid); return !!p?.publish && this.policy.isPublisher(uid); }
+  /** On that live's stage, whether or not this phone takes their video (the guests of a linked live): not in the viewers' queue. */
+  onStage(uid) { return !!this.peers.get(uid)?.publish && (this.policy.isOnStage || this.policy.isPublisher)(uid); }
   amPub() { return this.publishing && this.policy.isPublisher(this.me); }
   /** A viewer who was removed from this live, or blocked from it. */
   isRefused(uid) { return uid !== this.me && !this.isPub(uid) && this.policy.isRefused(uid, this.peers.get(uid)?.session); }
@@ -289,7 +291,7 @@ export class LiveStage {
   /** Is there still a place for this viewer to see `from`'s camera? */
   hasPlace(uid, from) {
     const line = this.peers.has(this.me) ? new Map(this.peers).set(this.me, this.said(this.me)) : this.peers;
-    return queuePlace(line, uid, from, u => this.isPub(u), u => this.isRefused(u)) < (this.cloud(from, uid) ? CLOUD_MAX_VIEWERS : MAX_VIDEO_VIEWERS);
+    return queuePlace(line, uid, from, u => this.onStage(u), u => this.isRefused(u)) < (this.cloud(from, uid) ? CLOUD_MAX_VIEWERS : MAX_VIDEO_VIEWERS);
   }
   wanted(uid) {
     if (uid === this.me || !this.peers.has(uid)) return false;
@@ -393,8 +395,10 @@ export class LiveStage {
   }
   /* ── Through Cloudflare ── */
   /** The two sizes of my video. Three or more on stage: the boxes are small, so both are smaller. */
+  /** How many cameras share the screen with mine when it is one of the small ones (a guest while two lives are linked); 0: count this live's own. */
+  setBoxes(n) { if (n !== this.boxes) { this.boxes = n; if (this.active) this.tuneSenders(); } }
   sizes() {
-    const pubs = [...this.peers.keys()].filter(u => this.isPub(u)).length, small = pubs >= 3, saver = isSaver();
+    const pubs = this.cameras(), small = pubs >= 3, saver = isSaver();
     const maxFramerate = saver ? SAVER_FPS : FULL_FPS, top = Math.min(boxBitrate(pubs), saver ? VIDEO_SAVER_BITRATE : Infinity);
     return [{ rid: 'a', scaleResolutionDownBy: small ? 2 : 1, maxBitrate: top, maxFramerate }, { rid: 'b', scaleResolutionDownBy: small ? 4 : 2, maxBitrate: 150_000, maxFramerate: SAVER_FPS }];
   }
@@ -498,8 +502,9 @@ export class LiveStage {
    *  A receiver in Data saver (presence lq) gets the small, 15 fps version; this phone in Data
    *  saver sends at most 350 kbps at 15 fps. Within these caps the browser adapts to each
    *  receiver's connection by itself. Audio goes first when bandwidth is short. */
+  cameras() { return Math.max(this.boxes || 0, [...this.peers.keys()].filter(u => this.isPub(u)).length); }
   tuneSenders() {
-    const pubs = [...this.peers.keys()].filter(u => this.isPub(u)).length;
+    const pubs = this.cameras();
     const saver = isSaver();
     for (const c of this.conns.values()) {
       const lq = !!this.peers.get(c.uid)?.lq;
