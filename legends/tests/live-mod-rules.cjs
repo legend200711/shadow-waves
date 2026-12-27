@@ -159,6 +159,20 @@ async function expect(expected, message, tries) { const r = await all(expected, 
   await H.adminSet(R, roomData({ seats: { [other.uid]: { slot: 1, name: 'Zoe' } } }));
   ok(await outcome(F.updateDoc(F.doc(other.db, R), { [`seats.${other.uid}`]: F.deleteField() })) === 'ok', 'a guest still leaves the stage by themselves');
 
+  section('Boxes on stage');
+  const seatsN = n => Object.fromEntries(Array.from({ length: n }, (_, i) => [`guest${i + 1}`, { slot: i + 1, name: `G${i + 1}` }]));
+  const room = (n, more = {}) => H.adminSet(R, roomData({ seats: seatsN(n), ...more })), to = (n, more = {}) => outcome(F.updateDoc(F.doc(host.db, R), { seats: seatsN(n), ...more }));
+  const video = d => (d ? H.adminSet('siteSettings/liveVideo', d) : H.adminDelete('siteSettings/liveVideo'));
+  await video(null); await room(4);
+  ok(await to(5) === 'ok' && await to(6) === 'denied' && await to(6, { stageMax: 9 }) === 'denied', 'Cloudflare never switched on: 5 guests, whatever the room says');
+  await video({ mode: 'test', hosts: [stranger.uid] }); ok(await to(6) === 'denied', 'tried on somebody else: 5 guests');
+  await video({ mode: 'off', hosts: [host.uid] }); ok(await to(6) === 'denied', 'switched off: 5 guests');
+  await video({ mode: 'test', hosts: [host.uid] }); ok(await to(6) === 'ok' && await to(8) === 'ok' && await to(9) === 'denied', 'tried on this host: 8 guests, not 9');
+  await video({ mode: 'on' }); await room(5); ok(await to(8) === 'ok', 'on for everybody: 8 guests');
+  await video({ mode: 'off' });
+  ok(await outcome(F.updateDoc(F.doc(host.db, R), { title: 'Still going' })) === 'ok' && await to(7) === 'ok' && await to(8) === 'denied', 'switched off with 8 on stage: the live goes on, people can leave, nobody new past 5');
+  await video(null);
+
   section('A removed moderator');
   await Promise.all([H.adminDelete(`${T}/mods/${temp.uid}`), H.adminDelete(`${T}/mods/${saved.uid}`)]);
   await expect('denied', 'reads nothing of the team any more: no chat, no watch list, no alerts, no private thread, no requests', [temp, saved].flatMap(u => [

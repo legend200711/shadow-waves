@@ -8,6 +8,11 @@ export const VIDEO_MODES = ['off', 'test', 'on'];
 /** Viewers with video per live through Cloudflare. Cloudflare bills what it sends to them, so the Worker enforces it. */
 export const CLOUD_MAX_VIEWERS = 50;
 export const MAX_TEST_HOSTS = 5;
+/** Boxes on stage, the host's included. More than STAGE only while the host's camera goes through Cloudflare:
+    phone to phone, everybody would send their camera to everybody else. firestore-wave.rules has the same numbers. */
+export const STAGE = 6, CLOUD_STAGE = 9;
+/** The room's stageMax is written by the host's phone (views/live-room.js); the rules and the Worker check cloudAllowed() too. */
+export const stageMax = room => (room?.stageMax === CLOUD_STAGE ? CLOUD_STAGE : STAGE);
 
 /** siteSettings/liveVideo → may this host's lives go through Cloudflare? Anything unknown is "no". */
 export function cloudAllowed(cfg, hostUid) {

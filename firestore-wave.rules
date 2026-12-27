@@ -164,6 +164,16 @@ service cloud.firestore {
     function touchesModeration() {
       return request.resource.data.diff(resource.data).affectedKeys().hasAny(['moderation']);
     }
+    // Guests on stage: 5, or 8 while this host's lives may go through Cloudflare (legends/shared/live-video.js,
+    // siteSettings/liveVideo). A stage that is fuller already may stay so, but not grow.
+    function seatsOk(host) {
+      let n = request.resource.data.get('seats', {}).size();
+      return n <= 5 || (n <= 8 && (n <= resource.data.get('seats', {}).size() || cloudVideoOn(host)));
+    }
+    function cloudVideoOn(host) {
+      let p = /databases/$(database)/documents/siteSettings/liveVideo;
+      return exists(p) && (get(p).data.get('mode', 'off') == 'on' || (get(p).data.get('mode', 'off') == 'test' && host in get(p).data.get('hosts', [])));
+    }
     // A live room's host turns an ended room back on (status, or the legacy isLive flag).
     function goesLive() {
       return (request.resource.data.get('status', '') == 'live' && resource.data.get('status', '') != 'live')
@@ -684,7 +694,7 @@ service cloud.firestore {
       allow update: if isSignedIn()
         && (
           (resource.data.hostId == request.auth.uid
-            && request.resource.data.get('seats', {}).size() <= 5
+            && seatsOk(uid)
             && (!goesLive() || (liveOk() && featureOn('live'))))
           // legacy viewers counter + likes
           || (resource.data.get('engine', 'legacy') != 'livekit'

@@ -373,6 +373,18 @@ const seat = (who, slot) => ({ [who.uid]: { name: who.name, avatar: '', slot, jo
   ok(refused(await act(milo, 'approve', { uid: rex.uid }), 409, 'stage_full') && Object.keys((await roomDoc()).seats).length === 5, 'a full stage stays at six');
   await patch(`liveRooms/${host.uid}`, { seats: { ...seat(bo, 1), ...seat(zoe, 2), ...seat(kai, 3), a1: { name: 'A', slot: 4 }, a2: { name: 'B', slot: 4 } } });
   ok(refused(await act(milo, 'approve', { uid: rex.uid }), 409, 'stage_full') && Object.keys((await roomDoc()).seats).length === 5, 'also when two of the five share a position: people are counted, not positions');
+  // Nine boxes: only when the room says so and this host's lives may go through Cloudflare.
+  const five = (await roomDoc()).seats, video = d => (d ? adminSet('siteSettings/liveVideo', d) : adminDelete('siteSettings/liveVideo'));
+  await patch(`liveRooms/${host.uid}`, { stageMax: 9 });
+  ok(refused(await act(milo, 'approve', { uid: rex.uid }), 409, 'stage_full'), 'a room that says nine boxes, without Cloudflare: still six');
+  await video({ mode: 'test', hosts: [host.uid] }); await patch(`liveRooms/${host.uid}`, { stageMax: 6 });
+  ok(refused(await act(milo, 'approve', { uid: rex.uid }), 409, 'stage_full'), 'Cloudflare allowed, but the host\'s phone isn\'t on it: six');
+  await patch(`liveRooms/${host.uid}`, { stageMax: 9 });
+  r = await act(milo, 'approve', { uid: rex.uid });
+  ok(r.ok && Object.keys((await roomDoc()).seats).length === 6 && !Object.values(five).some(s => s.slot === r.slot), `through Cloudflare a sixth guest gets a free place (${r.slot})`);
+  await ask(rex); await patch(`liveRooms/${host.uid}`, { seats: Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`b${i}`, { name: 'B', slot: i + 1 }])) });
+  ok(refused(await act(milo, 'approve', { uid: rex.uid }), 409, 'stage_full'), 'a stage of nine is full');
+  await video(null); await patch(`liveRooms/${host.uid}`, { seats: five, stageMax: 6 });
   for (const [op, args] of [['warn', {}], ['mute', { minutes: 5 }], ['unmute', {}], ['clear', {}]]) await act(milo, op, { uid: bo.uid, ...args });
   ok(same(await adminGet(`battles/${B}`), battle) && (await roomDoc()).battleId === B && (await roomDoc()).seats[bo.uid], 'warning, muting and clearing a competitor\'s messages leaves the battle, the score and their place alone');
   r = await act(milo, 'unseat', { uid: bo.uid });

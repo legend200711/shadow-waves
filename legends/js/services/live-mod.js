@@ -37,7 +37,7 @@ const TEXT = {
   not_pinned: 'No message is pinned any more.',
   request_gone: 'That request was already answered or cancelled.',
   target_blocked: 'They\'re blocked from this live. Let them back in first.',
-  stage_full: 'All 6 positions on stage are filled.',
+  stage_full: 'Every position on stage is filled.',
   not_on_stage: 'They already left the stage.',
   already_moderator: 'They\'re already a moderator.',
   account_blocked: 'One of you blocked the other, so they can\'t be your moderator.',

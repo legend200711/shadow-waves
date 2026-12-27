@@ -42,6 +42,7 @@
  */
 import { makeDb, services, fail, str, num, autoId, memRate, liveOn, needUid, notice } from './admin-api.js';
 import { restrictionOf } from '../shared/admin-roles.js';
+import { STAGE, cloudAllowed, stageMax } from '../shared/live-video.js';
 import {
   permsOf, grantedPerms, MOD_ROLES, MAX_EMERGENCY, MAX_MODS, WARNINGS, MUTE_MINUTES, muteLabel, REST_OF_LIVE,
   REPEAT_AT, JUST_HANDLED_MS, MAX_REASON, MAX_TEAM_TEXT, liveKeyOf, modActive, mutedUntil, isBlocked, hasLink,
@@ -50,7 +51,6 @@ import {
 const MAX_JSON = 16 * 1024;
 const ACTION_ID = /^[A-Za-z0-9_-]{8,40}$/;
 const DOC_ID = /^[A-Za-z0-9_-]{1,160}$/;
-const MAX_SEATS = 5; // guests on stage, besides the host (core/config.js APP.maxSeats - 1)
 /** A map entry's field path: uids can start with a digit, so the key is always quoted. */
 const at = (field, uid) => `${field}.\`${uid}\``;
 const reasonOf = body => str(body.reason, MAX_REASON);
@@ -462,13 +462,15 @@ const opUnpin = c => act(c, { perm: 'pin' }, ctx => {
 const askOf = (host, t) => [askPath(host, t)];
 const openRequest = (ctx, t) => { const r = ctx.D(askPath(ctx.host, t)); if (!r || r.kind !== 'request' || r.status !== 'pending') throw fail(409, 'request_gone'); };
 /** Seat someone who asked to join, exactly as the host's own Accept does (services/live.js seatGuest). */
-const opApprove = c => onPerson(c, { perm: 'approve', more: askOf }, (ctx, T, t) => {
+const VIDEO_CFG = 'siteSettings/liveVideo';
+const opApprove = c => onPerson(c, { perm: 'approve', more: (host, t) => [...askOf(host, t), VIDEO_CFG] }, (ctx, T, t) => {
   openRequest(ctx, t);
   if (isBlocked(ctx.room, t)) throw fail(409, 'target_blocked');
   const seats = Object.entries(ctx.room.seats || {}).filter(([, s]) => Number.isInteger(s?.slot));
   if (seats.some(([u]) => u === t)) throw fail(409, 'on_stage');
-  if (seats.length >= MAX_SEATS) throw fail(409, 'stage_full');
-  const slot = Array.from({ length: MAX_SEATS }, (_, i) => i + 1).find(i => !seats.some(([, s]) => s.slot === i));
+  const guests = (cloudAllowed(ctx.D(VIDEO_CFG), ctx.host) ? stageMax(ctx.room) : STAGE) - 1;
+  if (seats.length >= guests) throw fail(409, 'stage_full');
+  const slot = Array.from({ length: guests }, (_, i) => i + 1).find(i => !seats.some(([, s]) => s.slot === i));
   return { writes: [
     roomWrite(ctx, { seats: { [t]: { name: T.who.name, avatar: T.avatar, slot, joinedAt: ctx.now, forceMuted: false, forceCamOff: false } } }, [at('seats', t)]),
     ctx.db.del(askPath(ctx.host, t)),

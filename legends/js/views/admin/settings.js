@@ -82,7 +82,7 @@ function liveVideo(d) {
   const mode = h('select.select', { 'data-setting': 'videoMode', onchange: () => paint() }, ...[['off', 'Off'], ['test', 'Try it on some lives'], ['on', 'On for every live']].map(([v, l]) => h('option', { value: v, selected: now.mode === v }, l)));
   const paint = () => who.classList.toggle('hidden', mode.value !== 'test');
   paint();
-  return panel({ title: 'Live video through Cloudflare', id: 'live-video', sub: `Off: video goes from phone to phone, for up to 12 viewers. On: up to ${now.limit} viewers. Cloudflare charges for what viewers watch once the free monthly amount is used up.` },
+  return panel({ title: 'Live video through Cloudflare', id: 'live-video', sub: `Off: video goes from phone to phone, for up to 12 viewers. On: up to ${now.limit} viewers, and 9 boxes on stage instead of 6. Cloudflare charges for what viewers watch once the free monthly amount is used up.` },
     now.ready ? null : h('p.small', { 'data-video-keys': 'missing' }, 'The secret REALTIME_APP_SECRET isn\'t on the server yet, so nothing changes until it is.'),
     h('label.field', h('span', 'Use it for'), mode), who,
     h('p.small.muted', 'A change counts from the next time somebody goes live. Turning it off also moves the viewers of a running live back to phone to phone when they next connect.'),

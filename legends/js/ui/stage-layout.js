@@ -1,5 +1,5 @@
 /**
- * stage-layout.js — the co-host video stage: 2–6 cameras in boxes split by thin black
+ * stage-layout.js — the co-host video stage: 2–9 cameras in boxes split by thin black
  * dividers, laid out like a phone live.
  *
  *   • Phone held upright, tablet: the stage spans the screen's full width, right below the top
@@ -38,7 +38,7 @@ const WIDE_MAX = 1.3; // wide screens: a box at most this much wider than the ca
  */
 export const LAYOUTS = [
   { key: 'auto', label: 'Auto', hint: 'The biggest boxes for everyone on stage' },
-  { key: 'side', label: 'Side by side', hint: 'Everyone in one row of equal boxes' },
+  { key: 'side', label: 'Side by side', hint: 'Everyone in one row of equal boxes (two rows from seven people on a phone)' },
   { key: 'grid2', label: 'Two columns', hint: 'Two boxes a row, the rows filling the width' },
   { key: 'grid3', label: 'Three columns', hint: 'Up to three boxes a row, the rows filling the width' },
   { key: 'host', label: 'Large host', hint: 'The host big, the guests smaller beside them' },
@@ -142,6 +142,11 @@ function fillRows(counts, W, Hmax, a, wide) {
   return rows(counts, cw * most + DIVIDER * (most - 1), rh);
 }
 
+/* More than six on stage (lives through Cloudflare): people in one row would get slivers, so from
+   there a row that can't give everyone ROW_MIN px becomes two. Up to six, one row as always. */
+const ROW_MIN = 72;
+const perRow = (n, W) => (n <= 6 || (W - DIVIDER * (n - 1)) / n >= ROW_MIN ? n : Math.ceil(n / 2));
+
 /** n split into rows of at most `per`, the last row taking what is left. */
 const chunk = (n, per) => Array.from({ length: Math.ceil(n / per) }, (_, i) => Math.min(per, n - i * per));
 
@@ -168,10 +173,10 @@ function equalGrid(n, W, Hmax, a, wide) {
 }
 
 /* Large host: the host (first) in a big box on the left, the guests in a column beside it (two
-   columns on a wide screen from 5 guests). The host's box has the cameras' shape; the guests'
+   columns on a wide screen from 5 guests, on an upright one from 6). The host's box has the cameras' shape; the guests'
    boxes are a little wider (3:4 for phones), so small faces lose less. */
 function largeHost(n, W, Hmax, a, wide) {
-  const k = n - 1, gc = wide && k >= 5 ? 2 : 1, gr = Math.ceil(k / gc), ag = Math.min(1, a * 4 / 3);
+  const k = n - 1, gc = k >= (wide ? 5 : 6) ? 2 : 1, gr = Math.ceil(k / gc), ag = Math.min(1, a * 4 / 3);
   // The height at which the host's box has the cameras' shape and the guests' boxes are ag.
   let H = Math.min(Hmax, (W - gc * DIVIDER + gc * ag * (gr - 1) * DIVIDER / gr) / (a + gc * ag / gr));
   let gw = ag * (H - DIVIDER * (gr - 1)) / gr, hw;
@@ -193,17 +198,24 @@ function largeHost(n, W, Hmax, a, wide) {
   return { w: hw + gc * (gw + DIVIDER), h: H, cells };
 }
 
-/* Spotlight: one person (first) big on top, everyone else small in a row below it. */
+/* Spotlight: one person (first) big on top, everyone else small in a row below it (two rows when
+   there are too many for one). */
 function spotlight(n, W, Hmax, a, wide) {
-  const k = n - 1, slots = Math.max(k, 3);
-  let sw = (W - DIVIDER * (slots - 1)) / slots, sh = Math.min(sw / a, Hmax * 0.26);
-  if (wide) { sh = Math.min(sh, Hmax * 0.26); sw = Math.min(sw, sh * a * WIDE_MAX); }
-  const hb = Math.max(1, Math.min(Hmax - sh - DIVIDER, W / a));
+  const k = n - 1;
+  const strips = (k <= 5 ? [k] : [k, Math.ceil(k / 2)]).map(per => {
+    const slots = Math.max(per, 3), list = chunk(k, per);
+    let sw = (W - DIVIDER * (slots - 1)) / slots;
+    const sh = Math.min(sw / a, Hmax * (list.length > 1 ? 0.2 : 0.26));
+    if (wide) sw = Math.min(sw, sh * a * WIDE_MAX);
+    return { per, list, sw, sh };
+  });
+  const { per, list, sw, sh } = strips.reduce((x, y) => (Math.min(y.sw, y.sh) > Math.min(x.sw, x.sh) ? y : x));
+  const below = list.length * (sh + DIVIDER), hb = Math.max(1, Math.min(Hmax - below, W / a));
   const bw = wide ? Math.min(W, hb * a * WIDE_MAX) : W;
-  const strip = k * sw + (k - 1) * DIVIDER, w = Math.max(bw, strip);
+  const strip = c => c * sw + (c - 1) * DIVIDER, w = Math.max(bw, strip(per));
   const cells = [{ x: (w - bw) / 2, y: 0, w: bw, h: hb }];
-  for (let i = 0; i < k; i++) cells.push({ x: (w - strip) / 2 + i * (sw + DIVIDER), y: hb + DIVIDER, w: sw, h: sh });
-  return { w, h: hb + DIVIDER + sh, cells };
+  list.forEach((c, r) => { for (let i = 0; i < c; i++) cells.push({ x: (w - strip(c)) / 2 + i * (sw + DIVIDER), y: hb + DIVIDER + r * (sh + DIVIDER), w: sw, h: sh }); });
+  return { w, h: hb + below, cells };
 }
 
 /* Leader big / Large host in a Host vs Guests battle. Every competitor's box carries their place,
@@ -374,7 +386,9 @@ function duelPlan(key, W, Hmax, a, wide, lead) {
 function auto(n, W, Hmax, a, wide) {
   const smallest = p => Math.min(...p.cells.map(c => shown(c.w, c.h, a)));
   const plans = [fillRows([n], W, Hmax, a, wide), fillRows(chunk(n, 2), W, Hmax, a, wide), fillRows(chunk(n, 3), W, Hmax, a, wide), equalGrid(n, W, Hmax, a, wide)];
-  return plans.reduce((x, y) => (smallest(y) > smallest(x) * 1.01 ? y : x));
+  const best = plans.reduce((x, y) => (smallest(y) > smallest(x) * 1.01 ? y : x));
+  // Nine: three by three, unless that makes people much smaller (a phone lying down).
+  return n === 9 && smallest(plans[2]) >= smallest(best) * 0.7 ? plans[2] : best;
 }
 
 /**
@@ -392,8 +406,9 @@ export function plan(n, W, Hmax, a = PHONE, { layout = 'auto', team = null, wide
   if (layout === 'guest-middle') return hostMiddle(n, W, Hmax, a, wide);
   if (layout === 'guest-above') return hostAbove(n, W, Hmax, a, wide);
   switch (layoutKey(layout)) {
-    case 'side': return fillRows([n], W, Hmax, a, wide);
-    case 'grid2': return fillRows(chunk(n, 2), W, Hmax, a, wide);
+    case 'side': return fillRows(chunk(n, perRow(n, W)), W, Hmax, a, wide);
+    // (more than six on a low screen: three a row, or the boxes would be slivers)
+    case 'grid2': return fillRows(chunk(n, n > 6 && Hmax / Math.ceil(n / 2) < 56 ? 3 : 2), W, Hmax, a, wide);
     case 'grid3': return fillRows(chunk(n, 3), W, Hmax, a, wide);
     case 'host': return largeHost(n, W, Hmax, a, wide);
     case 'grid': return equalGrid(n, W, Hmax, a, wide);
