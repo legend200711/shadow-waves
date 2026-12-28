@@ -10,7 +10,8 @@ One host can challenge two or three others at once, everyone for themselves (Bat
 kind of battle (`kind: 'hosts'`): `legends/js/services/host-battle.js`, `legends/js/ui/host-battle-ui.js`, and the
 `hosts…` functions in `firestore-wave.rules`, **which must be published** before anybody can send such a challenge.
 Each host answers on their own phone; it starts with whoever accepted. Every live shows its own host first and the
-others in equal boxes; guests stay on stage, heard, their cameras resting until the results. A host who leaves, or
+others in equal boxes. Guests are only shown with two hosts: with three or four they stay on stage, heard, their
+cameras resting until the results. A host who leaves, or
 whose live ends, is out and the rest go on while two are left. The most taps wins, a shared top is a draw, and it
 counts in the Host vs Host records. Each phone receives every host's live, so all the viewers of the lives together
 share each one's video places. Tested by `host-battle-rules.cjs` and `e2e-hosts-battle.cjs`.

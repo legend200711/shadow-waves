@@ -74,6 +74,7 @@ const OUT = `${__dirname}/output`;
   await cat.page.waitForFunction(() => /^0:5\d$/.test(document.querySelector('[data-battle-timer]')?.textContent || ''), null, { timeout: 20000 });
   await H.adminPatch(`liveRooms/${cat.uid}`, { status: 'ended', isLive: false });
   ok(await until(async () => (await battle(id2)).removed.includes(cat.uid), 15000), 'a live ends in the middle: that host is out');
+  ok(await until(async () => (await boxes(ana)).includes(gia.uid) && gia.page.evaluate(() => window.__legendsStages.filter(s => s.active && s.publishing).at(-1).camOn), 8000), 'two hosts left: guests are shown again');
   await ana.page.click('[data-battle-end]'); await K.yes(ana);
   ok(await until(async () => (await battle(id2)).status === 'cancelled' && !(await K.roomDoc(ben)).battleId && !(await K.roomDoc(ana)).battleId, 10000), 'the challenger ends it for everybody');
   ok((await K.roomDoc(ana)).status === 'live' && (await K.roomDoc(ben)).status === 'live' && (await battles()).length === 2, 'the lives carry on');

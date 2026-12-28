@@ -106,8 +106,10 @@ export async function render(root, { params }) {
   let duelLen = APP.battleSeconds, settling = null;
   const linking = new Set(), finishing = new Set(), outgoing = new Map();
   const duelOn = () => battleCtl?.kind === 'duel' && battleCtl.active;
-  /** Three or four lives battling (ui/host-battle-ui.js): only the hosts are shown until the results. */
+  /** Three or four lives battling (ui/host-battle-ui.js). */
   const hostsOn = () => (battleCtl?.kind === 'hosts' && battleCtl.active ? battleCtl : null);
+  /** Guests are only shown with two hosts: with three or four in it, just the hosts until the results. */
+  const hostsOnly = () => !!hostsOn() && hostsOn().phase !== 'ended' && hostsOn().people().length > 2;
   // Host vs Guests: the invitations out now (room.battleLobby → a battle in status 'invited'),
   // what shows them on this screen, and the host's panel while the Battle sheet is open.
   let lobby = null, lobbyId = null, lobbyUnsub = null, lobbyEl = null, lobbyKey = '', guestPanel = null;
@@ -447,6 +449,7 @@ export async function render(root, { params }) {
     if (!room || ended) return;
     // Remote audio tracks must be attached to play (also while a battle runs on the stage).
     syncAudio();
+    restCamera(); // (also for a guest who comes up in the middle of a battle)
     const seats = Object.entries(room.seats).map(([uid, s]) => ({ uid, ...s })).sort((a, b) => a.slot - b.slot);
     const everyone = [...[{ uid: hostUid, name: room.hostName, avatar: room.hostAvatar, host: true }, ...seats].slice(0, CLOUD_STAGE), ...linkedPeople(), ...theirGuests()];
     // Battles use this same stage: they only re-order and decorate the boxes, nobody's connection
@@ -465,7 +468,7 @@ export async function render(root, { params }) {
     let people = everyone, bench = [], team = null, duelLayout = null, hostBox = false, sides = null;
     if (hb) {
       people = hb.people();
-      bench = hb.phase === 'ended' ? everyone.slice(1).filter(p => !people.some(x => x.uid === p.uid)) : [];
+      bench = !hostsOnly() ? everyone.slice(1).filter(p => !people.some(x => x.uid === p.uid)) : [];
     } else if (duel) {
       // This live's host and the other live's host, in the battle layout the host picked
       // (room.battleLayout, ui/stage-layout.js BATTLE_LAYOUTS); the guests of both on the bench,
@@ -1229,7 +1232,7 @@ export async function render(root, { params }) {
   /* A guest's camera rests while only the hosts are shown, and comes back as it was. */
   let resting = false;
   function restCamera() {
-    const rest = role === 'guest' && !!hostsOn() && hostsOn().phase !== 'ended';
+    const rest = role === 'guest' && hostsOnly();
     if (rest === resting) return;
     if (rest && !stage?.camOn) return;
     resting = rest;
@@ -1256,7 +1259,7 @@ export async function render(root, { params }) {
       battleCtl.kind = 'stage';
       ro.observe(battleCtl.hud); // the stage sits below the score bar: follow its height
     } else if (kind === 'hosts') {
-      const drawn = () => { restCamera(); paintTray(); paintStage(); paintBar(); if (isHost) paintBattleInvite(); };
+      const drawn = () => { paintTray(); paintStage(); paintBar(); if (isHost) paintBattleInvite(); };
       battleCtl = mountHostBattle(battleLayer, { battleId: id, hostUid, isHost, heardHere, getRoom: () => room,
         getLink: uid => (linkCtl?.mutual && linkCtl.partner.uid === uid ? linkCtl : null),
         onActiveChange: drawn, onChange: drawn,
