@@ -28,6 +28,12 @@ const inPage = () => {
         const src = S.get(t.sessionId), track = src?.pc.connectionState === 'connected' && src.local[t.trackName];
         if (!track) { out.push({ sessionId: t.sessionId, trackName: t.trackName, errorCode: 'not_found_track_error', errorDescription: 'no such track' }); continue; }
         const x = s.pc.addTransceiver(track, { direction: 'sendonly' }); out.push({ x, t });
+        // Cloudflare passes video on as it is: whoever watches is offered the type the camera is sent in, and no other.
+        if (track.kind === 'video') {
+          let mime = null; const st = await src.pc.getStats(); st.forEach(r => { if (r.type === 'inbound-rtp' && r.kind === 'video' && r.codecId) mime = st.get(r.codecId)?.mimeType; });
+          const only = RTCRtpSender.getCapabilities('video').codecs.filter(c => c.mimeType === mime && (!/264/.test(mime) || /42e01f/.test(c.sdpFmtpLine)));
+          if (only.length) x.setCodecPreferences(only);
+        }
       }
       if (out.some(o => o.errorCode)) return { tracks: out.map(o => (o.x ? { trackName: o.t.trackName } : o)) };
       await s.pc.setLocalDescription(); await gathered(s.pc);

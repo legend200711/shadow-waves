@@ -10,6 +10,7 @@
  */
 import { auth } from '../core/firebase.js';
 import { WORKER_URL } from '../core/config.js';
+import { h264First } from './video-type.js';
 
 export async function rtc(op, body) {
   const r = await fetch(`${WORKER_URL}/legends/rtc/${op}`, {
@@ -34,14 +35,18 @@ function connected(pc, ms = 12000) {
 }
 const newPc = iceServers => new RTCPeerConnection({ iceServers, bundlePolicy: 'max-bundle' });
 
-/** → { pc, id, cf }: cf is what this phone's presence says, so the others can find the camera. */
-export async function sendToCloud({ host, ice, stream, audio, video, sizes }) {
+/** → { pc, id, cf }: cf is what this phone's presence says, so the others can find the camera. h264: ask for that type first (video-type.js). */
+export async function sendToCloud({ host, ice, stream, audio, video, sizes, h264 }) {
   const pc = newPc(ice);
   try {
     const list = [];
     if (audio) list.push(['audio', pc.addTransceiver(audio, { direction: 'sendonly', streams: [stream] })]);
     if (video) list.push(['video', pc.addTransceiver(video, { direction: 'sendonly', streams: [stream], sendEncodings: sizes })]);
     if (!list.length) throw fail('nothing_to_send');
+    if (h264 && video) {
+      const order = h264First(RTCRtpSender.getCapabilities('video').codecs);
+      if (order) try { list.at(-1)[1].setCodecPreferences(order); } catch (e) { console.warn('[cloud] h264', e.message); }
+    }
     await pc.setLocalDescription(await pc.createOffer());
     // This phone's own addresses aren't waited for: it is the one that calls Cloudflare, which has a public address.
     const d = await rtc('send', { host, sdp: pc.localDescription.sdp, tracks: list.map(([kind, t]) => ({ kind, mid: t.mid })) });
@@ -57,6 +62,7 @@ export async function watchFromCloud(pc, { host, from, lite }) {
   if (pc.signalingState === 'closed') throw fail('closed');
   await pc.setRemoteDescription({ type: 'offer', sdp: d.sdp });
   await pc.setLocalDescription(await pc.createAnswer());
+  if (/^m=video 0 /m.test(pc.localDescription.sdp)) throw fail('cant_show'); // this browser doesn't know the type: phone to phone
   if (pc.signalingState === 'closed') throw fail('closed');
   await rtc('answer', { session: d.session, key: d.key, sdp: pc.localDescription.sdp });
   await connected(pc);
