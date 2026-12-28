@@ -44,8 +44,8 @@ const { kit, H, wait, until } = require('./live-mods-kit.cjs');
   ok(await K.has(host, '[data-mod-open]') && !(await K.has(mia, '[data-mod-open]')) && !(await K.has(vic, '[data-mod-open]')), 'the host has the shield button; nobody else does');
   ok(await until(async () => (await K.chatOf(vic)).some(l => l.name === 'Hana Host' && l.badge === 'host')) && (await K.chatOf(vic)).filter(l => l.badge).every(l => l.name === 'Hana Host'), 'the host has the gold crown in the chat, and nobody else has a badge');
   await vic.page.locator('.room-chat .chat-line', { hasText: 'hello from Mia' }).locator('b').click();
-  await vic.page.waitForSelector('.action-item');
-  ok((await vic.page.$$eval('.action-item', l => l.map(e => e.textContent.trim()))).join() === 'View Legend File,Report', 'a viewer who taps a name can open the Legend File or report, as before');
+  await vic.page.waitForSelector('[data-legend-sheet]');
+  ok((await vic.page.$$eval('[data-legend-sheet] button', l => l.map(e => e.textContent.trim()))).join() === 'Follow,View Legend File,Report', 'a viewer who taps a name can follow them, open the Legend File or report, and nothing else');
   await K.closeSheets(vic);
 
   /* ═════ */
