@@ -5,7 +5,7 @@
  *   Clip requests    viewers' clips of my lives waiting for my approval: watch, approve, reject
  *   Clips of my lives every clip cut from my lives: remove any of them
  *   My clips         clips I made (of my lives or others'): status, delete
- * plus the defaults (record lives, who new replays are shown to, viewer clips).
+ * plus the defaults (who new replays are shown to, viewer clips).
  */
 import { h, raw, mount, safeUrl } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
