@@ -191,6 +191,7 @@ export async function startRoom({ title, category, recordReplay = false }) {
 export const setRecordingState = (hostUid, state, { record } = {}) =>
   updateDoc(roomRef(hostUid), { recording: state ? { state, at: Date.now() } : null, ...(record === undefined ? {} : { recordReplay: !!record }) }).catch(() => {});
 export async function endRoom(hostUid) {
+  if (pendingHost === hostUid) { clearTimeout(timer); timer = null; pending = 0; sent = 0; }
   await updateDoc(roomRef(hostUid), { status: 'ended', isLive: false, endedAt: serverTimestamp(), seats: {}, battleId: null, battleKind: null, battleLobby: null, link: null, recording: null }).catch(() => {});
   await updateDoc(doc(db, COL.users, hostUid), { isLive: false }).catch(() => {});
 }
@@ -232,7 +233,14 @@ export const setModBadges = (hostUid, mods) => updateDoc(roomRef(hostUid), { mod
 
 /* ── Flames in live (batched to keep writes low) ── */
 const FLAME_EVERY = 2000, FLAME_MAX = 25; // the rules take 1–25 per write
-let pending = 0, timer = null, pendingHost = null, sent = 0;
+let pending = 0, timer = null, pendingHost = null, sent = 0, flamesOf = null;
+/** Flames belong to the live they were tapped in: what was still waiting from the host's last one isn't sent into this one. */
+export function flamesFor(hostUid, since) {
+  const live = `${hostUid} ${since}`;
+  if (since == null || live === flamesOf) return;
+  if (flamesOf && pendingHost === hostUid) { clearTimeout(timer); timer = null; pending = 0; sent = 0; }
+  flamesOf = live;
+}
 export function liveFlame(hostUid, n = 1) {
   if (pendingHost !== hostUid) { if (pending) flush(); pending = 0; sent = 0; pendingHost = hostUid; }
   pending = Math.min(pending + n, FLAME_MAX * 4);

@@ -324,16 +324,15 @@ export function liveModeration(ctx) {
   }
 
   /* ── Flooding, the same text over and over, links: this phone notices, for people who can do something ── */
-  const recent = new Map(), looked = new Set(), cameIn = serverNow();
-  function chat(msgs) {
+  const recent = new Map(), looked = new Set();
+  function chat(msgs, isNew) {
     const now = serverNow(), fresh = msgs.filter(m => m.type === 'chat' && m.userId && !looked.has(m.id));
-    const began = looked.size > 0;
     for (const m of fresh) looked.add(m.id);
     if (looked.size > 600) { looked.clear(); msgs.forEach(m => looked.add(m.id)); }
     if (!M.can('monitor') || !M.active()) return;
     for (const m of fresh) {
       if (m.userId === me || M.roleOf(m.userId)) continue;
-      if (!began && !(m.createdAt?.toMillis?.() > cameIn)) continue; // the chat as it was when I came in
+      if (!isNew(m)) continue; // the chat as it was when I came in
       const list = (recent.get(m.userId) || []).filter(x => now - x.at < SAME.ms); list.push({ at: now, text: String(m.text || '').trim().toLowerCase() }); recent.set(m.userId, list);
       const many = list.filter(x => now - x.at < FLOOD.ms).length >= FLOOD.n, same = list.filter(x => x.text === list.at(-1).text).length >= SAME.n;
       const text = many ? 'is flooding the chat' : same ? 'keeps sending the same message' : hasLink(m.text) ? 'sent a link' : null;

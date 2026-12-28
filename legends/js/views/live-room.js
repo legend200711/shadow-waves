@@ -132,14 +132,21 @@ export async function render(root, { params }) {
     onChange: () => { if (room && !ended) paintHost(); },
   }) : null;
 
-  let seenGift = new Set(), seenDf = new Set(), firstChat = true, lastMsgs = [], chatSince = null;
+  let seenGift = new Set(), seenDf = new Set(), lastMsgs = [], chatSince = null;
   // The chat collection is per host and outlives a broadcast: only show this live's lines.
   const ms = t => (t && typeof t.toMillis === 'function' ? t.toMillis() : null);
+  const ofThisLive = x => !!room && (chatSince == null || ms(x.createdAt) == null || ms(x.createdAt) >= chatSince);
+  // What came in while I'm here: the rest is only shown. By the server's time, not by what the first look at the chat
+  // held: older lines can turn up later (from this phone's memory first, or when a line above them is deleted).
+  const cameIn = performance.now();
+  const isNew = x => ofThisLive(x) && (ms(x.createdAt) == null || ms(x.createdAt) >= B.serverNow() - (performance.now() - cameIn) - 500);
+  // Requests and invitations also outlive a broadcast: cb gets this live's, once it is known when it started.
+  const sinceSubs = new Set();
+  const thisLiveOnly = cb => { let all = null; const give = () => { if (all && room) cb(all.filter(ofThisLive)); }; sinceSubs.add(give); return list => { all = list; give(); }; };
   let lines = new Map(); // message id → its line on the screen
   /** fresh: names and badges may look different now, so every line is made again. */
   function paintChat(fresh = true) {
-    const since = chatSince;
-    const msgs = since == null ? lastMsgs : lastMsgs.filter(m => ms(m.createdAt) == null || ms(m.createdAt) >= since - 5000);
+    const msgs = lastMsgs.filter(ofThisLive);
     // Lines that are there already stay as they are: a new message adds one, it doesn't redraw sixty.
     const keep = new Map();
     let at = chatEl.firstChild;
@@ -166,7 +173,7 @@ export async function render(root, { params }) {
     const gone = mod.room(r);
     if (gone) return showOut(gone);
     const since = ms(r.startedAt);
-    if (since !== chatSince) { chatSince = since; paintChat(); }
+    if (!prev || since !== chatSince) { chatSince = since; L.flamesFor(hostUid, since); paintChat(); sinceSubs.forEach(give => give()); }
     paintHost();
     if (prev && lastFlames != null && r.flames > lastFlames) floatFlames(Math.min(r.autoFlame ? 2 : 8, r.flames - lastFlames - L.takeSentFlames(hostUid)));
     lastFlames = r.flames;
@@ -267,25 +274,25 @@ export async function render(root, { params }) {
   const reader = mountReadAloud({ me, onStage: () => role !== 'viewer' });
   cleanups.push(() => reader.destroy());
   cleanups.push(L.watchChat(hostUid, msgs => {
-    lastMsgs = msgs; paintChat(false); mod.chat(msgs); reader.chat(msgs);
+    lastMsgs = msgs; paintChat(false); mod.chat(msgs, isNew); reader.chat(msgs, isNew);
     msgs.filter(m => m.type === 'gift').forEach(m => {
       if (seenGift.has(m.id)) return; seenGift.add(m.id);
-      if (!firstChat && m.userId !== me) playGiftFx(m.giftId, m.name, { username: m.username, test: !!m.test });
+      if (!isNew(m)) return;
+      if (m.userId !== me) playGiftFx(m.giftId, m.name, { username: m.username, test: !!m.test });
       // A gift to a battling host pops on their box too, in both lives (shown, never scored).
-      if (!firstChat) battleCtl?.giftEvent?.(m);
+      battleCtl?.giftEvent?.(m);
     });
     // Daily Flames landing in this live (the sender sees their own celebration in the panel).
     let freshDf = false;
     msgs.filter(m => m.type === 'dailyFlame').forEach(m => {
       if (seenDf.has(m.id)) return; seenDf.add(m.id);
-      if (firstChat) return;
+      if (!isNew(m)) return;
       freshDf = true;
       if (m.userId === me) return;
       flameArrival(wrap, m, dfCfg);
       if (m.level > m.fromLevel) levelUpBanner(wrap, m);
     });
     if (isHost && freshDf) refreshDfCount();
-    firstChat = false;
   }));
   function chatLine(m) {
     if (m.type === 'system') return h('div.chat-line.system', m.text);
@@ -324,11 +331,11 @@ export async function render(root, { params }) {
 
   /* ── Host: co-host invites/requests ── */
   if (isHost) {
-    cleanups.push(L.watchInvites(hostUid, list => {
+    cleanups.push(L.watchInvites(hostUid, thisLiveOnly(list => {
       invites = list;
       seatAccepted();
       paintBar();
-    }));
+    })));
     cleanups.push(B.watchBattleInvites(me, list => {
       battleInvites = list;
       incomingBattles = list.filter(b => (HB.isHostBattle(b) ? HB.isOpen(b) && ['pending', 'accepted'].includes(HB.answerOf(b, me)) : b.status === 'invited' && b.b === me));
@@ -338,7 +345,7 @@ export async function render(root, { params }) {
     }));
     cleanups.push(L.watchLinkInvites(me, list => { linkInvites = list; paintBattleInvite(); }));
   } else {
-    cleanups.push(L.watchMyInvite(hostUid, me, inv => { myInvite = inv; paintInviteBanner(); paintBar(); }));
+    cleanups.push((give => L.watchMyInvite(hostUid, me, inv => give(inv ? [inv] : [])))(thisLiveOnly(([inv]) => { myInvite = inv || null; paintInviteBanner(); paintBar(); })));
   }
 
   /* ── Role switching (viewer ↔ guest) and the video connection ── */
@@ -676,7 +683,7 @@ export async function render(root, { params }) {
     hostUid, me, wrap, chatEl, input: chatInput,
     getPresence: () => presence,
     sessionOf: uid => stage?.peers.get(uid)?.session,
-    watchRequests: cb => L.watchInvites(hostUid, cb),
+    watchRequests: cb => L.watchInvites(hostUid, thisLiveOnly(cb)),
     setBadges: mods => L.setModBadges(hostUid, mods),
     // The host can still mute and delete in their own live while the server can't be reached.
     direct: { mute: (uid, minutes) => L.muteInChat(hostUid, uid, minutes), unmute: uid => L.unmuteInChat(hostUid, uid), deleteMessage: id => L.deleteChat(hostUid, id) },

@@ -40,7 +40,6 @@ const CHOICES = [
 export function mountReadAloud({ me, onStage }) {
   let mode = canRead() && kept() ? 'always' : 'off', queue = [], now = null, timer = null, later = null, free = 0, closed = false, tap = null;
   const seen = new Set(); let said = []; // who wrote what lately, for repeats
-  let first = true;
 
   const waitForTap = () => {
     if (tap) return;
@@ -106,22 +105,21 @@ export function mountReadAloud({ me, onStage }) {
   }
   return {
     get mode() { return mode; },
-    /** The chat as it is now, oldest first. What was there before I came isn't read. */
-    chat(msgs) {
+    /** The chat as it is now, oldest first. isNew: written in this live, while I'm here; the rest isn't read. */
+    chat(msgs, isNew) {
       const ids = new Set(msgs.map(m => m.id));
       queue = queue.filter(q => !q.id || ids.has(q.id)); // deleted meanwhile
       if (now?.id && !ids.has(now.id)) { const u = now.u; hush(); done(u); }
       for (const m of msgs) {
         if (seen.has(m.id)) continue;
         seen.add(m.id);
-        if (first || mode === 'off' || closed || m.type !== 'chat' || m.userId === me) continue;
+        if (!isNew(m) || mode === 'off' || closed || m.type !== 'chat' || m.userId === me) continue;
         const say = spoken(m), key = `${m.userId} ${plain(m.text).toLowerCase()}`, t = Date.now();
         said = said.filter(x => t - x.t < REPEAT_MS);
         if (!say || said.filter(x => x.key === key).length >= REPEATS) continue; // the same person, over and over
         said.push({ key, t });
         queue.push({ id: m.id, say });
       }
-      first = false;
       if (queue.length > WAITING) queue = queue.slice(-WAITING);
       next();
     },
