@@ -1,6 +1,6 @@
 // GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/live-video.js + legends/shared/accounts.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/shared/live-mod.js + legends/worker/rtc-api.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/worker/cloud-usage.js + legends/worker/media-api.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
 // For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild with `npm run build:worker`.
-// esbuild 0.28.2 · sources sha256 2fee371ee0ae91563b0a305c6e913eab280e2d28aed7ccd0748cbe9e62393a0c
+// esbuild 0.28.2 · sources sha256 34fa361026e767f3d70bc36bfe22edec37271b03960d754128da57a947a95f4a
 
 // legends/shared/gift-catalog.js
 var GIFTS = [
@@ -2012,7 +2012,17 @@ async function opLiveEnd({ A, db, body }) {
     ], result: { ok: true, caseId } };
   });
 }
-function battleRow(b, names) {
+var asStage = (b) => b.kind !== "hosts" ? b : {
+  ...b,
+  kind: "stage",
+  format: `${(b.participants || []).length} hosts`,
+  points: b.scores || {},
+  teamOf: Object.fromEntries((b.participants || []).map((u, i) => [u, `t${i}`])),
+  scores: Object.fromEntries((b.participants || []).map((u, i) => [`t${i}`, b.scores?.[u] || 0])),
+  winner: (b.participants || []).includes(b.winner) ? `t${b.participants.indexOf(b.winner)}` : b.winner
+};
+function battleRow(raw, names) {
+  const b = asStage(raw);
   const nm = (u) => names[u]?.name || b.names?.[u] || "";
   const stage = b.kind === "stage";
   const people = stage ? b.participants || [] : [b.a, b.b].filter(Boolean);
@@ -2042,7 +2052,7 @@ function battleRow(b, names) {
 async function opBattlesList({ db, body, f }) {
   const active = body.status !== "recent";
   const rows = active ? await db.query({ from: "battles", where: f.eq("status", "active"), limit: 100 }) : await db.query({ from: "battles", orderBy: [["createdAt", "DESCENDING"]], limit: Math.min(Math.max(Math.floor(Number(body.limit) || 60), 1), 200) });
-  const names = await namesFor(db, rows.flatMap((b) => b.kind === "stage" ? b.participants || [] : [b.a, b.b]));
+  const names = await namesFor(db, rows.flatMap((b) => b.kind === "duel" || !b.kind ? [b.a, b.b] : b.participants || []));
   return { battles: rows.sort(byDesc("createdAt")).map((b) => battleRow(b, names)), scoring: "taps_only" };
 }
 async function opBattleGet({ db, body, f }) {
@@ -2050,7 +2060,7 @@ async function opBattleGet({ db, body, f }) {
   const b = await db.get(`battles/${id}`);
   if (!b) throw fail(404, "not_found");
   const [names, gifts] = await Promise.all([
-    namesFor(db, b.kind === "stage" ? b.participants || [] : [b.a, b.b]),
+    namesFor(db, b.kind === "duel" || !b.kind ? [b.a, b.b] : b.participants || []),
     db.query({ from: "giftTransactions", where: f.eq("battleId", id), limit: 300 }).catch(() => [])
   ]);
   return { battle: battleRow(b, names), gifts: { count: gifts.length, coins: gifts.reduce((s, g) => s + num2(g.coinAmount), 0), rows: gifts.sort(byDesc("createdAt")).slice(0, 50).map(txRow), note: "Gifts never count toward battle scores. Scores are viewers' taps only." } };
@@ -3515,6 +3525,7 @@ var VIDEO_CFG = "siteSettings/liveVideo";
 var opApprove = (c) => onPerson(c, { perm: "approve", more: (host, t) => [...askOf(host, t), VIDEO_CFG] }, (ctx, T, t) => {
   openRequest(ctx, t);
   if (isBlocked(ctx.room, t)) throw fail(409, "target_blocked");
+  if (ctx.room.battleId && ctx.room.battleKind === "hosts") throw fail(409, "hosts_battle");
   const seats = Object.entries(ctx.room.seats || {}).filter(([, s]) => Number.isInteger(s?.slot));
   if (seats.some(([u]) => u === t)) throw fail(409, "on_stage");
   const guests = (cloudAllowed(ctx.D(VIDEO_CFG), ctx.host, ctx.room.startedAt) ? stageMax(ctx.room) : STAGE) - 1;
@@ -4790,6 +4801,9 @@ async function handleGift(request, env, c) {
         if (context2.id !== b.room || !on) return fail2(400, "bad_context", { reason: "live_not_on" });
         if (!b.teamOf?.[recipientUid]) return fail2(400, "bad_context", { reason: "recipient_not_in_battle" });
         side = String(b.teamOf[recipientUid]);
+      } else if (b.kind === "hosts") {
+        const inIt = (u) => (b.participants || []).includes(u) && !(b.removed || []).includes(u);
+        if (!D.room || !inIt(recipientUid) || !(b.participants || []).includes(context2.id)) return fail2(400, "bad_context", { reason: "recipient_not_in_battle" });
       } else {
         if (recipientUid !== b.a && recipientUid !== b.b) return fail2(400, "bad_context");
         if (!D.room || context2.id !== b.a && context2.id !== b.b) return fail2(400, "bad_context");
@@ -4917,7 +4931,7 @@ async function handleGift(request, env, c) {
     if (stage) {
       writes.push(setDoc(env, c, `liveRooms/${context2.id}/liveMessages/${autoId2()}`, chatLine, { serverTime: ["createdAt"] }));
     } else if (context2.type === "battle") {
-      for (const host of [D.battle.a, D.battle.b]) writes.push(setDoc(env, c, `liveRooms/${host}/liveMessages/${autoId2()}`, chatLine, { serverTime: ["createdAt"] }));
+      for (const host of D.battle.kind === "hosts" ? D.battle.participants : [D.battle.a, D.battle.b]) writes.push(setDoc(env, c, `liveRooms/${host}/liveMessages/${autoId2()}`, chatLine, { serverTime: ["createdAt"] }));
     }
     const statRoom = context2.type === "live" || stage || recipientUid === context2.id ? paths.room : D.recipientRoom ? paths.recipientRoom : null;
     if (isLive && statRoom) writes.push(setDoc(env, c, statRoom, {}, { merge: true, inc: { giftCount: 1 } }));

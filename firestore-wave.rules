@@ -943,7 +943,7 @@ service cloud.firestore {
       let before = get(p).data;
       let after = getAfter(p).data;
       return d.keys().hasOnly(['wins', 'losses', 'draws', 'total', 'streak', 'best', 'lastBattle', 'lastAt', 'updatedAt'])
-        && !isStage(before) && before.status == 'active' && after.status == 'ended'
+        && isDuel(before) && before.status == 'active' && after.status == 'ended'
         && uid in before.participants && request.auth.uid in before.participants
         && recordStepOk(d, resource == null ? {} : resource.data, after.winner == uid, after.winner == 'draw', before.endsAt);
     }
@@ -969,6 +969,109 @@ service cloud.firestore {
     // starts, cancels and finalises; viewers add tap points to one person (and their team)
     // per write. Taps are the only score: gifts never add battle points.
     function isStage(d) { return d.get('kind', 'duel') == 'stage'; }
+    function isDuel(d) { return !(d.get('kind', 'duel') in ['stage', 'hosts']); }
+
+    // Three or four lives battle, everyone for themselves (kind 'hosts',
+    // legends/js/services/host-battle.js): one host challenges two or three others, each answers
+    // for themselves, and it starts with those who accepted. scores = { hostUid: taps }.
+    function isHosts(d) { return d.get('kind', 'duel') == 'hosts'; }
+    function liveRoom(uid) { return get(/databases/$(database)/documents/liveRooms/$(uid)).data; }
+    function hostsCreateOk() {
+      let d = request.resource.data;
+      let inv = d.invited.toSet();
+      return d.keys().hasOnly(['kind', 'a', 'participants', 'invited', 'accepted', 'declined', 'removed', 'names', 'avatars',
+            'status', 'durationSec', 'scores', 'winner', 'round', 'prev', 'createdAt'])
+        && d.a == request.auth.uid && d.status == 'invited' && d.winner == null
+        && d.invited.size() >= 1 && d.invited.size() <= 3 && inv.size() == d.invited.size() && !(request.auth.uid in inv)
+        && d.participants.size() == d.invited.size() + 1 && d.participants.toSet() == inv.union([request.auth.uid].toSet())
+        && d.accepted == [] && d.declined == [] && d.removed == [] && d.scores == {}
+        && d.names is map && d.avatars is map
+        && d.durationSec is int && d.durationSec >= 30 && d.durationSec <= 600
+        && liveRoom(request.auth.uid).get('status', '') == 'live' && liveRoom(request.auth.uid).get('engine', '') == 'livekit';
+    }
+    function hostsStartOk() {
+      let r = resource.data;
+      let d = request.resource.data;
+      let ps = d.participants.toSet();
+      return request.auth.uid == r.a && d.status == 'active'
+        && changed().hasOnly(['status', 'participants', 'scores', 'startsAt', 'endsAt'])
+        && d.participants.size() >= 2 && ps.size() == d.participants.size() && r.a in ps
+        && ps.difference(r.accepted.toSet().union([r.a].toSet())).size() == 0
+        && d.scores.keys().toSet() == ps && d.scores.values().toSet() == [0].toSet()
+        && d.startsAt >= request.time.toMillis() - 30000 && d.startsAt <= request.time.toMillis() + 30000
+        && d.endsAt == d.startsAt + r.durationSec * 1000;
+    }
+    function hostsIn(uid) { return uid in resource.data.participants && !(uid in resource.data.removed); }
+    // The challenger ends it for everybody; anyone in it does when only two are left.
+    function hostsCancelOk() {
+      let r = resource.data;
+      return request.resource.data.status == 'cancelled' && changed().hasOnly(['status'])
+        && (request.auth.uid == r.a
+          || (r.status == 'active' && hostsIn(request.auth.uid) && r.participants.size() - r.removed.size() <= 2));
+    }
+    // A host takes themselves out, or somebody whose live is over (or whose phone went quiet).
+    function hostsGone(uid) {
+      let r = liveRoom(uid);
+      return r.get('status', '') != 'live'
+        || (r.get('awayAt', 0) > 0 && request.time.toMillis() - r.awayAt > 40000)
+        || (r.get('heartbeatAt', 0) > 0 && request.time.toMillis() - r.heartbeatAt > 170000);
+    }
+    function hostsOutOk() {
+      let r = resource.data;
+      let d = request.resource.data;
+      return changed().hasOnly(['removed', 'scores', 'out']) && request.time.toMillis() < r.endsAt
+        && hostsIn(request.auth.uid) && hostsIn(d.out) && r.participants.size() - r.removed.size() >= 3
+        && d.removed.size() == r.removed.size() + 1 && d.removed.toSet() == r.removed.toSet().union([d.out].toSet())
+        && d.scores.diff(r.scores).affectedKeys() == [d.out].toSet() && !(d.out in d.scores)
+        && (d.out == request.auth.uid || hostsGone(d.out));
+    }
+    function hostsTapOk() {
+      let r = resource.data;
+      let d = request.resource.data;
+      let n = d.scores[d.tap] - r.scores[d.tap];
+      return changed().hasOnly(['scores', 'tap']) && hostsIn(d.tap)
+        && request.time.toMillis() >= r.startsAt - 2000 && request.time.toMillis() <= r.endsAt + 2000
+        && d.scores.diff(r.scores).affectedKeys().hasOnly([d.tap]) && n is int && n >= 1 && n <= 25;
+    }
+    // Host i (if there is one, still in it): fewer taps than v / this battle is in their record.
+    function hostsBelow(r, i, uid, v) { return r.participants.size() <= i || r.participants[i] == uid || r.scores.get(r.participants[i], -1) < v; }
+    function hostsTop(r, uid) {
+      let v = r.scores.get(uid, -1);
+      return v >= 0 && hostsBelow(r, 0, uid, v) && hostsBelow(r, 1, uid, v) && hostsBelow(r, 2, uid, v) && hostsBelow(r, 3, uid, v);
+    }
+    function hostsNotTop(r, i) { return r.participants.size() <= i || !hostsTop(r, r.participants[i]); }
+    function hostsRecOk(r, i, id) {
+      return r.participants.size() <= i || r.participants[i] in r.removed
+        || getAfter(/databases/$(database)/documents/battleStats/$(r.participants[i])).data.get('lastBattle', '') == id;
+    }
+    function hostsFinishOk(id) {
+      let r = resource.data;
+      let w = request.resource.data.winner;
+      return changed().hasOnly(['status', 'winner', 'endedAt']) && request.resource.data.status == 'ended'
+        && request.resource.data.endedAt == request.time
+        && hostsIn(request.auth.uid) && request.time.toMillis() >= r.endsAt - 2000
+        && (w == 'draw' ? (hostsNotTop(r, 0) && hostsNotTop(r, 1) && hostsNotTop(r, 2) && hostsNotTop(r, 3)) : hostsTop(r, w))
+        && hostsRecOk(r, 0, id) && hostsRecOk(r, 1, id) && hostsRecOk(r, 2, id) && hostsRecOk(r, 3, id);
+    }
+    function hostsUpdateOk(id) {
+      let r = resource.data;
+      return (r.status == 'invited' && (guestAnswerOk() || hostsStartOk() || hostsCancelOk()))
+        || (r.status == 'active' && (hostsTapOk() || hostsOutOk() || hostsCancelOk() || hostsFinishOk(id)));
+    }
+    // Their Host vs Host record counts it, only in the write that ends it: the top wins, a shared
+    // top is a draw for those who share it, everyone else loses.
+    function hostsRecordOk(uid) {
+      let d = request.resource.data;
+      let b = getAfter(/databases/$(database)/documents/battles/$(d.get('lastBattle', '-'))).data;
+      let v = b.scores.get(uid, -1);
+      return d.keys().hasOnly(['wins', 'losses', 'draws', 'total', 'streak', 'best', 'lastBattle', 'lastAt', 'updatedAt'])
+        && isHosts(b) && b.status == 'ended' && b.endedAt == request.time
+        && uid in b.participants && !(uid in b.removed) && request.auth.uid in b.participants
+        && recordStepOk(d, resource == null ? {} : resource.data, b.winner == uid,
+             b.winner == 'draw' && hostsAtTop(b, 0, v) && hostsAtTop(b, 1, v)
+               && hostsAtTop(b, 2, v) && hostsAtTop(b, 3, v), b.endsAt);
+    }
+    function hostsAtTop(b, i, v) { return b.participants.size() <= i || b.scores.get(b.participants[i], -1) <= v; }
     function stageCreateOk() {
       let d = request.resource.data;
       let room = get(/databases/$(database)/documents/liveRooms/$(request.auth.uid)).data;
@@ -1173,8 +1276,10 @@ service cloud.firestore {
         && (isGuests(request.resource.data) ? guestLobbyCreateOk() : stageCreateOk())
         && accountOk() && featureOn('battles');
       allow update: if isSignedIn() && isStage(resource.data) && stageUpdateOk(battleId);
+      allow create: if nonAnon() && isHosts(request.resource.data) && hostsCreateOk() && accountOk() && featureOn('battles');
+      allow update: if isSignedIn() && isHosts(resource.data) && hostsUpdateOk(battleId);
       allow create: if nonAnon()
-        && !isStage(request.resource.data)
+        && isDuel(request.resource.data)
         && accountOk() && featureOn('battles')
         && request.resource.data.a == request.auth.uid
         && request.resource.data.b != request.auth.uid
@@ -1182,7 +1287,7 @@ service cloud.firestore {
         && request.resource.data.status == 'invited'
         && request.resource.data.scoreA == 0 && request.resource.data.scoreB == 0
         && request.resource.data.durationSec >= 30 && request.resource.data.durationSec <= 600;
-      allow update: if isSignedIn() && !isStage(resource.data) && (
+      allow update: if isSignedIn() && isDuel(resource.data) && (
         // opponent accepts: timed window must match the configured duration
         (request.auth.uid == resource.data.b && resource.data.status == 'invited'
           && request.resource.data.status == 'active'
@@ -1215,7 +1320,7 @@ service cloud.firestore {
     // and best win streak. Changed only together with finishing a duel (battleRecordOk above).
     match /battleStats/{uid} {
       allow read: if isSignedIn();
-      allow create, update: if isSignedIn() && battleRecordOk(uid);
+      allow create, update: if isSignedIn() && (battleRecordOk(uid) || hostsRecordOk(uid));
       allow delete: if false;
       // battleStats/{uid}/modes/guests — their Host vs Guests record, the same fields, kept
       // apart from the Host vs Host one. Changed only with the guest battle it counts.
