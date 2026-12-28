@@ -20,7 +20,8 @@ const { kit, H, wait, until } = require('./live-mods-kit.cjs');
   const clear = () => Promise.all([ana, vic].map(x => x.page.evaluate(() => { window.__said = []; window.__arrived = 0; })));
   const flames = x => x.page.evaluate(() => Number(document.querySelector('[data-room-flames]')?.textContent.trim()));
   const line = (id, extra) => H.adminSet(`liveRooms/${ana.uid}/liveMessages/${id}`, { type: 'chat', userId: sam.uid, name: 'Sam View', avatar: '', createdAt: new Date(), ...extra });
-  const end = async () => { await K.closeSheets(ana); await ana.page.click('[data-end-live]'); await K.yes(ana); await until(async () => (await K.roomDoc(ana)).status === 'ended', 10000); };
+  const end = async () => { await K.closeSheets(ana); await ana.page.click('[data-end-live]'); await K.yes(ana); await until(async () => (await K.roomDoc(ana)).status === 'ended', 10000);
+    await ana.page.waitForFunction(() => location.hash.startsWith('#/legend/')); }; // the app takes them to their Legend File
 
   section('1. the first live');
   await K.startLive(ana, 'One'); await K.join(ana, vic); await wait(1500);

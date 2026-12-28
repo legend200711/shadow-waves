@@ -62,6 +62,7 @@ const { kit, H, wait, until, OUT } = require('./live-mods-kit.cjs');
     ok(await hears(vic, `second ${how}`, 9000) && (await said(vic)).filter(t => t.includes(`first ${how}`)).length === 1, `${what}: both comments are heard, once each`);
   }
   await choose(vic, 'off'); await clear(vic); await vic.page.click('[data-read="live"]'); ok(await hears(vic, 'Comments will be read'), 'off and on again');
+  await until(() => vic.page.evaluate(() => !speechSynthesis.speaking)); await wait(300); // a tap while it is being said changes nothing
   await clear(vic); await vic.page.click('[data-read="live"]'); ok(await hears(vic, 'Comments will be read'), 'tapping it again says it again');
   await clear(vic); await line('r1', 'hi'); await wait(400); await line('r2', 'hi'); ok(await until(async () => (await said(vic)).length === 2, 5000), 'saying hi twice is read twice'); await K.closeSheets(vic);
 
