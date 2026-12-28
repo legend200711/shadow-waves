@@ -1124,9 +1124,9 @@ export async function render(root, { params }) {
     const p = linkCtl?.partner; if (!p) return;
     const body = h('div', h('p.small.muted', `You and ${p.name} stay in your own lives and stay linked afterwards. Only viewers' taps score.`),
       h('div.duel-pick', (B.DUEL_LENGTHS || [60, 180, 300]).map(sec => h('button.btn.btn-block', { 'data-duel-pick': String(sec), onclick: async e => {
-        e.currentTarget.disabled = true;
+        const btn = e.currentTarget; btn.disabled = true;
         try { await sendChallenge({ hostId: p.uid, hostName: p.name, hostAvatar: p.avatar }, sec); document.querySelectorAll('.scrim').forEach(x => x.click()); }
-        catch (x) { toast(errMsg(x), { type: 'error' }); e.currentTarget.disabled = false; }
+        catch (x) { toast(errMsg(x), { type: 'error' }); btn.disabled = false; }
       } }, raw(icon('battle', 16)), `${sec / 60} minute battle`))));
     openSheet({ title: `Battle ${p.name}`, content: body });
   }

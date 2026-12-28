@@ -86,7 +86,7 @@ export function guestSetupPanel({ hostUid, getPeople, getLobby, onInviteViewers,
             picked.has(g.uid) ? 'Invited' : 'Invite')))),
         err ? h('p.small.gb-warn', { 'data-guest-error': '1' }, err) : null,
         h('button.btn.btn-primary.btn-block', { 'data-send-invites': '1', disabled: !!err, onclick: async e => {
-          e.currentTarget.disabled = true;
+          const btn = e.currentTarget; btn.disabled = true; // (the event forgets it during the wait)
           const now = getPeople(), host = now.find(p => p.uid === hostUid) || {};
           try {
             const state = battleState();
@@ -95,7 +95,7 @@ export function guestSetupPanel({ hostUid, getPeople, getLobby, onInviteViewers,
             toast(`Invitation${picked.size === 1 ? '' : 's'} sent.`);
             picked = null; hostPlays = null;
             onSent?.();
-          } catch (x) { toast(x.code === 'permission-denied' ? 'Host vs Guests battles aren\'t available yet.' : errMsg(x), { type: 'error' }); e.currentTarget.disabled = false; }
+          } catch (x) { toast(x.code === 'permission-denied' ? 'Host vs Guests battles aren\'t available yet.' : errMsg(x), { type: 'error' }); btn.disabled = false; }
         } }, raw(icon('send', 16)), `Send ${n || ''} invitation${n === 1 ? '' : 's'}`)]);
   }
 
@@ -144,9 +144,9 @@ export function guestSetupPanel({ hostUid, getPeople, getLobby, onInviteViewers,
       h('button.btn.btn-block.gb-cancel', { 'data-cancel-invites': '1', onclick: () => cancel(lobby) }, 'Cancel invitations'));
   }
   async function start(e, lobby) {
-    e.currentTarget.disabled = true;
+    const btn = e.currentTarget; btn.disabled = true;
     try { await GB.startGuestBattle(getLobby() || lobby, getPeople()); onStarted?.(); }
-    catch (x) { toast(errMsg(x), { type: 'error' }); e.currentTarget.disabled = false; }
+    catch (x) { toast(errMsg(x), { type: 'error' }); btn.disabled = false; }
   }
   async function cancel(lobby) {
     const yes = await confirmSheet({ title: 'Cancel the invitations?', message: 'Nobody is taken off the stage. You can send new invitations any time.', confirm: 'Cancel invitations', danger: true });
@@ -169,8 +169,8 @@ export function lobbyBanner({ lobby, people, hostUid, onManage, onStarted }) {
           `${count('accepted')} accepted · ${count('pending')} waiting${count('declined') ? ` · ${count('declined')} declined` : ''}`)),
       h('button.btn.btn-xs', { 'data-lobby-manage': '1', onclick: () => onManage?.() }, 'Manage'),
       h('button.btn.btn-xs.btn-primary', { 'data-lobby-start': '1', disabled: !!err, title: err || '', onclick: async e => {
-        e.currentTarget.disabled = true;
-        try { await GB.startGuestBattle(lobby, people); onStarted?.(); } catch (x) { toast(errMsg(x), { type: 'error' }); e.currentTarget.disabled = false; }
+        const btn = e.currentTarget; btn.disabled = true;
+        try { await GB.startGuestBattle(lobby, people); onStarted?.(); } catch (x) { toast(errMsg(x), { type: 'error' }); btn.disabled = false; }
       } }, comp.length >= 2 ? `Start · ${comp.length}` : 'Start')),
     h('div.gb-banner-list', lobby.invited.map(u => {
       const a = GB.answerOf(lobby, u);
@@ -187,9 +187,9 @@ export function inviteCard({ lobby, me, hostName, hostAvatar }) {
   const others = lobby.invited.filter(u => u !== me).map(u => lobby.names?.[u] || 'Legend');
   const who = [lobby.hostPlays ? `${hostName} (host)` : null, ...others].filter(Boolean);
   const answerBtn = (yes, label, primary) => h(`button.btn.${answer === 'pending' ? 'btn-sm' : 'btn-xs'}${primary ? '.btn-primary' : ''}`, { [yes ? 'data-accept-guest-battle' : 'data-decline-guest-battle']: lobby.id, onclick: async e => {
-    e.currentTarget.disabled = true;
+    const btn = e.currentTarget; btn.disabled = true;
     try { await GB.answerInvite(lobby, me, yes); toast(yes ? 'You\'re in. The host starts the battle.' : 'Declined. You stay on stage.'); }
-    catch (x) { toast(errMsg(x), { type: 'error' }); e.currentTarget.disabled = false; }
+    catch (x) { toast(errMsg(x), { type: 'error' }); btn.disabled = false; }
   } }, label);
   if (answer === 'pending') {
     return h('div.invite-banner.gb-invite', { 'data-guest-invite': lobby.id },
