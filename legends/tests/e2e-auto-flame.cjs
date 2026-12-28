@@ -66,8 +66,21 @@ const { kit, H, wait, until, OUT } = require('./live-mods-kit.cjs');
   ok(await until(async () => !(await isOn(other)), 8000), 'linked with another live: off');
   await H.adminPatch(`liveRooms/${ana.uid}`, { link: null }); await wait(1500);
   await K.closeSheets(other); await open(other); await flip(other); await until(() => isOn(other), 8000);
-  await limit(0); ok(await until(async () => !(await isOn(other)), 8000) && await told(other, /The host turned Auto Flame off/), 'the host switches it off: off for everybody');
+  await limit(0); ok(await until(async () => !(await isOn(other)), 8000) && await told(other, /turned off for this live/), 'the host switches it off: off for everybody');
   await limit(5); await speed(other, { last: 3000 }); await K.closeSheets(other); await open(other); await flip(other); await until(() => isOn(other), 8000);
   ok(await until(async () => !(await isOn(other)), 8000) && await told(other, /still here/), 'after its time it goes off');
+
+  section('5. a phone that is working hard');
+  const hard = x => x.page.evaluate(() => { window.__legendsStages.filter(s => s.active).at(-1).health = 'bad'; });
+  await speed(other, { last: 600000 }); await H.go(has.page, `/live/${ana.uid}`); await until(async () => (await K.playing(has)).includes(ana.uid), 40000);
+  for (const x of [has, other]) { await K.closeSheets(x); await open(x); await flip(x); await until(() => isOn(x), 8000); }
+  await hard(other);
+  ok(await until(async () => !(await isOn(other)), 9000) && await told(other, /phone is working hard/), 'a viewer\'s: off for them, and they are told');
+  ok(await sw(other).isDisabled() && /stays off/.test(await note(other)), 'and it stays off for them');
+  ok(await isOn(has) && (await K.roomDoc(ana)).autoFlame === 5, 'for the others it goes on');
+  await hard(ana);
+  ok(await until(async () => (await K.roomDoc(ana)).autoFlame === 0 && !(await isOn(has)), 12000), 'the host\'s: off for everybody');
+  await K.closeSheets(ana); await open(ana);
+  ok(await ana.page.locator('[data-auto-limit="5"]').isDisabled() && /stays off/.test(await ana.page.locator('[data-auto-using]').textContent()), 'and it stays off for this live');
   await K.closeSheets(ana); await K.finish('Auto Flame');
 })().catch(e => { console.error('CRASH', e); process.exit(1); });
