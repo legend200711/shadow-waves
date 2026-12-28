@@ -240,7 +240,7 @@ export async function render(root, { params }) {
   }));
 
   /* ── Phone health ── a phone that can't keep up is told, and so is the host (services/phone-health.js) */
-  let struggling = {};
+  let struggling = {}, netTold = 0;
   cleanups.push(reportHealth(hostUid, me, {
     read: () => (stage?.active && room && !ended ? { ...stage.load(), role } : null),
     warn: ({ charging }) => {
@@ -361,6 +361,7 @@ export async function render(root, { params }) {
         onState: s => {
           if (stage !== st) return;
           if (s === 'audio-blocked') showAudioUnlock();
+          if (s === 'net-bad' && Date.now() - netTold > 5 * 60000) { netTold = Date.now(); toast('Your internet is slow. Your video is lighter now, so your sound stays clear.', { ms: 8000 }); }
           if (s === 'connected') videoNote = '';
           if (s === 'full') videoNote = `This live is full — video is limited to ${st.limit || MAX_VIDEO_VIEWERS} viewers. You can still chat.`;
           paintStage();
@@ -551,7 +552,7 @@ export async function render(root, { params }) {
       ? h(`span.tl-mic${talking ? '.talking' : ''}`, { 'data-mic-state': 'on', title: 'Microphone on' }, raw(icon('mic', 12)))
       : h('span.tl-mic.off', { 'data-mic-state': forced ? 'muted' : 'off', title: forced ? 'Muted by the host' : 'Microphone off' }, raw(icon('micOff', 12)));
     const cam = p && !p.camOn ? h('span.tl-cam.off', { 'data-cam-state': seat?.forceCamOff ? 'blocked' : 'off', title: seat?.forceCamOff ? 'Camera turned off by the host' : 'Camera off' }, raw(icon('camOff', 12))) : null;
-    const q = !p ? 'wait' : p.isLocal || p.quality === 'good' ? 'good' : p.quality === 'poor' || p.quality === 'lost' ? p.quality : 'wait';
+    const q = !p ? 'wait' : p.quality === 'good' ? 'good' : p.quality === 'poor' || p.quality === 'lost' ? p.quality : 'wait';
     const net = h(`i.q-dot.${q}`, { 'data-net': q, title: { good: 'Connected', poor: 'Weak connection', lost: 'Connection lost', wait: 'Connecting…' }[q] });
     const photo = avatar({ displayName: person.name, avatar: person.avatar }, 'xs');
     Object.assign((photo.querySelector?.('.av') || photo).dataset, { rec: '', recFill: '#1a3a6e' });

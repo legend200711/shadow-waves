@@ -5,7 +5,7 @@
  *
  * Groups (default: quick):
  *   static   syntax, imports, JSON, version, pre-cache and Worker bundle checks (Node only)
- *   unit     suites with no servers: verify-id-token, web-push and cloud-video-keys (Node), webm-engine, sw-update and legacy-xss (Chromium)
+ *   unit     suites with no servers: verify-id-token, net-quality, web-push and cloud-video-keys (Node), webm-engine, sw-update and legacy-xss (Chromium)
  *   rules    Firestore and Realtime Database rules, against the Firebase emulators
  *   api      the Worker's API, against the emulators and the local Worker
  *   e2e      the app in Chromium, against the emulators, the local Worker and a static server
@@ -57,7 +57,7 @@ const groups = [...new Set(wanted.flatMap(g => ALIAS[g] || [g]))];
 // ── Suites ───────────────────────────────────────────────────────────────────
 // Files in legends/tests that are not suites: shared helpers, dev scripts, this runner.
 const HELPERS = new Set(['harness.cjs', 'fake-realtime.cjs', 'stage-check.cjs', 'live-mods-kit.cjs', 'push-kit.cjs', 'push-browser.cjs', 'smoke-auth.cjs', 'worker-dev.mjs', 'r2-memory.mjs', 'run.mjs', 'syntax-check.mjs']);
-const UNIT = new Set(['verify-id-token.cjs', 'cloud-video-keys.cjs', 'web-push.cjs', 'webm-engine.cjs', 'sw-update.cjs', 'legacy-xss.cjs']);
+const UNIT = new Set(['verify-id-token.cjs', 'net-quality.cjs', 'cloud-video-keys.cjs', 'web-push.cjs', 'webm-engine.cjs', 'sw-update.cjs', 'legacy-xss.cjs']);
 const groupOf = f => UNIT.has(f) ? 'unit' : f === 'worker-prod-auth.cjs' ? 'worker' : f.startsWith('api-') ? 'api'
   : f.startsWith('e2e-') ? 'e2e' : f.endsWith('-rules.cjs') ? 'rules' : null;
 const SERVERS_FOR = { unit: [], rules: ['emulators'], api: ['emulators', 'worker'], e2e: ['emulators', 'worker', 'static'], worker: ['emulators'] };
