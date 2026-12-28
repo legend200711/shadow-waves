@@ -32,7 +32,7 @@ const act = (tag, attrs, label, run) => h(tag, { ...attrs, onclick: async e => {
 } }, label);
 
 export function mountHostBattle(container, { battleId, hostUid, isHost, getRoom, getLink, onActiveChange, onChange, onGift, onRematch, heardHere = () => false }) {
-  let battle = null, phase = 'none', active = false, destroyed = false, finishing = false, hudKey = '', overlayKind = null, last = null;
+  let battle = null, phase = 'none', active = false, destroyed = false, finishing = false, hudKey = '', overlayKind = null, last = null, drawnPhase = 'none';
   const others = new Map(); // the other hosts: uid → { parts, note, room, stop() }
   const audioEls = new Map(), removing = new Set();
   B.startClock();
@@ -174,7 +174,7 @@ export function mountHostBattle(container, { battleId, hostUid, isHost, getRoom,
   }
   function tick() {
     if (!battle || destroyed || !active) return;
-    const was = phase, t = B.serverNow();
+    const t = B.serverNow();
     phase = B.phaseOf(battle, t);
     if (isHost && phase === 'finishing' && !finishing) {
       // The first host's phone decides it, the next one's a few seconds later if it hasn't.
@@ -189,7 +189,7 @@ export function mountHostBattle(container, { battleId, hostUid, isHost, getRoom,
       HB.takeOut(battleId, uid).catch(e => { console.warn('[host battle] out', e.code || e); setTimeout(() => removing.delete(uid), 4000); });
     }
     paint(); paintOverlay();
-    if (was !== phase) onChange?.();
+    if (drawnPhase !== phase) { drawnPhase = phase; onChange?.(); }
   }
   let out = '';
   const unsub = B.watchBattle(battleId, b => {

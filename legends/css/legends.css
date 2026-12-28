@@ -923,10 +923,12 @@ body:has(.live-setup) .toasts { top: calc(var(--safe-t) + 62px); bottom: auto; }
 .battle-meta .vs { font-family: var(--font-display); font-weight: 900; font-size: 13px; letter-spacing: .06em; padding: 2px 8px; border-radius: 8px; color: #fff; background: linear-gradient(135deg, var(--side-a), var(--side-b)); box-shadow: 0 0 14px rgba(122,107,255,.55); }
 .sb-overlay { display: contents; }
 /* Three or four hosts battling (ui/host-battle-ui.js). */
-.hb-hosts { flex-wrap: wrap; justify-content: center; }
-.hb-hosts .dp-host { flex: 0 1 72px; min-width: 0; }
+.hb-hosts { justify-content: center; gap: 6px; }
+.hb-hosts .dp-host { flex: 1 1 0; min-width: 0; max-width: 96px; font-size: 12px; }
 .hb-hud .gb-board { grid-template-columns: 1fr 1fr; }
-.hb-lobby .gb-banner-list { margin-top: 8px; }
+.hb-lobby .gb-banner-list { margin-top: 8px; display: grid; gap: 5px; }
+.hb-lobby .gb-mini { max-width: none; width: 100%; }
+.hb-lobby .gb-mini > .truncate { flex: 1; }
 /* The results never cover the header, the live's buttons or the bottom bar (Leave stage, End live,
    the microphone): they sit centred in the area between them, which live-room.js measures on every
    screen, and scroll inside when there is more to read than room. */
