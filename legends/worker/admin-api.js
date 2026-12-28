@@ -28,6 +28,7 @@ import { oldSiteCopy } from '../shared/accounts.js';
 import { revenueOps, myEarnings } from './revenue-api.js';
 import { cloudVideoReady, cloudVideoCheck, relayCheck } from './rtc-api.js';
 import { opDataGet, opDataLimit } from './cloud-usage.js';
+import { opAccessGet, opAccessSave, opAccessPerson, earlyPlace } from './live-access.js';
 import {
   ROLES, ASSIGNABLE_ROLES, ROLE_PERMISSIONS, RANK, permissionsFor, isGrantable, WALLET_LIMITS, restrictionOf,
 } from '../shared/admin-roles.js';
@@ -236,7 +237,16 @@ function services(env, c, H) {
     if (!r.ok) throw fail(r.status === 403 || r.status === 401 ? 403 : 502, 'auth_admin_unavailable', { reason: d.error?.message || `HTTP ${r.status}` });
     return d;
   }
-  return { rtdb, authAdmin };
+  /** One page of the accounts (1,000), with when each signed up. */
+  async function authList(next = '') {
+    const base = emu ? `http://${env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099'}/identitytoolkit.googleapis.com/v1` : 'https://identitytoolkit.googleapis.com/v1';
+    const token = emu ? 'owner' : await H.serviceTokenFor(env, AUTH_SCOPES);
+    const r = await fetch(`${base}/projects/${c.projectId}/accounts:batchGet?${new URLSearchParams({ maxResults: '1000', ...(next ? { nextPageToken: next } : {}) })}`, { headers: { Authorization: `Bearer ${token}` } });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw fail(502, 'auth_admin_unavailable', { reason: d.error?.message || `HTTP ${r.status}` });
+    return d;
+  }
+  return { rtdb, authAdmin, authList };
 }
 
 /* ═══════════════ TOTP (RFC 6238) two-factor sign-in ═══════════════ */
@@ -1628,6 +1638,10 @@ const OPS = {
   analytics:                { fn: opAnalytics, perm: 'analytics.view' },
   'data/get':               { fn: opDataGet, perm: 'settings.manage' },
   'data/limit':             { fn: opDataLimit, perm: 'settings.manage' },
+  // Who may go live (live-access.js)
+  'liveaccess/get':         { fn: x => opAccessGet(x, OWNER_UID), perm: 'settings.manage' },
+  'liveaccess/save':        { fn: x => opAccessSave(x, OWNER_UID), perm: 'settings.manage' },
+  'liveaccess/person':      { fn: x => opAccessPerson(x, OWNER_UID), perm: 'settings.manage' },
   'settings/get':           { fn: opSettingsGet, perm: 'settings.manage' },
   'settings/save':          { fn: opSettingsSave, perm: 'settings.manage' },
   'audit/list':             { fn: opAuditList, perm: 'audit.view' },
@@ -1696,9 +1710,10 @@ async function handlePing(request, env, c, H, db, f) {
   if (!claims) return H.json(c, 401, { error: 'unauthenticated' });
   const uid = claims.sub;
   memRate(uid, 'ping');
-  const m = await db.getMany([`users/${uid}`, `adminRoles/${uid}`]);
+  const m = await db.getMany([`users/${uid}`, `adminRoles/${uid}`, 'siteSettings/liveAccess']);
   const u = m.get(`users/${uid}`), rec = roleOf(uid, m.get(`adminRoles/${uid}`));
   const [counted, announcements] = await Promise.all([recordActivity(db, uid, u).catch(() => false), activeAnnouncements(db, f)]);
+  await earlyPlace(db, uid, u, m.get('siteSettings/liveAccess')).catch(e => console.warn('[live-access] place', e.message));
   // The host's app reports a live it just started: counted once per live, only if the room says so.
   if (body.live && u) {
     const room = await db.get(`liveRooms/${uid}`).catch(() => null);

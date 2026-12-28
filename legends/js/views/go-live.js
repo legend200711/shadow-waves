@@ -4,6 +4,7 @@ import { icon } from '../ui/icons.js';
 import { navigate } from '../core/router.js';
 import { startRoom, goLiveRefusal } from '../services/live.js';
 import { ping } from '../services/presence.js';
+import { liveAccess, liveAccessText, onLiveAccess } from '../services/live-access.js';
 import { LIVE_CATEGORIES } from '../core/config.js';
 import { toast, errMsg } from '../ui/toast.js';
 import { giftingOpen } from '../core/android-app.js';
@@ -22,6 +23,15 @@ export async function render(root) {
   const video = h('video', { autoplay: true, muted: true, playsInline: true });
   const status = h('div.small.muted', { 'data-live-status': '1' });
   const hint = h('p.tiny.muted', { role: 'status', 'data-live-hint': '1' });
+  // How many followers going live takes, when the LEGENDS team asks for some.
+  const access = h('p.small.ls-access', { role: 'status', 'data-live-access': '1' });
+  let asked = false;
+  const paintAccess = () => {
+    const a = liveAccess(); access.textContent = liveAccessText(a); access.classList.toggle('hidden', !access.textContent);
+    if (a && !a.keeps && a.places && !asked) { asked = true; ping(); } // a new member: the check-in gives one of the places left
+  };
+  const stopAccess = [onLiveAccess(paintAccess), store.subscribe(paintAccess)];
+  paintAccess();
   const title = h('input.input', { id: 'liveTitle', placeholder: 'What\'s happening on your live?', maxlength: 80 });
   const chips = h('div.chips.ls-cats', { role: 'group', 'aria-label': 'Category' });
   const paintChips = () => mount(chips, ...LIVE_CATEGORIES.map(c => h(`button.chip${c === cat ? '.active' : ''}`, { type: 'button', 'aria-pressed': String(c === cat), onclick: () => { cat = c; paintChips(); } }, c)));
@@ -57,7 +67,7 @@ export async function render(root) {
   const splitTop = h('button.pill.pill-dark.ls-split-top', { type: 'button', 'data-split-top': '1', onclick: openSplitSheet }, 'Gifts 80% you / 20% LEGENDS · Guest boxes 80% guest / 20% you');
   root.append(h('div.live-setup', video,
     h('div.room-top', h('button.round-btn', { 'aria-label': 'Close', onclick: () => navigate('/create') }, raw(icon('close', 20))), splitTop, h('div.grow'), h('span.pill.pill-dark', 'PREVIEW')),
-    h('div.ls-panel', h('div', h('h2', 'Go Live'), title, chips, h('div.ls-group', recordRow, modRow, splitRow), status, goBtn, hint))));
+    h('div.ls-panel', h('div', h('h2', 'Go Live'), title, chips, h('div.ls-group', recordRow, modRow, splitRow), access, status, goBtn, hint))));
 
   /** The browser's own answer (allowed, refused, no camera): the preview, or what to do without it. */
   async function openCamera() {
@@ -97,5 +107,5 @@ export async function render(root) {
     } catch (e) { toast(errMsg(e), { type: 'error' }); go = null; paintGo(); }
   }
   openCamera(); // not awaited: the page (and leaving it) works while the browser is asking
-  return () => { left = true; go = null; stream?.getTracks().forEach(t => t.stop()); };
+  return () => { stopAccess.forEach(f => f()); left = true; go = null; stream?.getTracks().forEach(t => t.stop()); };
 }

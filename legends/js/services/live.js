@@ -20,6 +20,7 @@ import { watchIndexed, desc } from '../core/index-fallback.js';
 import { restrictionOf } from '../../shared/admin-roles.js';
 import { featureOn } from './platform.js';
 import { serverNow, clockSettled, onClock } from '../core/clock.js';
+import { liveAccess, liveAccessText } from './live-access.js';
 import { savedBadges } from './live-mod.js';
 import { mutedUntil } from '../../shared/live-mod.js';
 import { STAGE, CLOUD_STAGE, stageMax } from '../../shared/live-video.js';
@@ -160,6 +161,8 @@ export function goLiveRefusal() {
   if (r.account) return { kind: 'account', text: 'Your account is restricted, so you can\'t go live.' };
   if (r.live) return { kind: 'live', text: `You can't go live until ${new Date(r.live.until).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.` };
   if (!featureOn('live')) return { kind: 'paused', text: 'Going live is paused by the LEGENDS team right now. Try again later.' };
+  const access = liveAccess();
+  if (access && !access.ok) return { kind: 'followers', text: liveAccessText(access) };
   return null;
 }
 

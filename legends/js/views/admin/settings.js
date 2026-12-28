@@ -5,6 +5,7 @@ import { admin } from '../../services/admin.js';
 import { panel, table, badge, userChip, load, dateTime, words, tabs, actionBtn, formSheet, searchInput, emptyBlock } from '../../ui/admin/kit.js';
 import { ROLES, ROLE_PERMISSIONS, PERMISSIONS, OWNER_ONLY } from '../../../shared/admin-roles.js';
 import * as act from '../../ui/admin/actions.js';
+import { liveAccessView } from '../../ui/admin/live-access.js';
 import { toast } from '../../ui/toast.js';
 import { GIFTING_OPEN } from '../../../shared/gift-catalog.js';
 
@@ -19,7 +20,7 @@ const FEATURES = [
 ];
 
 export async function render(el, { can, query, me }) {
-  const TABS = [can('settings.manage') ? ['features', 'Features'] : null, can('settings.manage') ? ['app', 'Application'] : null,
+  const TABS = [can('settings.manage') ? ['features', 'Features'] : null, can('settings.manage') ? ['access', 'Going live'] : null, can('settings.manage') ? ['app', 'Application'] : null,
     can('roles.manage') ? ['roles', 'Admin roles'] : null, can('security.manage') ? ['security', 'Admin security'] : null, ['reference', 'Role reference']].filter(Boolean);
   let tab = TABS.some(t => t[0] === query.get('tab')) ? query.get('tab') : TABS[0][0];
   const head = h('div'), box = h('div');
@@ -30,6 +31,7 @@ export async function render(el, { can, query, me }) {
 function view(tab, me) {
   if (tab === 'roles') return roles(me);
   if (tab === 'reference') return reference();
+  if (tab === 'access') return liveAccessView();
   const box = h('div');
   load(box, () => admin('settings/get'), d => (tab === 'features' ? features(d) : tab === 'app' ? appSettings(d) : security(d)));
   return box;

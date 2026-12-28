@@ -73,8 +73,10 @@ const text = p => p.evaluate(() => document.querySelector('#view').innerText);
   if (conf) await conf.click();
   ok(await until(() => H.adminGet(`waveBlocks/${aUid}_${bUid}`)), 'block saved');
   ok(await until(async () => !(await H.adminGet(`follows/${bUid}_${aUid}`))), 'blocking removes their follow');
+  // follow() does nothing while B's app still lists the follow that the block just removed.
+  await until(() => B.page.evaluate(async uid => !(await import('/legends/js/core/store.js')).store.get().following.has(uid), aUid));
   const bFollow = await B.page.evaluate(async uid => { try { await (await import('/legends/js/services/social.js')).follow(uid); return 'FOLLOWED'; } catch (e) { return e.code || e.message; } }, aUid);
-  ok(bFollow !== 'FOLLOWED', `blocked user cannot re-follow (${bFollow})`);
+  ok(bFollow !== 'FOLLOWED' && !(await H.adminGet(`follows/${bUid}_${aUid}`)), `blocked user cannot re-follow (${bFollow})`);
   await H.go(A.page, '/settings');
   await A.page.click('.set-row >> text=Blocked Legends');
   await A.page.waitForSelector('.sheet .list-item');

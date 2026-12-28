@@ -21,6 +21,7 @@ rules_version = '2';
 //   /waveBlocks/{blockId}          — Wave block records
 //   /notifications/{uid}/items     — per-user notifications
 //   /siteSettings/{doc}            — site-wide config / feature flags
+//   /liveAccess/{uid}              — who keeps live access: first members, always allowed (written by the Worker only)
 //   /featureFlags/{doc}            — client-readable feature toggles
 //   /reports/{docId}               — content reports
 //   /auditLog/{docId}              — admin audit trail
@@ -155,6 +156,22 @@ service cloud.firestore {
     function liveOk() {
       let m = modOf(request.auth.uid);
       return !blockedBy(m) && (m.get('liveUntil', null) == null || m.get('liveUntil', null) <= request.time);
+    }
+    // Who may start a live (siteSettings/liveAccess, legends/shared/live-access.js): everybody while it is off or hasn't
+    // begun; then whoever has the followers, a first member or somebody always allowed (liveAccess), and the admins.
+    function liveAccessOk() {
+      let p = /databases/$(database)/documents/siteSettings/liveAccess;
+      let c = exists(p) ? get(p).data : {};
+      return c.get('enabled', false) != true
+        || c.startAt > request.time
+        || numOf(get(/databases/$(database)/documents/users/$(request.auth.uid)).data, 'followerCount') >= c.followers
+        || onAccessList()
+        || isLegendsOwner(request.auth.uid)
+        || exists(/databases/$(database)/documents/adminRoles/$(request.auth.uid));
+    }
+    function onAccessList() {
+      let p = /databases/$(database)/documents/liveAccess/$(request.auth.uid);
+      return exists(p) && (get(p).data.get('early', false) == true || get(p).data.get('allow', false) == true);
     }
     // siteSettings/features.{name}: on unless the Admin Control Center turned it off.
     function featureOn(name) {
@@ -689,13 +706,13 @@ service cloud.firestore {
         && request.auth.token.firebase.sign_in_provider != 'anonymous'
         && request.resource.data.hostId == request.auth.uid
         && (uid == request.auth.uid || request.resource.data.get('engine', 'legacy') != 'livekit')
-        && liveOk() && featureOn('live');
+        && liveOk() && featureOn('live') && liveAccessOk();
 
       allow update: if isSignedIn()
         && (
           (resource.data.hostId == request.auth.uid
             && seatsOk(uid)
-            && (!goesLive() || (liveOk() && featureOn('live'))))
+            && (!goesLive() || (liveOk() && featureOn('live') && liveAccessOk())))
           // legacy viewers counter + likes
           || (resource.data.get('engine', 'legacy') != 'livekit'
               && changed().hasOnly(['viewers', 'likes']))
@@ -1457,6 +1474,12 @@ service cloud.firestore {
     }
 
     // ── Site Settings / Feature Flags ───────────────────────────────────────
+
+    // Who keeps live access whatever their followers: each Legend reads their own; the Worker writes.
+    match /liveAccess/{uid} {
+      allow get: if isOwner(uid);
+      allow list, write: if false;
+    }
 
     match /siteSettings/{docId} {
       allow read: if true;
