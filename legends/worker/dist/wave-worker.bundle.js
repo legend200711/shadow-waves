@@ -1,6 +1,6 @@
-// GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/live-video.js + legends/shared/accounts.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/shared/live-mod.js + legends/worker/rtc-api.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/worker/cloud-usage.js + legends/worker/media-api.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
+// GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/live-video.js + legends/shared/accounts.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/shared/live-mod.js + legends/worker/rtc-api.js + legends/shared/live-access.js + legends/worker/live-access.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/worker/cloud-usage.js + legends/worker/media-api.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
 // For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild with `npm run build:worker`.
-// esbuild 0.28.2 · sources sha256 86909909f2e8045634a6b56feca2d07a123da813b5b1ba4bb7e4b47ae514f111
+// esbuild 0.28.2 · sources sha256 7ca9cd3f2298465c5a70ce7d6d881efd46f0c5475e0493423753d5e6cf297b20
 
 // legends/shared/gift-catalog.js
 var GIFTS = [
@@ -75,8 +75,8 @@ function splitGift(price, box) {
 }
 function carryCoins(carry, amount) {
   const total = (Number.isSafeInteger(carry) ? carry : 0) + amount;
-  const whole = Math.floor(total / UNIT);
-  return { whole, carry: total - whole * UNIT };
+  const whole2 = Math.floor(total / UNIT);
+  return { whole: whole2, carry: total - whole2 * UNIT };
 }
 var SPLIT_TEXT = Object.freeze({
   host: "80% Host / 20% LEGENDS",
@@ -625,6 +625,120 @@ async function drop(env, c, H, { uid, host, room, uids }) {
   return { closed };
 }
 
+// legends/shared/live-access.js
+var LIVE_ACCESS = { followers: 50, early: 200, maxFollowers: 1e6, maxEarly: 1e3 };
+var whole = (v, or, max) => Number.isInteger(v) && v >= 0 && v <= max ? v : or;
+var liveAccessOf = (s) => ({
+  enabled: s?.enabled === true,
+  followers: whole(s?.followers, LIVE_ACCESS.followers, LIVE_ACCESS.maxFollowers),
+  startAt: typeof s?.startAt?.toMillis === "function" ? s.startAt.toMillis() : Number(s?.startAt) || 0,
+  early: whole(s?.early, LIVE_ACCESS.early, LIVE_ACCESS.maxEarly),
+  earlyCount: whole(s?.earlyCount, 0, LIVE_ACCESS.maxEarly * 2)
+});
+
+// legends/worker/live-access.js
+var CFG = "siteSettings/liveAccess";
+var DOCS = "liveAccess";
+var MAX_PAGES = 15;
+var MAX_READS = 20;
+var person = (u, joined) => ({ uid: u._id, displayName: u.displayName || "", username: u.username || u.usernameLower || "", avatar: u.avatar || "", followers: num2(u.followerCount), joined: joined || null });
+var member = (u) => !!u && !!(u.usernameLower || u.username) && !oldSiteCopy(u);
+async function signUps(db, svc) {
+  try {
+    const all = [];
+    let next = "";
+    for (let i = 0; i < MAX_PAGES; i++) {
+      const d = await svc.authList(next);
+      for (const u of d.users || []) all.push({ uid: u.localId, at: Number(u.createdAt) || 0 });
+      next = d.nextPageToken || "";
+      if (!next || !d.users?.length) break;
+    }
+    return all.sort((a, b) => a.at - b.at || (a.uid < b.uid ? -1 : 1));
+  } catch (e) {
+    console.warn("[live-access] sign-up times", e.extra?.reason || e.message);
+    return (await db.query({ from: "users", orderBy: [["createdAt", "ASCENDING"]], limit: LIVE_ACCESS.maxEarly + 500 })).map((u) => ({ uid: u._id, at: num2(u.createdAt) }));
+  }
+}
+async function plan(db, svc, cfg, ownerUid) {
+  const [docs, joined] = await Promise.all([db.query({ from: DOCS, limit: 5e3 }), signUps(db, svc)]);
+  const at2 = new Map(joined.map((j) => [j.uid, j.at])), rec = new Map(docs.map((d) => [d._id, d]));
+  const users = /* @__PURE__ */ new Map(), read = async (uids) => {
+    for (const u of await db.list(uids.filter((x) => !users.has(x)).map((x) => `users/${x}`))) users.set(u._id, u);
+  };
+  const had = docs.filter((d) => d.early).map((d) => d._id);
+  await read(docs.map((d) => d._id));
+  const order = (a, b) => (at2.get(a) ?? Infinity) - (at2.get(b) ?? Infinity) || 0;
+  const early = had.filter((x) => member(users.get(x))).sort(order).slice(0, cfg.early);
+  const waiting = joined.map((j) => j.uid).filter((x) => x !== ownerUid && !rec.get(x)?.early && !rec.get(x)?.skip);
+  for (let i = 0; early.length < cfg.early && i < waiting.length && i < MAX_READS * 100; i += 100) {
+    const some = waiting.slice(i, i + 100);
+    await read(some);
+    for (const x of some) if (early.length < cfg.early && member(users.get(x))) early.push(x);
+  }
+  early.sort(order);
+  const show = (list) => list.filter((x) => users.get(x)).map((x) => person(users.get(x), at2.get(x)));
+  return { early, had, rec, view: { list: show(early), removed: show(docs.filter((d) => d.skip).map((d) => d._id)), allowed: show(docs.filter((d) => d.allow).map((d) => d._id)) } };
+}
+function listWrites(db, p) {
+  const now = new Set(p.early), had = new Set(p.had);
+  return [
+    ...p.early.filter((x) => !had.has(x)).map((x) => db.set(`${DOCS}/${x}`, { early: true, at: /* @__PURE__ */ new Date() }, { merge: true })),
+    ...p.had.filter((x) => !now.has(x)).map((x) => db.set(`${DOCS}/${x}`, { early: false }, { merge: true })),
+    db.set(CFG, { earlyCount: p.early.length }, { merge: true })
+  ];
+}
+var answer2 = (cfg, p) => ({ ...cfg, earlyCount: p.early.length, ...p.view });
+async function opAccessGet({ db, svc }, ownerUid) {
+  const cfg = liveAccessOf(await db.get(CFG));
+  return answer2(cfg, await plan(db, svc, cfg, ownerUid));
+}
+async function opAccessSave({ A, db, svc, body }, ownerUid) {
+  if (String(body.confirm ?? "").trim().toUpperCase() !== "SAVE") throw fail(400, "confirmation_required", { expected: "SAVE" });
+  const v = body.values || {}, before = liveAccessOf(await db.get(CFG));
+  const number = (k, max) => {
+    const n = Number(v[k]);
+    if (v[k] === null || v[k] === "" || !Number.isInteger(n) || n < 0 || n > max) throw fail(400, "bad_request", { field: k });
+    return n;
+  };
+  if (typeof v.enabled !== "boolean") throw fail(400, "bad_request", { field: "enabled" });
+  const followers = number("followers", LIVE_ACCESS.maxFollowers), early = number("early", LIVE_ACCESS.maxEarly), startAt = number("startAt", 41024448e5);
+  if (v.enabled && !startAt) throw fail(400, "bad_request", { field: "startAt" });
+  if (v.enabled && !followers) throw fail(400, "bad_request", { field: "followers" });
+  const cfg = { enabled: v.enabled, followers, early, startAt }, p = await plan(db, svc, cfg, ownerUid);
+  const set = db.set(CFG, { ...cfg, startAt: startAt ? new Date(startAt) : null, updatedBy: A.uid }, { merge: true, serverTime: ["updatedAt"] });
+  const { earlyCount, ...was } = before;
+  const list = cfg.enabled ? listWrites(db, p) : [];
+  await db.commit([...list, set, audit(db, A, "settings_liveAccess", { targetType: "settings", targetId: "liveAccess", before: was, after: cfg })]);
+  return answer2(cfg, p);
+}
+async function opAccessPerson({ A, db, svc, body }, ownerUid) {
+  const what = { allow: { allow: true }, unallow: { allow: false }, skip: { early: false, skip: true }, unskip: { skip: false } }[body.what];
+  if (!what) throw fail(400, "bad_request", { field: "what" });
+  let uid = body.uid;
+  if (!uid) {
+    const name = String(body.username || "").trim().replace(/^@/, "").toLowerCase();
+    if (!/^[a-z0-9_.]{3,24}$/.test(name)) throw fail(400, "bad_request", { field: "username" });
+    uid = (await db.get(`usernames/${name}`))?.uid;
+    if (!uid) throw fail(404, "user_not_found");
+  }
+  needUid(uid);
+  if (!await db.get(`users/${uid}`)) throw fail(404, "user_not_found");
+  await db.commit([db.set(`${DOCS}/${uid}`, what, { merge: true }), audit(db, A, `live_access_${body.what}`, { targetType: "user", targetId: uid, targetUid: uid })]);
+  const cfg = liveAccessOf(await db.get(CFG)), p = await plan(db, svc, cfg, ownerUid);
+  if (cfg.enabled) await db.commit(listWrites(db, p));
+  return answer2(cfg, p);
+}
+async function earlyPlace(db, uid, u, raw) {
+  const cfg = liveAccessOf(raw);
+  if (!cfg.enabled || cfg.earlyCount >= cfg.early || !member(u)) return false;
+  const mine = `${DOCS}/${uid}`;
+  return db.tx([CFG, mine], async (D) => {
+    const now = liveAccessOf(D(CFG)), me = D(mine);
+    if (!now.enabled || now.earlyCount >= now.early || me?.early || me?.skip) return { writes: [], result: false };
+    return { writes: [db.set(mine, { early: true, at: /* @__PURE__ */ new Date() }, { merge: true }), db.set(CFG, { earlyCount: now.earlyCount + 1 }, { merge: true })], result: true };
+  });
+}
+
 // legends/shared/admin-roles.js
 var ROLES = {
   owner: { label: "Owner", desc: "Full access. One permanent account; no one can give, change or remove it." },
@@ -977,7 +1091,15 @@ function services(env, c, H) {
     if (!r.ok) throw fail(r.status === 403 || r.status === 401 ? 403 : 502, "auth_admin_unavailable", { reason: d.error?.message || `HTTP ${r.status}` });
     return d;
   }
-  return { rtdb, authAdmin };
+  async function authList(next = "") {
+    const base = emu ? `http://${env.FIREBASE_AUTH_EMULATOR_HOST || "127.0.0.1:9099"}/identitytoolkit.googleapis.com/v1` : "https://identitytoolkit.googleapis.com/v1";
+    const token = emu ? "owner" : await H.serviceTokenFor(env, AUTH_SCOPES);
+    const r = await fetch(`${base}/projects/${c.projectId}/accounts:batchGet?${new URLSearchParams({ maxResults: "1000", ...next ? { nextPageToken: next } : {} })}`, { headers: { Authorization: `Bearer ${token}` } });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw fail(502, "auth_admin_unavailable", { reason: d.error?.message || `HTTP ${r.status}` });
+    return d;
+  }
+  return { rtdb, authAdmin, authList };
 }
 var B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 var b32enc = (bytes) => {
@@ -2624,6 +2746,10 @@ var OPS = {
   analytics: { fn: opAnalytics, perm: "analytics.view" },
   "data/get": { fn: opDataGet, perm: "settings.manage" },
   "data/limit": { fn: opDataLimit, perm: "settings.manage" },
+  // Who may go live (live-access.js)
+  "liveaccess/get": { fn: (x) => opAccessGet(x, OWNER_UID), perm: "settings.manage" },
+  "liveaccess/save": { fn: (x) => opAccessSave(x, OWNER_UID), perm: "settings.manage" },
+  "liveaccess/person": { fn: (x) => opAccessPerson(x, OWNER_UID), perm: "settings.manage" },
   "settings/get": { fn: opSettingsGet, perm: "settings.manage" },
   "settings/save": { fn: opSettingsSave, perm: "settings.manage" },
   "audit/list": { fn: opAuditList, perm: "audit.view" }
@@ -2702,9 +2828,10 @@ async function handlePing(request, env, c, H, db, f) {
   if (!claims) return H.json(c, 401, { error: "unauthenticated" });
   const uid = claims.sub;
   memRate(uid, "ping");
-  const m = await db.getMany([`users/${uid}`, `adminRoles/${uid}`]);
+  const m = await db.getMany([`users/${uid}`, `adminRoles/${uid}`, "siteSettings/liveAccess"]);
   const u = m.get(`users/${uid}`), rec = roleOf(uid, m.get(`adminRoles/${uid}`));
   const [counted, announcements] = await Promise.all([recordActivity(db, uid, u).catch(() => false), activeAnnouncements(db, f)]);
+  await earlyPlace(db, uid, u, m.get("siteSettings/liveAccess")).catch((e) => console.warn("[live-access] place", e.message));
   if (body.live && u) {
     const room = await db.get(`liveRooms/${uid}`).catch(() => null);
     const started = num2(room?.startedAt);
@@ -2829,13 +2956,13 @@ var EVERY = 5 * 6e4;
 var LONGEST = 10 * 6e4;
 var AGAIN = 6e4;
 var ROOMS = 35;
-var CFG = "siteSettings/liveVideo";
+var CFG2 = "siteSettings/liveVideo";
 var usageDoc = (month) => `cloudUsage/${month}`;
 var MAX_LIMIT_GB = 1e5;
 function capWrites(db, cfg, gb, month, now, limit = num2(cfg?.limitGB)) {
   const reached = limit > 0 && gb >= limit, is = cfg?.capped?.month === month;
-  if (reached && !is) return [db.set(CFG, { capped: { month, at: now } }, { merge: true })];
-  if (!reached && cfg?.capped) return [db.set(CFG, { capped: null }, { merge: true })];
+  if (reached && !is) return [db.set(CFG2, { capped: { month, at: now } }, { merge: true })];
+  if (!reached && cfg?.capped) return [db.set(CFG2, { capped: null }, { merge: true })];
   return [];
 }
 async function countUsage(env, c, H, now = Date.now()) {
@@ -2848,8 +2975,8 @@ async function countUsage(env, c, H, now = Date.now()) {
   });
   const mean = looked.reduce((n, x) => n + x.bits, 0) / (looked.length || 1);
   const lives = [...looked, ...rooms.slice(ROOMS).map((r) => ({ host: r._id, on: true, bits: mean }))].filter((x) => x.on);
-  return db.tx([usageDoc(month), CFG], (D) => {
-    const was = D(usageDoc(month)), cfg = D(CFG);
+  return db.tx([usageDoc(month), CFG2], (D) => {
+    const was = D(usageDoc(month)), cfg = D(CFG2);
     const since = was?.at ? now - num2(was.at) : EVERY;
     if (since < AGAIN) return { writes: [], result: was };
     const sec = Math.min(since, LONGEST) / 1e3, hosts = { ...was?.hosts || {} };
@@ -2866,7 +2993,7 @@ async function countUsage(env, c, H, now = Date.now()) {
 var cost = (gb) => Math.max(0, gb - FREE_GB) * USD_PER_GB;
 async function opDataGet({ db, env }) {
   const t = Date.now(), d = new Date(t), month = monthOf(t), before = monthOf(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1));
-  const m = await db.getMany([usageDoc(month), usageDoc(before), CFG]), u = m.get(usageDoc(month)), cfg = m.get(CFG), last = m.get(usageDoc(before));
+  const m = await db.getMany([usageDoc(month), usageDoc(before), CFG2]), u = m.get(usageDoc(month)), cfg = m.get(CFG2), last = m.get(usageDoc(before));
   const hosts = Object.entries(u?.hosts || {}).map(([uid, h]) => ({ uid, gb: num2(h.gb), sec: num2(h.sec) })).sort((a, b) => b.gb - a.gb).slice(0, 100);
   const names = await namesFor(db, hosts.map((h) => h.uid)), gb = num2(u?.gb);
   return {
@@ -2889,10 +3016,10 @@ async function opDataLimit({ A, db, body }) {
   const limitGB = Number(body.limitGB);
   if (!Number.isInteger(limitGB) || limitGB < 0 || limitGB > MAX_LIMIT_GB) throw fail(400, "bad_request", { field: "limitGB" });
   const now = Date.now(), month = monthOf(now);
-  return db.tx([usageDoc(month), CFG], (D) => {
-    const cfg = D(CFG), cap = capWrites(db, cfg, num2(D(usageDoc(month))?.gb), month, now, limitGB);
+  return db.tx([usageDoc(month), CFG2], (D) => {
+    const cfg = D(CFG2), cap = capWrites(db, cfg, num2(D(usageDoc(month))?.gb), month, now, limitGB);
     return { writes: [
-      db.set(CFG, { limitGB, updatedBy: A.uid }, { merge: true, serverTime: ["updatedAt"] }),
+      db.set(CFG2, { limitGB, updatedBy: A.uid }, { merge: true, serverTime: ["updatedAt"] }),
       ...cap,
       audit(db, A, "settings_dataLimit", { targetType: "settings", targetId: "dataLimit", before: { limitGB: num2(cfg?.limitGB) }, after: { limitGB } })
     ], result: { ok: true } };

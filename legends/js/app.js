@@ -15,6 +15,7 @@ import { watchTaps, firstPage, iconNumber, pushMemory } from './core/push-open.j
 import { toast } from './ui/toast.js';
 import { restrictionOf } from '../shared/admin-roles.js';
 import { startPlatform, platform } from './services/platform.js';
+import { startLiveAccess } from './services/live-access.js';
 import { startPresence, stopPresence, startCheckIns, stopCheckIns, markAnnouncementSeen } from './services/presence.js';
 import { dropAdminSession } from './services/admin.js';
 import { adaptive } from './core/adaptive.js';
@@ -270,6 +271,7 @@ const gateCheck = () => {
 store.subscribe(gateCheck);
 platform.subscribe(gateCheck);
 startPlatform();
+startLiveAccess();
 
 /* ── Connection pill: offline, reconnecting, weak (ui/net-status.js) ── */
 mountNetStatus();

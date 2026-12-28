@@ -689,6 +689,7 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .live-setup .ls-cats .chip { flex-shrink: 0; height: 34px; background: rgba(255, 255, 255, .06); border-color: transparent; font-weight: 600; }
 .live-setup .ls-cats .chip.active { background: #e9f2ff; color: #07101f; box-shadow: none; }
 .ls-group { border-radius: 16px; background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .08); overflow: hidden; }
+.ls-access { margin: 10px 0 0; color: var(--electric); }
 .ls-record { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 58px; padding: 10px 14px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
 .ls-record + .ls-record { border-top: 1px solid rgba(255, 255, 255, .07); }
 button.ls-record { cursor: pointer; }
