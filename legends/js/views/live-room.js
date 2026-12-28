@@ -318,10 +318,7 @@ export async function render(root, { params }) {
   if (isHost) {
     cleanups.push(L.watchInvites(hostUid, list => {
       invites = list;
-      // Invites a viewer accepted are seated automatically.
-      list.filter(i => i.kind === 'invite' && i.status === 'accepted').forEach(i => {
-        if (room && !room.seats[i.uid]) L.seatGuest(hostUid, i, room).catch(e => toast(errMsg(e), { type: 'error' }));
-      });
+      seatAccepted();
       paintBar();
     }));
     cleanups.push(B.watchBattleInvites(me, list => {
@@ -757,7 +754,7 @@ export async function render(root, { params }) {
       const requested = myInvite?.kind === 'request' && myInvite.status === 'pending';
       const full = L.stageFull(room);
       btns.push(
-        h(`button.round-btn${requested ? '.lit' : ''}`, { 'aria-label': requested ? 'Cancel stage request' : 'Request to join stage', 'data-request-seat': '1', disabled: full && !requested, onclick: async () => {
+        h(`button.round-btn${requested ? '.lit' : ''}`, { 'aria-label': requested ? 'Cancel stage request' : 'Request to join stage', 'data-request-seat': '1', disabled: (full || hostsOnly()) && !requested, title: hostsOnly() ? 'Guests can come up after this battle' : null, onclick: async () => {
           try {
             if (requested) { await L.cancelInvite(hostUid, me); toast('Request cancelled.'); }
             else { await L.requestSeat(hostUid); toast('Request sent to the host. Gifts to your box: 80% yours, 20% the host\'s.'); }
@@ -827,7 +824,7 @@ export async function render(root, { params }) {
         h('div.grow', h('b', `${room?.hostName || 'The host'} invited you on stage`), h('div.small.muted', 'Your camera and microphone will go live.'), h('div.tiny.muted', { 'data-guest-split': '1' }, `Gifts to your box: 80% you / 20% host / 0% LEGENDS${giftingOpen() ? '' : ' (gifting coming soon)'}`))),
       h('div.row.gap.end', { style: { marginTop: '10px' } },
         h('button.btn.btn-sm', { 'data-decline': '1', onclick: () => L.respondInvite(hostUid, me, 'declined').catch(e => toast(errMsg(e))) }, 'Decline'),
-        h('button.btn.btn-sm.btn-primary', { 'data-accept': '1', onclick: () => L.respondInvite(hostUid, me, 'accepted').catch(e => toast(errMsg(e))) }, 'Join stage')));
+        h('button.btn.btn-sm.btn-primary', { 'data-accept': '1', onclick: () => L.respondInvite(hostUid, me, 'accepted').then(() => { if (hostsOnly()) toast('You\'ll come up when this battle is over.'); }).catch(e => toast(errMsg(e))) }, 'Join stage')));
     wrap.appendChild(inviteBanner);
   }
 
@@ -871,10 +868,11 @@ export async function render(root, { params }) {
             h('button.btn.btn-xs', { 'data-guest-cam': g.uid, onclick: async e => { const b = e.target; b.disabled = true; if (!await guestCamera(g, !g.forceCamOff)) b.disabled = false; } }, g.forceCamOff ? 'Allow camera' : 'Turn off camera'),
             h('button.btn.btn-xs.btn-danger', { 'data-guest-remove': g.uid, onclick: e => { e.target.disabled = true; removeGuest({ uid: g.uid, name: g.name }); } }, 'Remove')))),
         requests.length ? h('div.section', h('div.label', 'Requests to join')) : null,
+        hostsOnly() ? h('div.notice.info', { 'data-hosts-only': '1' }, 'Only the hosts are on screen while 3 or 4 battle. Guests can come up when 2 hosts are left, or after it.') : null,
         ...requests.map(r => h('div.list-item', { 'data-request': r.uid }, avatar(r, 'sm'), h('div.meta', h('div.name', r.name)),
           h('div.row.gap-sm',
             h('button.btn.btn-xs', { onclick: async () => { await L.respondInvite(hostUid, r.uid, 'declined').catch(() => {}); } }, 'Decline'),
-            h('button.btn.btn-xs.btn-primary', { 'data-accept-request': r.uid, disabled: L.stageFull(room), onclick: async e => {
+            h('button.btn.btn-xs.btn-primary', { 'data-accept-request': r.uid, disabled: L.stageFull(room) || hostsOnly(), onclick: async e => {
               e.target.disabled = true;
               try { await L.seatGuest(hostUid, r, room); } catch (x) { toast(errMsg(x), { type: 'error' }); e.target.disabled = false; }
             } }, 'Accept')))),
@@ -887,7 +885,7 @@ export async function render(root, { params }) {
     const inviteBtn = target => {
       if (room.removed[target.uid]?.block) return h('span.tiny.muted', { 'data-blocked-user': target.uid }, 'Blocked from this live');
       const already = invites.some(i => i.uid === target.uid && i.status === 'pending');
-      return h('button.btn.btn-xs.btn-primary', { 'data-invite-user': target.uid, disabled: already || L.stageFull(room), onclick: async e => {
+      return h('button.btn.btn-xs.btn-primary', { 'data-invite-user': target.uid, disabled: already || L.stageFull(room) || hostsOnly(), onclick: async e => {
         e.stopPropagation(); e.target.disabled = true;
         try { await L.inviteToSeat(hostUid, target, room); toast(`Invited ${target.name}.`); } catch (x) { toast(errMsg(x), { type: 'error' }); e.target.disabled = false; }
       } }, already ? 'Invited' : 'Invite');
@@ -1229,6 +1227,11 @@ export async function render(root, { params }) {
       if (t > b.endsAt + 30000 && room.battleId !== b.id) once(`end:${b.id}`, () => HB.finishHosts(b.id).catch(() => {}));
     }
   }
+  /* Invites a viewer accepted are seated automatically; nobody comes up while three or four hosts battle, they do after it. */
+  function seatAccepted() {
+    if (!isHost || !room || hostsOnly()) return;
+    invites.filter(i => i.kind === 'invite' && i.status === 'accepted' && !room.seats[i.uid]).forEach(i => L.seatGuest(hostUid, i, room).catch(e => toast(errMsg(e), { type: 'error' })));
+  }
   /* A guest's camera rests while only the hosts are shown, and comes back as it was. */
   let resting = false;
   function restCamera() {
@@ -1259,7 +1262,7 @@ export async function render(root, { params }) {
       battleCtl.kind = 'stage';
       ro.observe(battleCtl.hud); // the stage sits below the score bar: follow its height
     } else if (kind === 'hosts') {
-      const drawn = () => { paintTray(); paintStage(); paintBar(); if (isHost) paintBattleInvite(); };
+      const drawn = () => { seatAccepted(); paintTray(); paintStage(); paintBar(); if (isHost) paintBattleInvite(); };
       battleCtl = mountHostBattle(battleLayer, { battleId: id, hostUid, isHost, heardHere, getRoom: () => room,
         getLink: uid => (linkCtl?.mutual && linkCtl.partner.uid === uid ? linkCtl : null),
         onActiveChange: drawn, onChange: drawn,

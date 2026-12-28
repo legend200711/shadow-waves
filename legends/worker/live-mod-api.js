@@ -466,6 +466,7 @@ const VIDEO_CFG = 'siteSettings/liveVideo';
 const opApprove = c => onPerson(c, { perm: 'approve', more: (host, t) => [...askOf(host, t), VIDEO_CFG] }, (ctx, T, t) => {
   openRequest(ctx, t);
   if (isBlocked(ctx.room, t)) throw fail(409, 'target_blocked');
+  if (ctx.room.battleId && ctx.room.battleKind === 'hosts') throw fail(409, 'hosts_battle'); // only the hosts are on screen
   const seats = Object.entries(ctx.room.seats || {}).filter(([, s]) => Number.isInteger(s?.slot));
   if (seats.some(([u]) => u === t)) throw fail(409, 'on_stage');
   const guests = (cloudAllowed(ctx.D(VIDEO_CFG), ctx.host, ctx.room.startedAt) ? stageMax(ctx.room) : STAGE) - 1;

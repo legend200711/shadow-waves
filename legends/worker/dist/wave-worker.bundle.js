@@ -1,6 +1,6 @@
 // GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/live-video.js + legends/shared/accounts.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/shared/live-mod.js + legends/worker/rtc-api.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/worker/cloud-usage.js + legends/worker/media-api.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
 // For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild with `npm run build:worker`.
-// esbuild 0.28.2 · sources sha256 f37778c9db05d684be052eb792d8564bf8cef6457c27c18eab72256d42b8a71c
+// esbuild 0.28.2 · sources sha256 34fa361026e767f3d70bc36bfe22edec37271b03960d754128da57a947a95f4a
 
 // legends/shared/gift-catalog.js
 var GIFTS = [
@@ -3525,6 +3525,7 @@ var VIDEO_CFG = "siteSettings/liveVideo";
 var opApprove = (c) => onPerson(c, { perm: "approve", more: (host, t) => [...askOf(host, t), VIDEO_CFG] }, (ctx, T, t) => {
   openRequest(ctx, t);
   if (isBlocked(ctx.room, t)) throw fail(409, "target_blocked");
+  if (ctx.room.battleId && ctx.room.battleKind === "hosts") throw fail(409, "hosts_battle");
   const seats = Object.entries(ctx.room.seats || {}).filter(([, s]) => Number.isInteger(s?.slot));
   if (seats.some(([u]) => u === t)) throw fail(409, "on_stage");
   const guests = (cloudAllowed(ctx.D(VIDEO_CFG), ctx.host, ctx.room.startedAt) ? stageMax(ctx.room) : STAGE) - 1;

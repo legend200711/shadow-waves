@@ -45,6 +45,8 @@ const OUT = `${__dirname}/output`;
   const mine = await boxes(cat); ok(mine[0] === cat.uid && mine.length === 4, 'each live shows its own host first');
   ok(!(await boxes(ana)).includes(gia.uid) && await until(() => gia.page.evaluate(() => !window.__legendsStages.filter(s => s.active && s.publishing).at(-1).camOn), 5000), 'the guest\'s box is away and their camera rests');
   await vic.page.screenshot({ path: `${OUT}/hosts-battle.png` });
+  ok(await vic.page.isDisabled('[data-request-seat]'), 'a viewer can\'t ask to come up now');
+  await ben.page.click('[data-invite]'); await ben.page.waitForSelector('[data-hosts-only]'); ok(await ben.page.isDisabled(`[data-invite-user="${vic.uid}"]`), 'nor can a host bring anybody up'); await K.closeSheets(ben);
   const heard = await cat.page.$$eval('body > audio', l => l.map(a => a.srcObject?.getAudioTracks()[0]?.id)); ok(heard.length === 3 && new Set(heard).size === 3, `the other three are heard, once each (${heard.length})`);
   await tap(vic, cat.uid, 6); await tap(gia, ana.uid, 3); await tap(vic, dan.uid, 1);
   ok(await until(async () => (await Promise.all([...hosts, vic].map(async x => await taps(x, cat.uid) === 6 && await taps(x, ana.uid) === 3))).every(Boolean), 8000), 'taps from any live count on all of them');
@@ -62,6 +64,7 @@ const OUT = `${__dirname}/output`;
   const b = await battle(id); ok(b.status === 'ended' && b.winner === cat.uid && b.scores[cat.uid] === 6, 'the most taps wins');
   ok(await vic.page.$$eval('[data-final][data-place]', l => l.map(e => e.dataset.place).join()) === '1,2,3', '1st, 2nd and 3rd place');
   const rec = async x => { const r = await H.adminGet(`battleStats/${x.uid}`); return r ? `${r.wins}-${r.losses}` : 'none'; };
+  ok(await until(() => vic.page.isEnabled('[data-request-seat]'), 5000), 'after it a viewer can ask to come up again');
   ok(await rec(cat) === '1-0' && await rec(ana) === '0-1' && await rec(ben) === '0-1' && await rec(dan) === 'none', 'it counts in the Host vs Host records of those who stayed');
   ok(await until(() => gia.page.evaluate(() => window.__legendsStages.filter(s => s.active && s.publishing).at(-1).camOn), 5000) && await until(async () => (await boxes(ana)).includes(gia.uid), 5000), 'the guest is back, camera on');
 
