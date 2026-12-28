@@ -42,6 +42,7 @@ import * as DF from '../../shared/daily-flame.js';
 import { dailyFlameButton, openDailyFlamePanel, openCommunitySheet, levelChip, styleName, dfChatLine, flameArrival, levelUpBanner, flameSvg } from '../ui/daily-flame-ui.js';
 import { liveRecorder } from '../ui/replay-live.js';
 import { openSoundSheet } from '../ui/sound-sheet.js';
+import { mountAutoFlame } from '../ui/auto-flame.js';
 import { recBadge } from '../ui/replay-ui.js';
 import { liveModeration, openTeamSheet } from '../ui/live-mod.js';
 import { logEntry } from '../services/live-mod.js';
@@ -151,6 +152,9 @@ export async function render(root, { params }) {
   }
   /* ── Room doc ── */
   let roomState = '', roomDrawn = 0;
+  // Auto Flame (ui/auto-flame.js): the taps count like my own; one flame rises for them.
+  const auto = mountAutoFlame({ hostUid, me, isHost, getRoom: () => room, painted: () => { if (room) paintFlames(); }, tapped: n => { L.liveFlame(hostUid, n); paintFlames(); floatFlames(1); } });
+  cleanups.push(() => auto.destroy());
   const stopRoom = L.watchRoom(hostUid, r => {
     const prev = room; room = r;
     if (out) return stillOut(r);
@@ -163,8 +167,9 @@ export async function render(root, { params }) {
     const since = ms(r.startedAt);
     if (since !== chatSince) { chatSince = since; paintChat(); }
     paintHost();
-    if (prev && lastFlames != null && r.flames > lastFlames) floatFlames(Math.min(8, r.flames - lastFlames - L.takeSentFlames(hostUid)));
+    if (prev && lastFlames != null && r.flames > lastFlames) floatFlames(Math.min(r.autoFlame ? 2 : 8, r.flames - lastFlames - L.takeSentFlames(hostUid)));
     lastFlames = r.flames;
+    auto.room();
     mount(viewersChip, raw(icon('eye', 12)), fmtNum(r.viewers));
     if (isHost) viewersChip.setAttribute('aria-label', `${fmtNum(r.viewers)} watching. See who`);
     mount(giftsChip, raw(icon('gift', 12)), fmtNum(r.giftCount || 0));
@@ -235,7 +240,7 @@ export async function render(root, { params }) {
   cleanups.push(L.joinPresence(hostUid)); // also runs when I'm removed: I'm not counted as watching any more
   let countT;
   cleanups.push(L.watchPresence(hostUid, list => {
-    presence = list;
+    presence = list; auto.presence(list);
     if (isHost) { clearTimeout(countT); countT = setTimeout(() => L.publishViewerCount(hostUid, Math.max(0, list.filter(p => p.uid !== me).length)), 1500); }
   }));
 
@@ -652,7 +657,7 @@ export async function render(root, { params }) {
   }
   function paintFlames() {
     const n = room.flames + L.flamesWaiting(hostUid); // my own taps count at once
-    mount(flamesChip, raw(icon('flame', 12)), fmtNum(n));
+    mount(flamesChip, raw(icon('flame', 12)), fmtNum(n), auto.on ? h('i.auto-on', { 'data-auto-on': '', title: 'Auto Flame is on' }) : null);
     flamesChip.setAttribute('aria-label', `${fmtNum(n)} ${n === 1 ? 'flame' : 'flames'}`);
   }
 
@@ -958,6 +963,7 @@ export async function render(root, { params }) {
     actionSheet('Live', [
       isHost && { label: 'Who is watching', icon: 'eye', onClick: viewersSheet },
       stage?.publishing && stage.local.audio && { label: 'Sound', icon: 'music', onClick: () => openSoundSheet(stage) },
+      auto.menuItem(),
       { label: 'Share live', icon: 'share', onClick: async () => { const url = `${location.origin}${location.pathname}#/live/${hostUid}`; try { navigator.share ? await navigator.share({ title: room.title, url }) : (await navigator.clipboard.writeText(url), toast('Link copied.')); } catch {} } },
       ...(recorder ? recorder.menuItems() : []),
       !isHost && { label: `View ${room.hostName}'s Legend File`, icon: 'legend', onClick: () => navigate(`/legend/${hostUid}`) },
@@ -1546,7 +1552,7 @@ export async function render(root, { params }) {
 
   /* ── End / leave ── */
   function showEnded(r) {
-    if (ended) return; ended = true; wrap.dataset.myRole = ''; letSleep();
+    if (ended) return; ended = true; wrap.dataset.myRole = ''; letSleep(); auto.destroy();
     mod.clear();
     recorder?.close({ sheet: true });
     stage?.disconnect(); battleCtl?.destroy();
