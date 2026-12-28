@@ -47,6 +47,7 @@ import { WORKER_URL, EMULATOR } from '../core/config.js';
 import { adaptive, policy as perfPolicy, isSaver, isLight, phoneIsBusy } from '../core/adaptive.js';
 import { CLOUD_MAX_VIEWERS, STAGE, LITE_BITRATE, boxBitrate, cloudAllowed, sendsCloud, viaCloud, queuePlace } from '../../shared/live-video.js';
 import { rtc, sendToCloud, watchFromCloud, watchingPc } from './live-cloud.js';
+import { h264IsEasier, picturesMade } from './video-type.js';
 
 export class LiveUnavailableError extends Error {}
 
@@ -54,6 +55,7 @@ export const MAX_VIDEO_VIEWERS = 12;
 const VIDEO = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 30 } };
 const VIDEO_SAVER_BITRATE = 350_000; // this phone is in Data saver
 const SAVER_FPS = 15, FULL_FPS = 30, BOXES_FPS = 20; // four or more cameras: every phone draws them all, so fewer pictures of each
+const PICTURES_EVERY = 4000, PICTURES_NONE = 2; // H.264 that makes no picture this often in a row: back to the usual type
 const STRAIN_EVERY = 10000, STRAIN_TIMES = 3; // a phone that can't keep up this often in a row gets less to do (watchStrain)
 const ICE_RESTART_AFTER = 5000;      // 'disconnected' this long → restart ICE (don't wait for 'failed')
 const CLOUD_TRIES = 3;               // then this phone goes on phone to phone
@@ -464,11 +466,13 @@ export class LiveStage {
   async startSending() {
     const of = this.session, stream = this.local.stream;
     let s = null;
-    try { s = await sendToCloud({ host: this.host, ice: this.ice, stream, audio: this.local.audio, video: this.local.video, sizes: this.sizes() }); }
+    const h264 = !this.noH264 && await h264IsEasier();
+    try { s = await sendToCloud({ host: this.host, ice: this.ice, stream, audio: this.local.audio, video: this.local.video, sizes: this.sizes(), h264 }); }
     catch (e) { if (e.code !== 'off') console.warn('[cloud] send', e.code || e.message); this._sendCode = e.code; return false; }
     if (this.local.stream !== stream || (!this.active && this.session !== of)) { s.pc.close(); return false; } // left meanwhile
     this.stopSending();
     this.sending = s;
+    if (h264) this.watchPictures(s);
     s.steady = setTimeout(() => { if (this.sending === s) this._laterN = 0; }, CLOUD_STEADY);
     // The camera was flipped while it connected
     for (const x of s.pc.getSenders()) if (x.track?.kind === 'video' && x.track !== this.local.video) x.replaceTrack(this.local.video).catch(() => {});
@@ -479,6 +483,23 @@ export class LiveStage {
       if (s.pc.connectionState === 'disconnected') s.stuck = setTimeout(() => { if (this.sending === s && s.pc.connectionState !== 'connected') this.sendAgain(); }, ICE_RESTART_AFTER);
     });
     return true;
+  }
+  /** Some phones promise H.264 and then send nothing. The others would see a black box: a new connection with the usual type. */
+  watchPictures(s) {
+    let last = 0, none = 0;
+    s.pictures = setInterval(async () => {
+      if (this.sending !== s) return clearInterval(s.pictures);
+      // Nothing to judge by: in the background, camera off or taken by a call, or not connected.
+      if (document.hidden || !this.camState || !this.local.video || this.local.video.muted || s.pc.connectionState !== 'connected') { none = 0; return; }
+      const { made, h264 } = await picturesMade(s.pc).catch(() => ({ made: last + 1, h264: true }));
+      if (this.sending !== s) return;
+      if (made && !h264) return clearInterval(s.pictures); // Cloudflare picked another type
+      none = made > last ? 0 : none + 1; last = made;
+      if (none < PICTURES_NONE) return;
+      clearInterval(s.pictures);
+      console.warn('[cloud] h264 makes no pictures');
+      this.noH264 = true; this.sendAgain();
+    }, PICTURES_EVERY);
   }
   /** Is there a reason to try Cloudflare again? My camera isn't going through it; or somebody's is, and I can't see them phone to phone. */
   cloudMissing() {
@@ -523,7 +544,7 @@ export class LiveStage {
       if (this.active) { this.pushPresence(); this.reconcile(); }
     }
   }
-  stopSending() { const s = this.sending; this.sending = null; if (s) { clearTimeout(s.stuck); clearTimeout(s.steady); try { s.pc.close(); } catch {} } }
+  stopSending() { const s = this.sending; this.sending = null; if (s) { clearTimeout(s.stuck); clearTimeout(s.steady); clearInterval(s.pictures); try { s.pc.close(); } catch {} } }
   /** Back online: what goes through Cloudflare and isn't connected is made again. */
   restartCloud() {
     if (!this.active) return;
