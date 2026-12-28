@@ -31,6 +31,8 @@ import { mountBattle } from '../ui/battle-ui.js';
 import { mountStageBattle } from '../ui/stage-battle-ui.js';
 import * as SB from '../services/battle-session.js';
 import * as GB from '../services/guest-battle.js';
+import * as HB from '../services/host-battle.js';
+import { mountHostBattle, hostsLobby } from '../ui/host-battle-ui.js';
 import { guestSetupPanel, lobbyBanner, inviteCard } from '../ui/guest-lobby.js';
 import { layoutStage, arrange, LAYOUTS, layoutKey, keepBackdrop, FOCUS, BATTLE_LAYOUTS, battleLayoutKey, GUEST_LAYOUTS, guestLayoutKey, guestPlan, guestSpec, guestFits } from '../ui/stage-layout.js';
 import { speakingMeter } from '../ui/speaking.js';
@@ -104,16 +106,18 @@ export async function render(root, { params }) {
   let duelLen = APP.battleSeconds, settling = null;
   const linking = new Set(), finishing = new Set(), outgoing = new Map();
   const duelOn = () => battleCtl?.kind === 'duel' && battleCtl.active;
+  /** Three or four lives battling (ui/host-battle-ui.js): only the hosts are shown until the results. */
+  const hostsOn = () => (battleCtl?.kind === 'hosts' && battleCtl.active ? battleCtl : null);
   // Host vs Guests: the invitations out now (room.battleLobby → a battle in status 'invited'),
   // what shows them on this screen, and the host's panel while the Battle sheet is open.
   let lobby = null, lobbyId = null, lobbyUnsub = null, lobbyEl = null, lobbyKey = '', guestPanel = null;
   const guestBattle = () => (battleCtl?.kind === 'stage' && battleCtl.active && battleCtl.guests ? battleCtl : null);
   /** The other host's guests shown here while two lives are linked or battle (shared/live-video.js guestsShown). */
-  const theirGuests = () => (duelOn() && battleCtl.opponent ? battleCtl.theirGuests() : linkCtl?.mutual ? linkCtl.guests() : [])
+  const theirGuests = () => (hostsOn() ? [] : duelOn() && battleCtl.opponent ? battleCtl.theirGuests() : linkCtl?.mutual ? linkCtl.guests() : [])
     .filter(g => g.uid !== hostUid).map(g => ({ ...g, theirs: true }));
   /** Heard here already (or it's me): their sound from another live too would be an echo. */
   const heardHere = uid => uid === me || participants.some(p => p.identity === uid);
-  const linkAudio = () => (linkCtl?.mutual && !duelOn() ? linkCtl.audio(heardHere) : []);
+  const linkAudio = () => (linkCtl?.mutual && !duelOn() && !hostsOn() ? linkCtl.audio(heardHere) : []);
   root.append(wrap);
 
   /* ── Live replay (host): records the stage on this phone, see ui/replay-live.js ── */
@@ -320,7 +324,7 @@ export async function render(root, { params }) {
     }));
     cleanups.push(B.watchBattleInvites(me, list => {
       battleInvites = list;
-      incomingBattles = list.filter(b => b.status === 'invited' && b.b === me);
+      incomingBattles = list.filter(b => (HB.isHostBattle(b) ? HB.isOpen(b) && ['pending', 'accepted'].includes(HB.answerOf(b, me)) : b.status === 'invited' && b.b === me));
       settleBattles(list);
       battleCtl?.setInvites?.(list);
       paintBattleInvite();
@@ -450,7 +454,7 @@ export async function render(root, { params }) {
     // live's host and the other live's host side by side. People on stage who aren't battling sit
     // on the bench, small, below them.
     const sb = battleCtl?.kind === 'stage' && battleCtl.active ? battleCtl : null;
-    const duel = duelOn() && battleCtl.opponent ? battleCtl : null;
+    const duel = duelOn() && battleCtl.opponent ? battleCtl : null, hb = hostsOn();
     // The host's layout (or their preview of one) when no battle is running; a battle keeps its
     // own arrangement and the layout comes back when it ends. Changing it only moves boxes.
     const lay = currentLayout();
@@ -459,7 +463,10 @@ export async function render(root, { params }) {
     const gl = sb?.guests ? guestLayoutKey(room.guestLayout, !!sb.battle?.hostPlays, GB.stillIn(sb.battle).length || null) : null;
     const gs = gl ? guestSpec(gl) : null;
     let people = everyone, bench = [], team = null, duelLayout = null, hostBox = false, sides = null;
-    if (duel) {
+    if (hb) {
+      people = hb.people();
+      bench = hb.phase === 'ended' ? everyone.slice(1).filter(p => !people.some(x => x.uid === p.uid)) : [];
+    } else if (duel) {
       // This live's host and the other live's host, in the battle layout the host picked
       // (room.battleLayout, ui/stage-layout.js BATTLE_LAYOUTS); the guests of both on the bench,
       // each side under its own host.
@@ -481,16 +488,16 @@ export async function render(root, { params }) {
     }
     else if (lay.key === 'spotlight') { const spot = everyone.find(p => p.uid === lay.spot) || everyone[0]; people = [spot, ...everyone.filter(p => p !== spot)]; }
     const ordered = [...people, ...bench];
-    stageEl.className = `stage n${ordered.length}${ordered.length > 1 ? ' fit' : ''}${sb || duel ? ' battling' : ''}${duel ? ' dueling' : ''}`;
+    stageEl.className = `stage n${ordered.length}${ordered.length > 1 ? ' fit' : ''}${sb || duel || hb ? ' battling' : ''}${duel ? ' dueling' : ''}`;
     const pmap = new Map(participants.map(p => [p.identity, p]));
     const lp = linkCtl?.mutual ? linkCtl.participant() : null;
     if (lp) pmap.set(lp.identity, lp);
     const op = duel?.participant();
     if (op) pmap.set(op.identity, op);
-    for (const p of duel ? duel.parts() : linkCtl?.mutual ? linkCtl.parts() : []) if (!p.isLocal && !pmap.has(p.identity)) pmap.set(p.identity, p);
+    for (const p of hb ? hb.parts() : duel ? duel.parts() : linkCtl?.mutual ? linkCtl.parts() : []) if (!p.isLocal && !pmap.has(p.identity)) pmap.set(p.identity, p);
     syncMeter(pmap);
-    stage?.setBoxes(role === 'guest' && (duel || linkCtl?.mutual) ? ordered.length : 0); // a guest's box is a small one
-    const tiles = ordered.map(person => cameraBox(person, pmap.get(person.uid), { sb, duel, big: ordered.length <= 2 }));
+    stage?.setBoxes(role === 'guest' && (duel || hb || linkCtl?.mutual) ? ordered.length : 0); // a guest's box is a small one
+    const tiles = ordered.map(person => cameraBox(person, pmap.get(person.uid), { sb, duel, hb, big: ordered.length <= 2 }));
     // The host's own box in a Host vs Guests layout: on the stage, not the bench.
     if (hostBox) tiles.find(t => t.dataset.seat === hostUid)?.classList.replace('sb-bench', 'gb-host-box');
     mount(stageEl, ...tiles);
@@ -499,13 +506,13 @@ export async function render(root, { params }) {
     if (vs) stageEl.appendChild(vs);
     // Featured / Champion: the tray's names follow who is in the big or crowned box now.
     if (gs?.spot && !layoutTray.hidden) paintTray();
-    stageEl.dataset.layout = sb ? 'battle' : duel ? 'duel' : lay.key;
+    stageEl.dataset.layout = sb || hb ? 'battle' : duel ? 'duel' : lay.key;
     if (duelLayout) stageEl.dataset.battleLayout = duelLayout.layout; else delete stageEl.dataset.battleLayout;
     if (gl) stageEl.dataset.guestLayout = gl; else delete stageEl.dataset.guestLayout;
     // (Host in the middle / Host above draw the host's box last: without it, the competitors' row.)
     const gp = gl ? guestPlan(gl) : null;
     lastLayout = { tiles: tiles.slice(0, people.length), bench: tiles.slice(people.length), sides, team, duel: duelLayout, vs,
-      layout: gp ? (!hostBox && /^guest-/.test(gp) ? 'side' : gp) : sb || duel ? 'auto' : lay.key };
+      layout: gp ? (!hostBox && /^guest-/.test(gp) ? 'side' : gp) : hb ? 'grid' : sb || duel ? 'auto' : lay.key };
     relayout();
     if (videoNote && !participants.length && !people.length) {
       stageEl.appendChild(h('div', { style: { position: 'absolute', left: '12px', right: '12px', top: '45%', display: 'flex', justifyContent: 'center', pointerEvents: 'none' } },
@@ -517,7 +524,7 @@ export async function render(root, { params }) {
      (photo, name, HOST / CO-HOST); their microphone (on, lit while they talk, off or muted by the
      host), camera and connection; and the host's buttons. All of it sits in the corners, small,
      off faces. data-rec: what the host's live replay recording draws (media/stage-recorder.js). */
-  function cameraBox(person, p, { sb, duel, big }) {
+  function cameraBox(person, p, { sb, duel, hb, big }) {
     const talking = meter.talking.has(person.uid);
     const seat = person.seat || room.seats[person.uid]; // a co-host's: what their host switched off
     const role = person.opponent ? 'opponent' : person.host ? 'host' : person.linked ? 'linked' : 'cohost';
@@ -529,7 +536,7 @@ export async function render(root, { params }) {
       const note = p ? (p.camOn ? 'Loading video…' : seat?.forceCamOff && p.isLocal ? 'Turned off by the host' : 'Camera off')
         : person.uid === hostUid && room.awayAt > 0 && !isHost ? 'Reconnecting…'
         : videoNote && person.uid === hostUid ? videoNote
-        : person.opponent ? duel?.note || 'Connecting…'
+        : person.opponent ? (hb ? hb.noteOf(person.uid) : duel?.note) || 'Connecting…'
         : person.linked ? linkCtl?.note || 'Connecting…'
         : person.host ? 'Connecting…' : 'Joining stage…';
       tile.appendChild(h('div.tl-ph', h('div.col.gap-sm', { style: { alignItems: 'center' } }, av, h('span.tiny.muted', { 'data-rec': '' }, note))));
@@ -554,7 +561,7 @@ export async function render(root, { params }) {
       onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } } } : {}) }, photo,
       person.host ? h('span.tl-host', { title: person.opponent ? 'Host of the other live' : 'Host' }, raw(icon('crown', 12))) : null,
       h('span.truncate.tl-nm', { 'data-rec': '' }, person.name), person.uid === me ? h('span.tl-you', 'you') : null, mic, cam, net));
-    if (isHost && person.linked && !duel) tile.appendChild(h('div.tl-link-actions',
+    if (isHost && person.linked && !duel && !hb) tile.appendChild(h('div.tl-link-actions',
       h('button.chip', { 'data-link-battle': person.uid, onclick: () => battleLinked() }, raw(icon('battle', 14)), 'Battle'),
       h('button.chip', { 'data-link-end': person.uid, onclick: () => endLinkAsk() }, 'End')));
     else if (person.theirs) { /* their own host manages them */ }
@@ -563,6 +570,7 @@ export async function render(root, { params }) {
     else if (!isHost && !person.host && !person.linked && person.uid !== me && !battleCtl?.active && mod.can('unseat') && !mod.M.roleOf(person.uid)) tile.appendChild(h('button.tl-manage', { 'aria-label': `Moderate ${person.name}`, 'data-manage': person.uid, onclick: () => mod.person(person) }, raw(icon('more', 16))));
     sb?.decorate(tile, person);
     duel?.decorate(tile, person);
+    hb?.decorate(tile, person);
     return tile;
   }
 
@@ -604,7 +612,7 @@ export async function render(root, { params }) {
       wrap.style.setProperty('--chat-bottom', `${chatBottom}px`);
       wrap.style.setProperty('--chat-room', beside ? `${Math.round(T.width) + 30}px` : '20px');
       const sbHud = battleCtl?.kind === 'stage' && battleCtl.active ? battleCtl.hud : null;
-      const duelHud = battleCtl?.kind === 'duel' && battleCtl.active ? battleCtl.hud : null;
+      const duelHud = ['duel', 'hosts'].includes(battleCtl?.kind) && battleCtl.active ? battleCtl.hud : null;
       const L = layoutStage(stageEl, lastLayout.tiles, {
         bench: lastLayout.bench, sides: lastLayout.sides, team: lastLayout.team, duel: lastLayout.duel, layout: lastLayout.layout, framing: framingNow(), vs: lastLayout.vs,
         reserve: { top: [topBar, sbHud, duelHud], bottom: [bar, !wide && toolsOn ? tools : null, trayOn ? layoutTray : null, dockOn ? lobbyDock : null], right: [tools], chat: true },
@@ -737,7 +745,7 @@ export async function render(root, { params }) {
         h('button.round-btn.df-host-btn', { 'aria-label': `Daily Flame community${dfToday ? ` (${dfToday} today)` : ''}`, 'data-df-community': '1', onclick: () => { dfSheet?.close(); dfSheet = openCommunitySheet(me); } }, raw(flameSvg(22)), dfToday ? h('span.badge.df-badge', String(dfToday)) : null),
         h('button.round-btn', { 'aria-label': 'Invite co-hosts', 'data-invite': '1', onclick: inviteSheet }, raw(icon('userPlus', 20)), pending ? h('span.badge', String(pending)) : null),
         shield,
-        Object.keys(room?.seats || {}).length || linkCtl?.mutual || duelOn() ? h(`button.round-btn${trayOpen ? '.lit' : ''}`, { 'aria-label': duelOn() ? 'Battle layout' : 'Camera layout', 'data-layout-btn': '1', onclick: () => { trayOpen = !trayOpen; if (!trayOpen) { previewLayout = null; framingFor = null; } paintTray(); paintStage(); paintBar(); } }, raw(LAYOUT_ICON)) : null,
+        !hostsOn() && (Object.keys(room?.seats || {}).length || linkCtl?.mutual || duelOn()) ? h(`button.round-btn${trayOpen ? '.lit' : ''}`, { 'aria-label': duelOn() ? 'Battle layout' : 'Camera layout', 'data-layout-btn': '1', onclick: () => { trayOpen = !trayOpen; if (!trayOpen) { previewLayout = null; framingFor = null; } paintTray(); paintStage(); paintBar(); } }, raw(LAYOUT_ICON)) : null,
         h('button.round-btn', { 'aria-label': 'Battle', 'data-battle-btn': '1', onclick: battleSheet }, raw(icon('battle', 20)), incomingBattles.length ? h('span.badge', '!') : null),
         h('button.round-btn.off', { 'aria-label': 'End live', 'data-end-live': '1', onclick: endLive }, raw(icon('logout', 20))));
     } else if (role === 'guest') {
@@ -962,7 +970,7 @@ export async function render(root, { params }) {
     const sheet = openSheet({ title: 'Live Battles', cls: 'sheet-tall', content: body, onClose: () => { unsub?.(); guestPanel = null; lobbyKey = ''; paintLobby(); } });
     // A battle running now (preparing or live) can be ended here; its results are closed from the results card.
     const running = room.battleId && ['countdown', 'live'].includes(battleCtl?.phase);
-    if (running) { body.append(h('div.notice.info', 'A battle is in progress. Ending it keeps everyone on stage and the live carries on.'), h('button.btn.btn-danger.btn-block', { 'data-end-battle-now': '1', style: { marginTop: '12px' }, onclick: () => endCurrentBattle().then(() => document.querySelector('.scrim')?.click()).catch(e => toast(errMsg(e), { type: 'error' })) }, 'End battle now')); return; }
+    if (running) { body.append(h('div.notice.info', 'A battle is in progress. Ending it keeps everyone on stage and the live carries on.'), h('button.btn.btn-danger.btn-block', { 'data-end-battle-now': '1', style: { marginTop: '12px' }, onclick: () => (hostsOn() ? hostsOn().endAsk() : endCurrentBattle()).then(() => document.querySelector('.scrim')?.click()).catch(e => toast(errMsg(e), { type: 'error' })) }, battleCtl.kind === 'hosts' && battleCtl.battle.a !== me ? 'Leave battle' : 'End battle now')); return; }
     const list = h('div.list');
     // The stage battle setup only appears once someone else is on stage; alone, the host just
     // sees the lives they can challenge.
@@ -970,6 +978,18 @@ export async function render(root, { params }) {
     const lenSeg = h('div.seg.grow', { role: 'group', 'aria-label': 'Battle length' });
     const paintLen = () => mount(lenSeg, (B.DUEL_LENGTHS || [60, 180, 300]).map(sec => h(`button${sec === duelLen ? '.active' : ''}`, { type: 'button', 'data-duel-length': String(sec), onclick: () => { duelLen = sec; paintLen(); } }, `${sec / 60} min`)));
     paintLen();
+    // Two lives, or three or four, everyone for themselves (services/host-battle.js): tick who to challenge.
+    const picks = { on: false, set: new Map(), changed: () => paintMany() };
+    const howMany = h('div.seg.grow', { role: 'group', 'aria-label': 'How many hosts' }), sendMany = h('button.btn.btn-primary.btn-block', { 'data-hosts-send': '1', style: { marginTop: '10px' }, onclick: async () => {
+      sendMany.disabled = true;
+      try { await HB.inviteHosts([...picks.set.values()], duelLen); toast('Challenge sent. It starts when they answer.'); sheet.close(); } catch (x) { toast(errMsg(x), { type: 'error' }); paintMany(); }
+    } });
+    function paintMany() {
+      mount(howMany, [[false, '1 vs 1'], [true, '3 or 4 hosts']].map(([v, text]) => h(`button${v === picks.on ? '.active' : ''}`, { type: 'button', 'data-hosts-mode': v ? 'many' : 'two', onclick: () => { picks.on = v; paintMany(); list._repaint?.(); } }, text)));
+      const n = picks.set.size;
+      sendMany.hidden = !picks.on; sendMany.disabled = n < 2;
+      sendMany.textContent = n < 2 ? 'Pick 2 or 3 hosts' : `Challenge ${n} hosts`;
+    }
     // Host vs Guests: invite guests on this stage to battle each other (ui/guest-lobby.js). While
     // the invitations are out the other stage battles wait: starting one would leave them hanging.
     const classic = h('div', { 'data-classic-setup': '1' }, stagePeople().length >= 2 ? stageBattleSetup() : null);
@@ -984,11 +1004,13 @@ export async function render(root, { params }) {
       h('div.section', h('div.label', 'Battle another live')),
       h('p.muted.small', 'Co-host with another live Legend (both lives linked, no battle) or challenge them: you each stay in your own live, linked while you battle and afterwards. In a battle only viewers\' taps score: 1 point a tap, and the most taps wins. Gifts don\'t change the score.'),
       h('div.row.gap-sm', { style: { alignItems: 'center', margin: '6px 0 10px' } }, h('span.small.muted', 'Length'), lenSeg),
-      ...incomingBattles.map(b => battleInviteRow(b)), list);
-    unsub = otherLivesList(list, { challenge: true });
+      h('div.row.gap-sm', { style: { alignItems: 'center', margin: '0 0 10px' } }, h('span.small.muted', 'Hosts'), howMany),
+      ...incomingBattles.map(b => battleInviteRow(b)), list, sendMany);
+    unsub = otherLivesList(list, { challenge: true, picks });
+    paintMany();
   }
   /* Other lives: co-host with them (both lives linked, no battle) and / or challenge them. */
-  function otherLivesList(list, { challenge = false } = {}) {
+  function otherLivesList(list, { challenge = false, picks = null } = {}) {
     let rooms = [];
     const paint = () => {
       const others = rooms.filter(r => r.hostId !== me && r.engine === 'livekit');
@@ -996,6 +1018,14 @@ export async function render(root, { params }) {
       mount(list, ...(others.length ? others.map(r => {
         const linkedHere = myLink === r.hostId, invited = sentLink?.to === r.hostId;
         const theyBusy = (r.link && r.link.uid !== me) || (r.battleId && !linkedHere);
+        const no = (!!r.battleId && !linkedHere) || theyBusy;
+        if (picks?.on) {
+          if (no) picks.set.delete(r.hostId);
+          const on = picks.set.has(r.hostId);
+          return h('div.list-item', { 'data-live-other': r.hostId }, avatar({ displayName: r.hostName, avatar: r.hostAvatar }, 'md', { live: true }),
+            h('div.meta', h('div.name', r.hostName), h('div.sub', no ? 'Busy' : `${r.title} · ${fmtNum(r.viewers)} watching`)),
+            h(`button.btn.btn-xs${on ? '.btn-primary' : ''}`, { 'data-hosts-pick': r.hostId, 'aria-pressed': String(on), disabled: no || (!on && picks.set.size >= HB.MAX_HOSTS - 1), onclick: () => { on ? picks.set.delete(r.hostId) : picks.set.set(r.hostId, r); picks.changed(); paint(); } }, on ? 'Picked' : 'Pick'));
+        }
         const sub = linkedHere ? 'Co-hosting with you' : r.link ? 'Co-hosting with another live' : r.battleId ? 'In a battle' : `${r.title} · ${fmtNum(r.viewers)} watching`;
         return h('div.list-item', { 'data-live-other': r.hostId, 'data-challenge': r.hostId }, avatar({ displayName: r.hostName, avatar: r.hostAvatar }, 'md', { live: true }),
           h('div.meta', h('div.name', r.hostName), h('div.sub', sub)),
@@ -1052,6 +1082,7 @@ export async function render(root, { params }) {
     return box;
   }
   function battleInviteRow(b) {
+    if (HB.isHostBattle(b)) return hostsLobby(b, me);
     return h('div.card', { style: { marginBottom: '10px' }, 'data-battle-invite': b.id }, h('div.row.gap', avatar({ displayName: b.aName, avatar: b.aAvatar }, 'md'),
       h('div.grow', h('b', (b.round || 1) > 1 ? `${b.aName} wants a rematch` : `${b.aName} challenges you`),
         h('div.small.muted', { 'data-invite-length': String(b.durationSec) }, `${Math.max(1, Math.round(b.durationSec / 60))} min battle${(b.round || 1) > 1 ? ` · round ${b.round}` : ''} · you stay in your own live`))),
@@ -1065,8 +1096,10 @@ export async function render(root, { params }) {
   function paintBattleInvite() {
     battleBanner?.remove(); battleBanner = null;
     paintBar();
-    const b = incomingBattles[0];
-    if (b && !room?.battleId) {
+    // (A host battle asked for on another one's results is answered there.)
+    const over = battleCtl?.kind === 'hosts' && battleCtl.phase === 'ended';
+    const b = battleInvites.find(x => x.a === me && HB.isOpen(x)) || incomingBattles.find(x => !over || HB.isHostBattle(x));
+    if (b && (!room?.battleId || over)) {
       battleBanner = h('div.invite-banner', { style: { borderColor: 'var(--side-b)' } }, battleInviteRow(b));
       wrap.appendChild(battleBanner);
       return;
@@ -1154,7 +1187,7 @@ export async function render(root, { params }) {
     const t = B.serverNow ? B.serverNow() : Date.now();
     // My challenges: one that leaves the list without starting was declined, or withdrawn.
     const open = new Set();
-    list.forEach(b => { if (b.kind !== 'stage' && b.a === me && b.status === 'invited') { open.add(b.id); outgoing.set(b.id, b); } });
+    list.forEach(b => { if (B.isDuel(b) && b.a === me && b.status === 'invited') { open.add(b.id); outgoing.set(b.id, b); } });
     for (const [id, b] of outgoing) if (!open.has(id)) {
       outgoing.delete(id);
       if (list.some(x => x.id === id)) continue; // accepted: it's running
@@ -1167,14 +1200,42 @@ export async function render(root, { params }) {
         .then(() => toast(`You and ${x.accept.aName} challenged each other: the battle starts!`))
         .catch(e => toast(errMsg(e), { type: 'error' }));
     }
-    const started = list.filter(b => b.kind !== 'stage' && b.status === 'active' && b.a === me && t < b.endsAt).sort((p, q) => q.startsAt - p.startsAt)[0];
+    settleHosts(list, t);
+    const started = list.filter(b => B.isDuel(b) && b.status === 'active' && b.a === me && t < b.endsAt).sort((p, q) => q.startsAt - p.startsAt)[0];
     if (started && room && room.status === 'live' && room.battleId !== started.id && !linking.has(started.id)) {
       linking.add(started.id);
       const partner = room.link?.uid ? null : { uid: started.b, name: started.bName, avatar: started.bAvatar };
       B.linkRoom(started.id, partner).catch(() => linking.delete(started.id));
     }
-    list.filter(b => b.kind !== 'stage' && b.status === 'active' && t > (b.endsAt || 0) + (B.TAP_WINDOW_MS || 2500) + 30000 && room?.battleId !== b.id && !finishing.has(b.id))
+    list.filter(b => B.isDuel(b) && b.status === 'active' && t > (b.endsAt || 0) + (B.TAP_WINDOW_MS || 2500) + 30000 && room?.battleId !== b.id && !finishing.has(b.id))
       .forEach(b => { finishing.add(b.id); B.finalizeBattle(b.id).catch(() => {}); });
+  }
+  /* Battles of three or four hosts: mine starts when everybody has answered; one I'm in shows on my live. */
+  function settleHosts(list, t) {
+    if (!room || room.status !== 'live') return;
+    const once = (key, run) => { if (linking.has(key)) return; linking.add(key); Promise.resolve(run()).catch(e => { toast(errMsg(e), { type: 'error' }); setTimeout(() => linking.delete(key), 5000); }); };
+    for (const b of list.filter(HB.isHostBattle)) {
+      if (b.status === 'invited' && b.a === me) {
+        const waiting = b.invited.length - b.accepted.length - b.declined.length;
+        if (!HB.isOpen(b)) once(`old:${b.id}`, () => HB.cancelHosts(b.id));
+        else if (!waiting && !b.accepted.length) once(`none:${b.id}`, () => HB.cancelHosts(b.id).then(() => toast('Nobody could battle this time.')));
+        else if (!waiting) once(`go:${b.id}`, () => HB.startHostBattle(b.id));
+      }
+      if (b.status !== 'active' || !HB.stillIn(b).includes(me)) continue;
+      if (t < b.endsAt && room.battleId !== b.id) once(b.id, () => HB.joinRoom(b.id));
+      if (t > b.endsAt + 30000 && room.battleId !== b.id) once(`end:${b.id}`, () => HB.finishHosts(b.id).catch(() => {}));
+    }
+  }
+  /* A guest's camera rests while only the hosts are shown, and comes back as it was. */
+  let resting = false;
+  function restCamera() {
+    const rest = role === 'guest' && !!hostsOn() && hostsOn().phase !== 'ended';
+    if (rest === resting) return;
+    if (rest && !stage?.camOn) return;
+    resting = rest;
+    if (role !== 'guest' || !stage) return;
+    stage.setCam(!rest);
+    toast(rest ? 'Only the hosts are shown during this battle. Your camera is paused.' : 'Your camera is back on.', { ms: 4500 });
   }
   /* The battle shown on this live. It only draws on the screen: the live's connection (stage)
      is never handed to it, so starting, ending or restarting a battle can't disconnect anyone. */
@@ -1194,6 +1255,16 @@ export async function render(root, { params }) {
       });
       battleCtl.kind = 'stage';
       ro.observe(battleCtl.hud); // the stage sits below the score bar: follow its height
+    } else if (kind === 'hosts') {
+      const drawn = () => { restCamera(); paintTray(); paintStage(); paintBar(); if (isHost) paintBattleInvite(); };
+      battleCtl = mountHostBattle(battleLayer, { battleId: id, hostUid, isHost, heardHere, getRoom: () => room,
+        getLink: uid => (linkCtl?.mutual && linkCtl.partner.uid === uid ? linkCtl : null),
+        onActiveChange: drawn, onChange: drawn,
+        onGift: target => openGiftPanel(target, { type: 'battle', id: hostUid, battleId: id }),
+        onRematch: b => HB.inviteHosts(HB.stillIn(b).filter(u => u !== me).map(u => ({ hostId: u, hostName: b.names[u], hostAvatar: b.avatars[u] })), b.durationSec, { round: (b.round || 1) + 1, prev: b.id, atLeast: 1 }).then(() => toast('Asked everyone to battle again.')),
+      });
+      battleCtl.kind = 'hosts';
+      ro.observe(battleCtl.hud);
     } else {
       // A duel draws on this same stage (the two hosts side by side, co-hosts below them).
       battleCtl = mountBattle(battleLayer, { battleId: id, hostUid, isHost, heardHere, getRoom: () => room,
@@ -1356,7 +1427,7 @@ export async function render(root, { params }) {
   function paintTray() {
     const n = room ? Math.min(CLOUD_STAGE, 1 + Object.keys(room.seats).length) + linkedPeople().length + theirGuests().length : 1;
     const duel = battleCtl?.kind === 'duel' && battleCtl.active;
-    const show = isHost && trayOpen && room?.status === 'live' && (duel || n >= 2);
+    const show = isHost && trayOpen && room?.status === 'live' && !hostsOn() && (duel || n >= 2);
     const wasHidden = layoutTray.hidden;
     layoutTray.hidden = !show;
     if (!show) { trayKey = ''; mount(layoutTray); if (!wasHidden) relayout(); return; }

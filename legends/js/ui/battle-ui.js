@@ -336,7 +336,7 @@ export function mountBattle(container, { battleId, hostUid, isHost, getRoom, get
   }
   /* What the results show depends on: the rematch invites between the two hosts, the series,
      whether the other live is still on. Redrawn only when one of them changes. */
-  const rematchInvites = () => invites.filter(x => x.status === 'invited' && x.kind !== 'stage' && (x.participants || []).includes(oppUid) && (x.participants || []).includes(hostUid));
+  const rematchInvites = () => invites.filter(x => x.status === 'invited' && B.isDuel(x) && (x.participants || []).includes(oppUid) && (x.participants || []).includes(hostUid));
   function resultsState() {
     return JSON.stringify([battle.id, battle.winner, rematchInvites().map(x => [x.id, x.a, x.durationSec]), rounds ? rounds.map(r => [r.id, r.winner]) : null, oppGone(), rematchLen]);
   }

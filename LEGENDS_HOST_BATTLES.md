@@ -4,6 +4,17 @@ A battle is not a livestream. It is a temporary competition between two hosts wh
 their own live, their own viewers and their own co-hosts the whole time. Starting, ending or
 restarting a battle only ever writes the battle; it never ends or reconnects either live.
 
+## Three or four hosts
+
+One host can challenge two or three others at once, everyone for themselves (Battle → 3 or 4 hosts). It is its own
+kind of battle (`kind: 'hosts'`): `legends/js/services/host-battle.js`, `legends/js/ui/host-battle-ui.js`, and the
+`hosts…` functions in `firestore-wave.rules`, **which must be published** before anybody can send such a challenge.
+Each host answers on their own phone; it starts with whoever accepted. Every live shows its own host first and the
+others in equal boxes; guests stay on stage, heard, their cameras resting until the results. A host who leaves, or
+whose live ends, is out and the rest go on while two are left. The most taps wins, a shared top is a draw, and it
+counts in the Host vs Host records. Each phone receives every host's live, so all the viewers of the lives together
+share each one's video places. Tested by `host-battle-rules.cjs` and `e2e-hosts-battle.cjs`.
+
 ## Guests of both lives
 
 While two lives are linked (co-hosting or in a battle), each shows the other host's first guests: up to 2,

@@ -108,20 +108,22 @@ export const PREP_SECONDS = 10;
 
 const busy = m => Object.assign(new Error('busy'), { userMessage: m });
 const ms = t => (t && typeof t.toMillis === 'function' ? t.toMillis() : typeof t === 'number' ? t : null);
+/** Between two lives (not on one stage, and not the three- or four-host one: services/host-battle.js). */
+export const isDuel = b => !!b && (b.kind || 'duel') === 'duel';
 /** A battle still running (or about to start): a live in one can't start or accept another.
     An 'active' battle long past its end that nobody finalised doesn't count. */
 const running = d => !!d && d.status === 'active' && serverNow() < (d.endsAt || 0) + TAP_WINDOW_MS + 60000;
-async function battleRunning(id) {
+export async function battleRunning(id) {
   if (!id) return false;
   const s = await getDoc(battleRef(id)).catch(() => null);
   return !!s?.exists() && running(s.data());
 }
-const roomLive = d => !!d && d.status === 'live' && !(d.awayAt > 0 && serverNow() - d.awayAt > 45000);
+export const roomLive = d => !!d && d.status === 'live' && !(d.awayAt > 0 && serverNow() - d.awayAt > 45000);
 /** Invites (pending duels) between me and another host, either way. */
 async function openInvitesWith(me, them) {
   // Same query (and index) as watchBattleInvites.
   const s = await getDocs(query(collection(db, COL.battles), where('participants', 'array-contains', me), where('status', 'in', ['invited', 'active']), limit(10)));
-  return s.docs.map(d => ({ id: d.id, ...d.data() })).filter(b => b.status === 'invited' && b.kind !== 'stage' && (b.participants || []).includes(them));
+  return s.docs.map(d => ({ id: d.id, ...d.data() })).filter(b => b.status === 'invited' && isDuel(b) && (b.participants || []).includes(them));
 }
 
 /**
@@ -228,7 +230,7 @@ export async function clearInvitesWith(them) {
  * so both phones agree without talking. Returns { accept, cancel } for this phone, or null.
  */
 export function crossedInvites(list, me) {
-  const pending = list.filter(b => b.status === 'invited' && b.kind !== 'stage');
+  const pending = list.filter(b => b.status === 'invited' && isDuel(b));
   for (const mine of pending.filter(b => b.a === me)) {
     const theirs = pending.find(b => b.a === mine.b && b.b === me);
     if (theirs && theirs.id < mine.id) return { accept: theirs, cancel: mine };
@@ -321,7 +323,7 @@ export async function finalizeBattle(id) {
     if (!s.exists()) return;
     const b = s.data();
     // Ended (by the other phone), cancelled or not started; stage battles finish in battle-session.js.
-    if (b.status !== 'active' || b.kind === 'stage') return;
+    if (b.status !== 'active' || !isDuel(b)) return;
     const winner = b.scoreA === b.scoreB ? 'draw' : (b.scoreA > b.scoreB ? b.a : b.b);
     const recs = withRecords ? await Promise.all([b.a, b.b].map(u => tx.get(recordRef(u)))) : null;
     tx.update(battleRef(id), { status: 'ended', winner, endedAt: serverTimestamp() });
@@ -375,12 +377,12 @@ export function battleStats(list) {
   for (const b of counted) { if (b.result === 'DRAW') continue; if (b.result !== 'WIN') break; s.currentStreak++; }
   // Host vs Guests battles have their own stored record (battleStats/{uid}/modes/guests).
   const stage = counted.filter(b => b.kind === 'stage' && b.mode !== 'guests');
-  s.duels = list.filter(b => b.kind !== 'stage').length;
+  s.duels = list.filter(b => b.kind !== 'stage' && b.result !== 'OUT').length;
   s.stage = stage.reduce((r, b) => { r[b.result === 'WIN' ? 'wins' : b.result === 'DRAW' ? 'draws' : 'losses']++; return r; }, { total: stage.length, wins: 0, losses: 0, draws: 0 });
   s.winPct = s.total ? Math.round((s.wins / s.total) * 100) : 0;
   const opp = new Map();
   for (const b of list) {
-    if (b.kind === 'stage' || !b.opp?.uid) continue;
+    if (!isDuel(b) || !b.opp?.uid) continue;
     const r = opp.get(b.opp.uid) || { uid: b.opp.uid, name: b.opp.name.replace(/^vs /, ''), avatar: b.opp.avatar || '', battles: 0, wins: 0, losses: 0, draws: 0 };
     r.battles++; r[b.result === 'WIN' ? 'wins' : b.result === 'DRAW' ? 'draws' : 'losses']++;
     opp.set(b.opp.uid, r);
@@ -403,6 +405,12 @@ function withResult(b, uid) {
       : b.winner === 'draw' ? (guests && (scores[mine] || 0) < top ? 'LOSS' : 'DRAW') : b.winner === mine ? 'WIN' : 'LOSS';
     return { ...b, result, mine: scores[mine] || 0, theirs: best ? best[1] : 0,
       opp: { uid: rivals[0] || b.room, name: `${label} · ${rivals.map(u => b.names?.[u] || 'Legend').join(', ')}`, avatar: b.avatars?.[rivals[0]] || '', avatarName: b.names?.[rivals[0]] || 'Legend' } };
+  }
+  if (b.kind === 'hosts') {
+    const scores = b.scores || {}, mine = scores[uid] || 0, top = Math.max(0, ...Object.values(scores)), rivals = b.participants.filter(u => u !== uid);
+    return { ...b, mine, theirs: Math.max(0, ...rivals.map(u => scores[u] || 0)),
+      result: (b.removed || []).includes(uid) ? 'OUT' : b.winner === uid ? 'WIN' : b.winner === 'draw' && mine === top ? 'DRAW' : 'LOSS',
+      opp: { uid: rivals[0], name: `Host vs Host · ${b.participants.length} · ${rivals.map(u => b.names?.[u] || 'Legend').join(', ')}`, avatar: b.avatars?.[rivals[0]] || '', avatarName: b.names?.[rivals[0]] || 'Legend' } };
   }
   const isA = b.a === uid;
   return { ...b, result: b.winner === 'draw' ? 'DRAW' : b.winner === uid ? 'WIN' : 'LOSS', mine: isA ? b.scoreA : b.scoreB, theirs: isA ? b.scoreB : b.scoreA,

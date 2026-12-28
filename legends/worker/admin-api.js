@@ -1097,7 +1097,12 @@ async function opLiveEnd({ A, db, body }) {
     ], result: { ok: true, caseId } };
   });
 }
-function battleRow(b, names) {
+/** Three or four lives (kind 'hosts') read like a stage battle where everyone is their own team. */
+const asStage = b => (b.kind !== 'hosts' ? b : { ...b, kind: 'stage', format: `${(b.participants || []).length} hosts`, points: b.scores || {},
+  teamOf: Object.fromEntries((b.participants || []).map((u, i) => [u, `t${i}`])), scores: Object.fromEntries((b.participants || []).map((u, i) => [`t${i}`, b.scores?.[u] || 0])),
+  winner: (b.participants || []).includes(b.winner) ? `t${b.participants.indexOf(b.winner)}` : b.winner });
+function battleRow(raw, names) {
+  const b = asStage(raw);
   const nm = u => names[u]?.name || b.names?.[u] || '';
   const stage = b.kind === 'stage';
   const people = stage ? (b.participants || []) : [b.a, b.b].filter(Boolean);
@@ -1114,7 +1119,7 @@ function battleRow(b, names) {
 async function opBattlesList({ db, body, f }) {
   const active = body.status !== 'recent';
   const rows = active ? await db.query({ from: 'battles', where: f.eq('status', 'active'), limit: 100 }) : await db.query({ from: 'battles', orderBy: [['createdAt', 'DESCENDING']], limit: Math.min(Math.max(Math.floor(Number(body.limit) || 60), 1), 200) });
-  const names = await namesFor(db, rows.flatMap(b => (b.kind === 'stage' ? b.participants || [] : [b.a, b.b])));
+  const names = await namesFor(db, rows.flatMap(b => (b.kind === 'duel' || !b.kind ? [b.a, b.b] : b.participants || [])));
   return { battles: rows.sort(byDesc('createdAt')).map(b => battleRow(b, names)), scoring: 'taps_only' };
 }
 async function opBattleGet({ db, body, f }) {
@@ -1122,7 +1127,7 @@ async function opBattleGet({ db, body, f }) {
   const b = await db.get(`battles/${id}`);
   if (!b) throw fail(404, 'not_found');
   const [names, gifts] = await Promise.all([
-    namesFor(db, b.kind === 'stage' ? b.participants || [] : [b.a, b.b]),
+    namesFor(db, b.kind === 'duel' || !b.kind ? [b.a, b.b] : b.participants || []),
     db.query({ from: 'giftTransactions', where: f.eq('battleId', id), limit: 300 }).catch(() => []),
   ]);
   return { battle: battleRow(b, names), gifts: { count: gifts.length, coins: gifts.reduce((s, g) => s + num(g.coinAmount), 0), rows: gifts.sort(byDesc('createdAt')).slice(0, 50).map(txRow), note: 'Gifts never count toward battle scores. Scores are viewers\' taps only.' } };

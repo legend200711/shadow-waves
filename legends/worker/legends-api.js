@@ -355,6 +355,9 @@ async function handleGift(request, env, c) {
         if (context.id !== b.room || !on) return fail(400, 'bad_context', { reason: 'live_not_on' });
         if (!b.teamOf?.[recipientUid]) return fail(400, 'bad_context', { reason: 'recipient_not_in_battle' });
         side = String(b.teamOf[recipientUid]);
+      } else if (b.kind === 'hosts') { // three or four lives (services/host-battle.js)
+        const inIt = u => (b.participants || []).includes(u) && !(b.removed || []).includes(u);
+        if (!D.room || !inIt(recipientUid) || !(b.participants || []).includes(context.id)) return fail(400, 'bad_context', { reason: 'recipient_not_in_battle' });
       } else {
         if (recipientUid !== b.a && recipientUid !== b.b) return fail(400, 'bad_context');
         if (!D.room || (context.id !== b.a && context.id !== b.b)) return fail(400, 'bad_context');
@@ -432,7 +435,7 @@ async function handleGift(request, env, c) {
       writes.push(setDoc(env, c, `liveRooms/${context.id}/liveMessages/${autoId()}`, chatLine, { serverTime: ['createdAt'] }));
     } else if (context.type === 'battle') {
       // Duel: both battling rooms see the gift line.
-      for (const host of [D.battle.a, D.battle.b]) writes.push(setDoc(env, c, `liveRooms/${host}/liveMessages/${autoId()}`, chatLine, { serverTime: ['createdAt'] }));
+      for (const host of D.battle.kind === 'hosts' ? D.battle.participants : [D.battle.a, D.battle.b]) writes.push(setDoc(env, c, `liveRooms/${host}/liveMessages/${autoId()}`, chatLine, { serverTime: ['createdAt'] }));
     }
     // Live gift statistics: gifts received by this live (in a duel, by the recipient's room; in a
     // stage battle everyone is on this live's stage).
