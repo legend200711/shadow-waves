@@ -31,7 +31,7 @@
  *
  * Through Cloudflare (off unless the owner switched it on: shared/live-video.js, live-cloud.js): a phone on
  * stage sends its camera once, to Cloudflare, and says so in its presence (`cf`); phones that can watch that
- * way (`w`) get it from there, up to CLOUD_MAX_VIEWERS. Every pair of phones uses one way or the other, worked
+ * way (`w`) get it from there, up to CLOUD_MAX_VIEWERS (fewer in saver mode). Every pair of phones uses one way or the other, worked
  * out from the same presence on both sides, so anything that fails falls back to phone to phone by itself:
  * a camera that can't reach Cloudflare has no `cf`, a viewer who can't takes their `w` away.
  * It doesn't stay that way: a phone on stage keeps trying quietly (also when the owner switches Cloudflare on
@@ -45,7 +45,7 @@ import { auth, rtdb, db } from '../core/firebase.js';
 import { doc, onSnapshot, dbRef, dbSet, dbRemove, dbPush, onValue, onChildAdded, onDisconnect } from '../core/fb.js';
 import { WORKER_URL, EMULATOR } from '../core/config.js';
 import { adaptive, policy as perfPolicy, isSaver, isLight, phoneIsBusy } from '../core/adaptive.js';
-import { CLOUD_MAX_VIEWERS, STAGE, LITE_BITRATE, boxBitrate, cloudAllowed, sendsCloud, viaCloud, queuePlace } from '../../shared/live-video.js';
+import { STAGE, LITE_BITRATE, boxBitrate, cloudMode, viewersOf, sendsCloud, viaCloud, queuePlace } from '../../shared/live-video.js';
 import { rtc, sendToCloud, watchFromCloud, watchingPc } from './live-cloud.js';
 
 export class LiveUnavailableError extends Error {}
@@ -186,7 +186,8 @@ export class LiveStage {
     if (this.sending && this.sending.pc.connectionState !== 'connected') this.sendAgain();
     // The owner's switch: a camera that isn't going through Cloudflare starts to as soon as it may.
     if (publish) this._unsubs.push(onSnapshot(doc(db, 'siteSettings', 'liveVideo'), s => {
-      const may = cloudAllowed(s.data(), this.host, this.policy.startedAt?.());
+      const mode = cloudMode(s.data(), this.host, this.policy.startedAt?.()), may = mode !== 'off';
+      if (may) this.setSaver(mode === 'saver');
       if (may && !this.maySend) this._laterN = 0;
       this.maySend = may; this.cloudLater();
     }, () => {}));
@@ -300,7 +301,7 @@ export class LiveStage {
   /** Is there still a place for this viewer to see `from`'s camera? */
   hasPlace(uid, from) {
     const line = this.peers.has(this.me) ? new Map(this.peers).set(this.me, this.said(this.me)) : this.peers;
-    return queuePlace(line, uid, from, u => this.onStage(u), u => this.isRefused(u)) < (this.cloud(from, uid) ? CLOUD_MAX_VIEWERS : MAX_VIDEO_VIEWERS);
+    return queuePlace(line, uid, from, u => this.onStage(u), u => this.isRefused(u)) < (this.cloud(from, uid) ? viewersOf(this.said(from)) : MAX_VIDEO_VIEWERS);
   }
   wanted(uid) {
     if (uid === this.me || !this.peers.has(uid)) return false;
@@ -324,7 +325,7 @@ export class LiveStage {
     }
     this.dropRefused();
     const pubs = this.amPub() ? [] : [...this.peers.keys()].filter(u => this.isPub(u));
-    this.limit = pubs.some(u => this.cloud(u, this.me)) ? CLOUD_MAX_VIEWERS : MAX_VIDEO_VIEWERS;
+    this.limit = Math.max(MAX_VIDEO_VIEWERS, ...pubs.filter(u => this.cloud(u, this.me)).map(u => viewersOf(this.peers.get(u))));
     const full = pubs.length > 0 && (pubs.every(u => !this.wanted(u)) || !!this.toldFull);
     if (full !== this.full) { this.full = full; if (full) this.onState('full'); }
     this.tuneSenders();
@@ -455,8 +456,19 @@ export class LiveStage {
   }
   /** How many cameras share the screen with mine when it is one of the small ones (a guest while two lives are linked); 0: count this live's own. */
   setBoxes(n) { if (n !== this.boxes) { this.boxes = n; if (this.active) this.tuneSenders(); } }
+  /** Saver mode: this month's data limit was reached, so Cloudflare gets a light picture only. Can change during the live. */
+  setSaver(on) {
+    const s = this.sending;
+    if (this.saverMode === on && (!s || !!s.cf.l === on)) return;
+    this.saverMode = on;
+    if (!s) return;
+    s.cf = { s: s.cf.s, a: s.cf.a, v: s.cf.v, ...(on ? { l: 1 } : {}) };
+    this.tuneSending(this.sizes());
+    if (this.active) { this.pushPresence(); this.emit(); }
+  }
   sizes() {
     const pubs = this.cameras(), small = pubs >= 3, saver = this.easy();
+    if (this.saverMode) return [{ rid: 'a', scaleResolutionDownBy: small ? 2 : 1.5, maxBitrate: LITE_BITRATE, maxFramerate: SAVER_FPS }, { rid: 'b', scaleResolutionDownBy: small ? 4 : 3, maxBitrate: 80_000, maxFramerate: SAVER_FPS }];
     const maxFramerate = this.fps(pubs), top = Math.min(boxBitrate(pubs), saver ? VIDEO_SAVER_BITRATE : Infinity);
     return [{ rid: 'a', scaleResolutionDownBy: small ? 2 : 1, maxBitrate: top, maxFramerate }, { rid: 'b', scaleResolutionDownBy: small ? 4 : 2, maxBitrate: LITE_BITRATE, maxFramerate: SAVER_FPS }];
   }
@@ -468,7 +480,7 @@ export class LiveStage {
     catch (e) { if (e.code !== 'off') console.warn('[cloud] send', e.code || e.message); this._sendCode = e.code; return false; }
     if (this.local.stream !== stream || (!this.active && this.session !== of)) { s.pc.close(); return false; } // left meanwhile
     this.stopSending();
-    this.sending = s;
+    this.sending = s; this.setSaver(s.saver);
     s.steady = setTimeout(() => { if (this.sending === s) this._laterN = 0; }, CLOUD_STEADY);
     // The camera was flipped while it connected
     for (const x of s.pc.getSenders()) if (x.track?.kind === 'video' && x.track !== this.local.video) x.replaceTrack(this.local.video).catch(() => {});

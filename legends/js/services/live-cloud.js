@@ -34,7 +34,7 @@ function connected(pc, ms = 12000) {
 }
 const newPc = iceServers => new RTCPeerConnection({ iceServers, bundlePolicy: 'max-bundle' });
 
-/** → { pc, id, cf }: cf is what this phone's presence says, so the others can find the camera. */
+/** → { pc, id, saver, cf }: saver: the month's data limit was reached (shared/live-video.js cloudMode); cf is what this phone's presence says, so the others can find the camera. */
 export async function sendToCloud({ host, ice, stream, audio, video, sizes }) {
   const pc = newPc(ice);
   try {
@@ -47,7 +47,7 @@ export async function sendToCloud({ host, ice, stream, audio, video, sizes }) {
     const d = await rtc('send', { host, sdp: pc.localDescription.sdp, tracks: list.map(([kind, t]) => ({ kind, mid: t.mid })) });
     await pc.setRemoteDescription({ type: 'answer', sdp: d.sdp });
     await connected(pc);
-    return { pc, id: d.session, cf: { s: d.session, a: !!audio, v: !!video } };
+    return { pc, id: d.session, saver: d.saver === true, cf: { s: d.session, a: !!audio, v: !!video } };
   } catch (e) { try { pc.close(); } catch {} throw e; }
 }
 

@@ -24,6 +24,7 @@ const emit = e => listeners.forEach(fn => { try { fn(e); } catch {} });
 export const currentSession = () => (session && session.uid === auth.currentUser?.uid && Date.now() < session.expiresAt ? session : null);
 
 const MESSAGES = {
+  stop_below_limit: 'The phone to phone limit must be the same as the saver mode limit, or higher (or 0 for never).',
   unauthenticated: 'Your sign-in has expired. Sign in again.',
   not_admin: 'This account has no access to the Admin Control Center.',
   session_required: 'Sign in to the Admin Control Center first.',

@@ -10,14 +10,14 @@
  *   • send: only the host of a running live, or a co-host seated in it, and only while the switch allows it
  *     (siteSettings/liveVideo: off | test (named hosts) | on). Anything else: the phone goes on phone to phone.
  *   • watch: only the camera of the host or a seated co-host; not for somebody blocked from the live; and only
- *     the first CLOUD_MAX_VIEWERS viewers by join time (legendsMesh presence): Cloudflare bills what it sends.
+ *     the first CLOUD_MAX_VIEWERS (saver mode: SAVER_MAX_VIEWERS) viewers by join time (legendsMesh presence): Cloudflare bills what it sends.
  *   • drop: the connections of somebody who was removed are cut at Cloudflare, whatever their own app does.
  *     rtcWatch/{host}_{uid} (server only, no rule opens it) remembers which ones they have.
  * Billing (Dec 2026): $0.05 per GB sent to viewers after 1,000 GB a month, shared with TURN. Sending in is free.
  * API: https://developers.cloudflare.com/realtime/sfu/api/
  */
 import { isBlocked } from '../shared/live-mod.js';
-import { CLOUD_MAX_VIEWERS, cloudAllowed, sendsCloud, queuePlace } from '../shared/live-video.js';
+import { CLOUD_MAX_VIEWERS, SAVER_MAX_VIEWERS, cloudMode, sendsCloud, queuePlace } from '../shared/live-video.js';
 
 const API = 'https://rtc.live.cloudflare.com/v1';
 const UID = /^[A-Za-z0-9_-]{1,128}$/, SESSION = /^[A-Za-z0-9_-]{8,128}$/, MID = /^[A-Za-z0-9]{1,8}$/;
@@ -68,11 +68,12 @@ export async function handleRtc(request, env, c, H) {
     if (!UID.test(host)) throw refuse(400, 'bad_request');
     const [room, cfg] = await Promise.all(['liveRooms/' + host, 'siteSettings/liveVideo'].map(p => H.getAsUser(env, c, p, body.idToken)));
     if (op === 'drop') return H.json(c, 200, await drop(env, c, H, { uid, host, room, uids: body.uids }));
-    if (!cloudAllowed(cfg, host, room?.startedAt)) throw refuse(409, 'off');
+    const mode = cloudMode(cfg, host, room?.startedAt), saver = mode === 'saver';
+    if (mode === 'off') throw refuse(409, 'off');
     if (room?.status !== 'live') throw refuse(409, 'not_live');
     const onStage = u => u === host || !!room.seats?.[u];
-    if (op === 'send') return H.json(c, 200, await send(env, { uid, onStage, body }));
-    if (op === 'watch') return H.json(c, 200, await watch(env, c, H, { uid, host, room, onStage, body }));
+    if (op === 'send') return H.json(c, 200, { ...await send(env, { uid, onStage, body }), saver });
+    if (op === 'watch') return H.json(c, 200, await watch(env, c, H, { uid, host, room, onStage, body, most: saver ? SAVER_MAX_VIEWERS : CLOUD_MAX_VIEWERS }));
     return H.json(c, 404, { error: 'not_found' });
   } catch (e) {
     if (e.refusal) return H.json(c, e.refusal, { error: e.message });
@@ -169,7 +170,7 @@ async function presence(env, host, idToken) {
   return new Map(Object.entries(await r.json() || {}));
 }
 
-async function watch(env, c, H, { uid, host, room, onStage, body }) {
+async function watch(env, c, H, { uid, host, room, onStage, body, most }) {
   const from = String(body.from || '');
   if (!UID.test(from) || from === uid) throw refuse(400, 'bad_request');
   if (!onStage(from)) throw refuse(403, 'not_on_stage');
@@ -182,7 +183,7 @@ async function watch(env, c, H, { uid, host, room, onStage, body }) {
   if (!onStage(uid)) {
     // In the order everyone's phone uses. A viewer who says they can't watch this way isn't in it.
     const place = queuePlace(new Map(peers).set(uid, { ...peers.get(uid), w: 1 }), uid, from, u => onStage(u) && peers.get(u)?.publish === true, u => isBlocked(room, u));
-    if (place >= CLOUD_MAX_VIEWERS) throw refuse(409, 'full');
+    if (place >= most) throw refuse(409, 'full');
   }
   const session = await opening;
   const layer = { preferredRid: body.lite === true ? 'b' : 'a', priorityOrdering: 'asciibetical', ridNotAvailable: 'asciibetical' };

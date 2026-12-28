@@ -332,12 +332,12 @@ export async function render(root, { params }) {
     if (next === 'guest') toast('You\'re on stage!', { type: 'success' });
     await connect(next !== 'viewer');
   }
-  /* Host: nine boxes while my camera goes through Cloudflare, else six (shared/live-video.js). Whoever is on
+  /* Host: nine boxes while my camera goes through Cloudflare (not in saver mode), else six (shared/live-video.js). Whoever is on
      stage already stays, also when Cloudflare is lost. */
   let maxSent = 0;
   function syncStageMax() {
     if (!isHost || !room || ended || !stage?.active || !stage.publishing) return;
-    const n = stage.sending ? CLOUD_STAGE : STAGE;
+    const n = stage.sending && !stage.saverMode ? CLOUD_STAGE : STAGE;
     if (n === room.stageMax || n === maxSent) return;
     maxSent = n;
     L.setStageMax(hostUid, n).catch(e => console.warn('[live] boxes', e.code || e.message)).finally(() => { maxSent = 0; });

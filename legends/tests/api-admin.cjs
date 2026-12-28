@@ -635,7 +635,7 @@ const auditOf = async (action, targetUid) => (await adminList('adminAudit')).fil
   r = await SA.call('data/get');
   ok(r.status === 200 && r.body.gb === 0 && r.body.limitGB === 0 && r.body.capped === false && r.body.hosts.length === 0 && r.body.freeGB === 1000 && r.body.usdPerGB === 0.05, `nothing counted yet, no limit (${j(r.body)})`);
   ok((await MO.call('data/get')).status === 403 && (await MO.call('data/limit', { limitGB: 5, confirm: 'SAVE' })).status === 403, 'a moderator sees no costs and sets no limit');
-  const limit = (limitGB, confirm = 'SAVE') => SA.call('data/limit', { limitGB, confirm });
+  const limit = (limitGB, confirm = 'SAVE', stopGB) => SA.call('data/limit', { limitGB, stopGB, confirm }), marks = async () => { const c = await adminGet('siteSettings/liveVideo'); return [c.capped, c.stopped].map(x => x?.month === mon).join(); };
   ok((await limit(5, '')).body.error === 'confirmation_required' && (await limit(-1)).status === 400 && (await limit(1.5)).status === 400 && (await limit('x')).status === 400 && (await limit(100001)).status === 400, 'a limit is a whole number of GB, typed SAVE');
   const mon = new Date().toISOString().slice(0, 7), prev = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
   await adminSet(`cloudUsage/${mon}`, { gb: 1200, hosts: { [U.dee.uid]: { gb: 900, sec: 7200 }, [U.ash.uid]: { gb: 300, sec: 60 } }, now: { lives: 1, gbHour: 3 }, at: Date.now() });
@@ -645,8 +645,13 @@ const auditOf = async (action, targetUid) => (await adminList('adminAudit')).fil
   ok((await limit(1500)).status === 200 && !(await adminGet('siteSettings/liveVideo')).capped, 'a limit above what is used changes nothing yet');
   ok((await limit(1100)).status === 200 && (await adminGet('siteSettings/liveVideo')).capped?.month === mon && (await SA.call('data/get')).body.capped === true, 'one below it is reached at once');
   ok((await video({ mode: 'test', names: ['@Dee'] })).status === 200 && (await adminGet('siteSettings/liveVideo')).limitGB === 1100 && (await adminGet('siteSettings/liveVideo')).capped, 'saving the switch keeps the limit');
-  ok((await limit(0)).status === 200 && !(await adminGet('siteSettings/liveVideo')).capped && (await adminGet('siteSettings/liveVideo')).mode === 'test', 'no limit: lives may again');
-  ok((await adminList('adminAudit')).filter(x => x.action === 'settings_dataLimit').length === 3, 'each change is in the audit log');
+  ok(await marks() === 'true,true' && (await SA.call('data/get')).body.stopGB === 1100, 'with no second limit chosen: phone to phone once Cloudflare charges');
+  ok((await limit(1100, 'SAVE', 1000)).body.error === 'stop_below_limit' && (await limit(1100, 'SAVE', -1)).body.field === 'stopGB' && await marks() === 'true,true', 'the second limit isn\'t below the first');
+  ok((await limit(1100, 'SAVE', 1300)).status === 200 && await marks() === 'true,false' && (await SA.call('data/get')).body.stopped === false, 'a higher second limit: saver mode');
+  ok((await limit(1100, 'SAVE', 0)).status === 200 && await marks() === 'true,false', 'or none at all');
+  ok((await limit(0, 'SAVE', 1150)).status === 200 && await marks() === 'false,true', 'or only the second');
+  ok((await limit(0, 'SAVE', 0)).status === 200 && !(await adminGet('siteSettings/liveVideo')).capped && !(await adminGet('siteSettings/liveVideo')).stopped && (await adminGet('siteSettings/liveVideo')).mode === 'test', 'no limit: lives may again');
+  ok((await adminList('adminAudit')).filter(x => x.action === 'settings_dataLimit').length === 6, 'each change is in the audit log');
   ok((await userGet(U.dee.idToken, `cloudUsage/${mon}`)) === 403 && (await userSet(U.dee.idToken, `cloudUsage/${mon}`, { gb: 0 })) === 403, 'no app reads or changes the count');
   await video({ mode: 'off', names: [] });
 

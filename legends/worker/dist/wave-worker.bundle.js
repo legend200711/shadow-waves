@@ -1,6 +1,6 @@
 // GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/live-video.js + legends/shared/accounts.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/shared/live-mod.js + legends/worker/rtc-api.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/worker/cloud-usage.js + legends/worker/media-api.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
 // For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild with `npm run build:worker`.
-// esbuild 0.28.2 · sources sha256 2fee371ee0ae91563b0a305c6e913eab280e2d28aed7ccd0748cbe9e62393a0c
+// esbuild 0.28.2 · sources sha256 52363f4051ebee9e2163334ba0e232f62da1cee4b8de6a71a5dc01120f84e99a
 
 // legends/shared/gift-catalog.js
 var GIFTS = [
@@ -16,27 +16,30 @@ var GIFTING_OPEN = false;
 // legends/shared/live-video.js
 var VIDEO_MODES = ["off", "test", "on"];
 var CLOUD_MAX_VIEWERS = 50;
+var SAVER_MAX_VIEWERS = 12;
 var MAX_TEST_HOSTS = 5;
 var STAGE = 6;
 var CLOUD_STAGE = 9;
 var stageMax = (room) => room?.stageMax === CLOUD_STAGE ? CLOUD_STAGE : STAGE;
 var monthOf = (t) => new Date(t).toISOString().slice(0, 7);
 var toMs = (v) => typeof v === "number" ? v : typeof v?.toMillis === "function" ? v.toMillis() : Date.parse(v) || 0;
-function cloudAllowed(cfg, hostUid, startedAt = null) {
-  if (cfg?.mode !== "on" && !(cfg?.mode === "test" && Array.isArray(cfg.hosts) && cfg.hosts.includes(hostUid))) return false;
-  if (cfg.capped?.month !== monthOf(Date.now())) return true;
-  const began = toMs(startedAt);
-  return began > 0 && began < cfg.capped.at;
+function cloudMode(cfg, hostUid, startedAt = null) {
+  if (cfg?.mode !== "on" && !(cfg?.mode === "test" && Array.isArray(cfg.hosts) && cfg.hosts.includes(hostUid))) return "off";
+  const month = monthOf(Date.now()), began = toMs(startedAt);
+  const after = (mark) => mark?.month === month && !(began > 0 && began < mark.at);
+  return after(cfg.stopped) ? "off" : after(cfg.capped) ? "saver" : "full";
 }
+var cloudAllowed = (cfg, hostUid, startedAt) => cloudMode(cfg, hostUid, startedAt) !== "off";
 var boxBitrate = (pubs) => pubs > STAGE ? 18e4 : pubs >= 3 ? 25e4 : 6e5;
 var LITE_BITRATE = 15e4;
 var SOUND_BITRATE = 4e4;
-function cloudBitrate(peers, onStage) {
+function cloudBitrate(peers, onStage, saver = false) {
   const all = [...peers], sends = all.filter(([u, p]) => onStage(u) && p?.publish === true && sendsCloud(p));
-  const pub = (u) => onStage(u) && peers.get(u)?.publish === true, box = boxBitrate(all.filter(([u]) => pub(u)).length);
+  const pub = (u) => onStage(u) && peers.get(u)?.publish === true, full = boxBitrate(all.filter(([u]) => pub(u)).length);
+  const box = saver ? Math.min(LITE_BITRATE, full) : full, most = saver ? SAVER_MAX_VIEWERS : CLOUD_MAX_VIEWERS;
   let bits = 0;
   for (const [from, src] of sends) for (const [to, p] of all) {
-    if (to === from || !viaCloud(src, p, pub(to)) || !pub(to) && queuePlace(peers, to, from, pub) >= CLOUD_MAX_VIEWERS) continue;
+    if (to === from || !viaCloud(src, p, pub(to)) || !pub(to) && queuePlace(peers, to, from, pub) >= most) continue;
     if (src.cf.v && src.cam !== false) bits += p.lq ? Math.min(LITE_BITRATE, box) : box;
     if (src.cf.a && src.mic !== false) bits += SOUND_BITRATE;
   }
@@ -461,11 +464,12 @@ async function handleRtc(request, env, c, H) {
     if (!UID.test(host)) throw refuse(400, "bad_request");
     const [room, cfg] = await Promise.all(["liveRooms/" + host, "siteSettings/liveVideo"].map((p) => H.getAsUser(env, c, p, body.idToken)));
     if (op === "drop") return H.json(c, 200, await drop(env, c, H, { uid, host, room, uids: body.uids }));
-    if (!cloudAllowed(cfg, host, room?.startedAt)) throw refuse(409, "off");
+    const mode = cloudMode(cfg, host, room?.startedAt), saver = mode === "saver";
+    if (mode === "off") throw refuse(409, "off");
     if (room?.status !== "live") throw refuse(409, "not_live");
     const onStage = (u) => u === host || !!room.seats?.[u];
-    if (op === "send") return H.json(c, 200, await send(env, { uid, onStage, body }));
-    if (op === "watch") return H.json(c, 200, await watch(env, c, H, { uid, host, room, onStage, body }));
+    if (op === "send") return H.json(c, 200, { ...await send(env, { uid, onStage, body }), saver });
+    if (op === "watch") return H.json(c, 200, await watch(env, c, H, { uid, host, room, onStage, body, most: saver ? SAVER_MAX_VIEWERS : CLOUD_MAX_VIEWERS }));
     return H.json(c, 404, { error: "not_found" });
   } catch (e) {
     if (e.refusal) return H.json(c, e.refusal, { error: e.message });
@@ -558,7 +562,7 @@ async function presence(env, host, idToken) {
   if (!r.ok) throw refuse(502, "presence_unavailable");
   return new Map(Object.entries(await r.json() || {}));
 }
-async function watch(env, c, H, { uid, host, room, onStage, body }) {
+async function watch(env, c, H, { uid, host, room, onStage, body, most }) {
   const from = String(body.from || "");
   if (!UID.test(from) || from === uid) throw refuse(400, "bad_request");
   if (!onStage(from)) throw refuse(403, "not_on_stage");
@@ -571,7 +575,7 @@ async function watch(env, c, H, { uid, host, room, onStage, body }) {
   if (!peers.has(uid) || !src?.publish || !sendsCloud(src) || !SESSION.test(src.cf.s)) throw refuse(409, "not_ready");
   if (!onStage(uid)) {
     const place = queuePlace(new Map(peers).set(uid, { ...peers.get(uid), w: 1 }), uid, from, (u) => onStage(u) && peers.get(u)?.publish === true, (u) => isBlocked(room, u));
-    if (place >= CLOUD_MAX_VIEWERS) throw refuse(409, "full");
+    if (place >= most) throw refuse(409, "full");
   }
   const session = await opening;
   const layer = { preferredRid: body.lite === true ? "b" : "a", priorityOrdering: "asciibetical", ridNotAvailable: "asciibetical" };
@@ -2823,19 +2827,24 @@ var ROOMS = 35;
 var CFG = "siteSettings/liveVideo";
 var usageDoc = (month) => `cloudUsage/${month}`;
 var MAX_LIMIT_GB = 1e5;
-function capWrites(db, cfg, gb, month, now, limit = num2(cfg?.limitGB)) {
-  const reached = limit > 0 && gb >= limit, is = cfg?.capped?.month === month;
-  if (reached && !is) return [db.set(CFG, { capped: { month, at: now } }, { merge: true })];
-  if (!reached && cfg?.capped) return [db.set(CFG, { capped: null }, { merge: true })];
-  return [];
+function capWrites(db, cfg, gb, month, now) {
+  const mark = (field, limit) => {
+    const reached = limit > 0 && gb >= limit;
+    if (reached && cfg?.[field]?.month !== month) return { [field]: { month, at: now } };
+    return !reached && cfg?.[field] ? { [field]: null } : {};
+  };
+  const next = { ...mark("capped", num2(cfg?.limitGB)), ...mark("stopped", stopOf(cfg)) };
+  return Object.keys(next).length ? [db.set(CFG, next, { merge: true })] : [];
 }
+var stopOf = (cfg) => typeof cfg?.stopGB === "number" ? cfg.stopGB : num2(cfg?.limitGB) > 0 ? Math.max(cfg.limitGB, FREE_GB) : 0;
 async function countUsage(env, c, H, now = Date.now()) {
   if (!cloudVideoReady(env)) return null;
   const db = makeDb(env, c, H, await H.serviceToken(env)), svc = services(env, c, H), month = monthOf(now);
   const rooms = (await liveRoomsNow(db, F(H))).filter((r) => !r.stale).sort((a, b) => num2(b.viewers) - num2(a.viewers));
+  const video = await db.get(CFG);
   const looked = await pool(rooms.slice(0, ROOMS), 6, async (r) => {
     const peers = new Map(Object.entries(await svc.rtdb(`legendsMesh/${r._id}/peers`).catch(() => null) || {}));
-    return { host: r._id, on: [...peers.values()].some(sendsCloud), bits: cloudBitrate(peers, (u) => u === r._id || !!r.seats?.[u]) };
+    return { host: r._id, on: [...peers.values()].some(sendsCloud), bits: cloudBitrate(peers, (u) => u === r._id || !!r.seats?.[u], cloudMode(video, r._id, r.startedAt) === "saver") };
   });
   const mean = looked.reduce((n, x) => n + x.bits, 0) / (looked.length || 1);
   const lives = [...looked, ...rooms.slice(ROOMS).map((r) => ({ host: r._id, on: true, bits: mean }))].filter((x) => x.on);
@@ -2867,7 +2876,9 @@ async function opDataGet({ db, env }) {
     freeGB: FREE_GB,
     usdPerGB: USD_PER_GB,
     limitGB: num2(cfg?.limitGB),
+    stopGB: stopOf(cfg),
     capped: cfg?.capped?.month === month,
+    stopped: cfg?.stopped?.month === month,
     on: cloudVideoReady(env) && ["on", "test"].includes(cfg?.mode),
     at: u?.at || null,
     now: u && t - num2(u.at) < 2 * LONGEST ? u.now : null,
@@ -2877,15 +2888,17 @@ async function opDataGet({ db, env }) {
 }
 async function opDataLimit({ A, db, body }) {
   if (String(body.confirm || "").trim().toUpperCase() !== "SAVE") throw fail(400, "confirmation_required", { expected: "SAVE" });
-  const limitGB = Number(body.limitGB);
-  if (!Number.isInteger(limitGB) || limitGB < 0 || limitGB > MAX_LIMIT_GB) throw fail(400, "bad_request", { field: "limitGB" });
+  const set = { limitGB: Number(body.limitGB), ...body.stopGB == null ? {} : { stopGB: Number(body.stopGB) } };
+  for (const [field, v] of Object.entries(set)) if (!Number.isInteger(v) || v < 0 || v > MAX_LIMIT_GB) throw fail(400, "bad_request", { field });
   const now = Date.now(), month = monthOf(now);
   return db.tx([usageDoc(month), CFG], (D) => {
-    const cfg = D(CFG), cap = capWrites(db, cfg, num2(D(usageDoc(month))?.gb), month, now, limitGB);
+    const cfg = D(CFG), next = { ...cfg, ...set }, stop = stopOf(next);
+    if (stop && stop < set.limitGB) throw fail(400, "stop_below_limit");
+    const cap = capWrites(db, next, num2(D(usageDoc(month))?.gb), month, now);
     return { writes: [
-      db.set(CFG, { limitGB, updatedBy: A.uid }, { merge: true, serverTime: ["updatedAt"] }),
+      db.set(CFG, { ...set, updatedBy: A.uid }, { merge: true, serverTime: ["updatedAt"] }),
       ...cap,
-      audit(db, A, "settings_dataLimit", { targetType: "settings", targetId: "dataLimit", before: { limitGB: num2(cfg?.limitGB) }, after: { limitGB } })
+      audit(db, A, "settings_dataLimit", { targetType: "settings", targetId: "dataLimit", before: { limitGB: num2(cfg?.limitGB), stopGB: stopOf(cfg) }, after: { limitGB: set.limitGB, stopGB: stop } })
     ], result: { ok: true } };
   });
 }
