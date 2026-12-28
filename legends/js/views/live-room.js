@@ -153,7 +153,7 @@ export async function render(root, { params }) {
   /* ── Room doc ── */
   let roomState = '', roomDrawn = 0;
   // Auto Flame (ui/auto-flame.js): the taps count like my own; one flame rises for them.
-  const auto = mountAutoFlame({ hostUid, me, isHost, getRoom: () => room, painted: () => { if (room) paintFlames(); }, tapped: n => { L.liveFlame(hostUid, n); paintFlames(); floatFlames(1); } });
+  const auto = mountAutoFlame({ hostUid, me, isHost, getRoom: () => room, struggling: () => stage?.health === 'bad' || !!stage?.strained, painted: () => { if (room) paintFlames(); }, tapped: n => { L.liveFlame(hostUid, n); paintFlames(); floatFlames(1); } });
   cleanups.push(() => auto.destroy());
   const stopRoom = L.watchRoom(hostUid, r => {
     const prev = room; room = r;
