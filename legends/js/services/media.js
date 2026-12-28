@@ -48,6 +48,7 @@ import { adaptive, policy as perfPolicy, isSaver, isLight, phoneIsBusy } from '.
 import { CLOUD_MAX_VIEWERS, STAGE, LITE_BITRATE, boxBitrate, cloudAllowed, sendsCloud, viaCloud, queuePlace } from '../../shared/live-video.js';
 import { rtc, sendToCloud, watchFromCloud, watchingPc } from './live-cloud.js';
 import { h264IsEasier, picturesMade } from './video-type.js';
+import { soundMode, micFor, soundBitrate } from './sound.js';
 
 export class LiveUnavailableError extends Error {}
 
@@ -152,7 +153,7 @@ export class LiveStage {
     if (publish) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          audio: micFor(this.sound = soundMode()),
           video: { ...VIDEO, facingMode: this.facing },
         });
         this.local = { stream, audio: stream.getAudioTracks()[0] || null, video: stream.getVideoTracks()[0] || null };
@@ -474,8 +475,8 @@ export class LiveStage {
     this.sending = s;
     if (h264) this.watchPictures(s);
     s.steady = setTimeout(() => { if (this.sending === s) this._laterN = 0; }, CLOUD_STEADY);
-    // The camera was flipped while it connected
-    for (const x of s.pc.getSenders()) if (x.track?.kind === 'video' && x.track !== this.local.video) x.replaceTrack(this.local.video).catch(() => {});
+    // The camera was flipped, or the microphone changed, while it connected
+    for (const x of s.pc.getSenders()) { const now = x.track && this.local[x.track.kind]; if (now && x.track !== now) x.replaceTrack(now).catch(() => {}); }
     s.pc.addEventListener('connectionstatechange', () => {
       clearTimeout(s.stuck);
       if (this.sending !== s) return;
@@ -625,8 +626,8 @@ export class LiveStage {
         const e = prm.encodings?.[0];
         if (!e) continue;
         if (kind === 'audio') {
-          if (e.priority === 'high') continue;
-          e.priority = 'high'; e.networkPriority = 'high';
+          if (e.priority === 'high' && e.maxBitrate === soundBitrate(this.sound)) continue;
+          e.priority = 'high'; e.networkPriority = 'high'; e.maxBitrate = soundBitrate(this.sound);
         } else {
           if (e.scaleResolutionDownBy === scale && e.maxBitrate === maxBitrate && e.maxFramerate === maxFramerate) continue;
           e.scaleResolutionDownBy = scale; e.maxBitrate = maxBitrate; e.maxFramerate = maxFramerate;
@@ -643,7 +644,7 @@ export class LiveStage {
       let changed = false;
       const set = (e, k, v) => { if (e[k] !== v) { e[k] = v; changed = true; } };
       list.forEach((e, i) => {
-        if (sender.track.kind === 'audio') { set(e, 'priority', 'high'); set(e, 'networkPriority', 'high'); return; }
+        if (sender.track.kind === 'audio') { set(e, 'priority', 'high'); set(e, 'networkPriority', 'high'); set(e, 'maxBitrate', soundBitrate(this.sound)); return; }
         const want = sizes.find(s => s.rid === e.rid) || sizes[i];
         if (want) for (const k of ['scaleResolutionDownBy', 'maxBitrate', 'maxFramerate']) set(e, k, want[k]);
       });
@@ -773,6 +774,28 @@ export class LiveStage {
     this.local.stream.removeTrack(prev); this.local.stream.addTrack(next); prev.stop();
     this.local.video = next; this.facing = facing;
     this.emit();
+  }
+  /** Voice or music (services/sound.js): the microphone is opened again for it, and takes the old one's place everywhere. */
+  async setSound(mode) {
+    const prev = this.local.audio, stream = this.local.stream;
+    if (!prev || mode === this.sound || this._sounding) return;
+    this._sounding = true;
+    const open = m => navigator.mediaDevices.getUserMedia({ audio: micFor(m) }).then(s => s.getAudioTracks()[0]);
+    let next = null, failed = null;
+    try {
+      prev.stop(); // first: a microphone still open one way is given again as it is, whatever is asked for
+      try { next = await open(mode); } catch (e) { failed = e; next = await open(this.sound); }
+      if (this.local.stream !== stream) { next.stop(); return; } // left meanwhile
+      if (!failed) this.sound = mode;
+      next.enabled = !!this.micState;
+      for (const c of this.conns.values()) for (const s of c.pc.getSenders()) if (s.track === prev) await this.guard(c, s.replaceTrack(next)).catch(() => {});
+      for (const s of this.sending?.pc.getSenders() || []) if (s.track === prev) await s.replaceTrack(next).catch(() => {});
+      next.enabled = !!this.micState; // (switched while that went on)
+      stream.removeTrack(prev); stream.addTrack(next); prev.stop();
+      this.local.audio = next;
+      this.tuneSenders(); this.emit();
+    } finally { this._sounding = false; }
+    if (failed) throw failed;
   }
   async startAudio() { for (const el of this._audioEls) await el.play().catch(() => {}); }
   send() { /* no data channel: room events go through Firestore */ }

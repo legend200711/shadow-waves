@@ -45,7 +45,7 @@ const taps = n => `${fmtNum(n || 0)} ${n === 1 ? 'tap' : 'taps'}`;
 const minutes = s => `${Math.max(1, Math.round((s || 0) / 60))} min`;
 const now = () => (B.serverNow ? B.serverNow() : Date.now());
 
-export function mountBattle(container, { battleId, hostUid, isHost, getRoom, getLink, linkIntended, onActiveChange, onChange, onLead, onGift }) {
+export function mountBattle(container, { battleId, hostUid, isHost, getRoom, getLink, linkIntended, onActiveChange, onChange, onLead, onGift, heardHere = () => false }) {
   let battle = null, phase = 'none', destroyed = false, active = false;
   let oppStage = null, oppParts = [], oppUid = null, oppNote = '', oppRoom, oppRoomUnsub = null;
   let borrowed = null, unBorrow = [], linkWaitT = 0;
@@ -138,14 +138,14 @@ export function mountBattle(container, { battleId, hostUid, isHost, getRoom, get
     refresh: () => { connectOpponent(); syncOpponentAudio(); },
     destroy,
     // The opponent's audio, for the host's live replay recording.
-    audioTracks: () => oppParts.filter(p => !p.isLocal && p.audio?.mediaStreamTrack).map(p => p.audio.mediaStreamTrack),
+    audioTracks: () => oppParts.filter(p => !p.isLocal && p.audio?.mediaStreamTrack && !heardHere(p.identity)).map(p => p.audio.mediaStreamTrack),
   };
 
   /* The opponent's room audio (their host): played while the duel is on screen. */
   function syncOpponentAudio() {
     const live = new Set();
     if (active) oppParts.forEach(p => {
-      if (!p.audio) return;
+      if (!p.audio || heardHere(p.identity)) return;
       live.add(p.audio.sid);
       if (!audioEls.has(p.audio.sid)) {
         const a = p.audio.attach(); a.hidden = true; document.body.appendChild(a);

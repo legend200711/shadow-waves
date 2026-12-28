@@ -316,6 +316,11 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .action-item { display: flex; align-items: center; gap: 14px; padding: 14px 6px; border: 0; background: none; cursor: pointer; font-weight: 600; text-align: left; border-bottom: 1px solid rgba(110, 170, 255, .07); }
 .action-item:hover { color: var(--electric); }
 .action-item.danger { color: #ff9bb0; }
+.sound-choice { width: 100%; }
+.sound-choice span.grow { display: grid; gap: 2px; font-weight: 400; }
+.sound-choice[aria-checked="true"] { color: var(--electric); }
+.sound-echo { display: block; margin-top: 14px; }
+.sound-echo ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 6px; }
 
 /* ════════ HOME FEED (vertical reels) ════════ */
 .feed-wrap { position: relative; }
