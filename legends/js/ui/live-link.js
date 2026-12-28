@@ -82,7 +82,7 @@ export function mountLink({ hostUid, partner, isHost, getRoom, onChange, onEnded
     guests, sync,
     /** The partner host's camera / mic. */
     participant: () => parts.find(p => p.identity === partner.uid) || null,
-    audio: () => parts.filter(p => !p.isLocal && p.audio).map(p => p.audio),
+    audio: (skip = () => false) => parts.filter(p => !p.isLocal && p.audio && !skip(p.identity)).map(p => p.audio),
     parts: () => parts,
     /** A duel between the two linked lives reuses this connection instead of opening another. */
     onParts(fn) { partsFns.add(fn); return () => partsFns.delete(fn); },

@@ -39,6 +39,7 @@ import * as DFS from '../services/daily-flame.js';
 import * as DF from '../../shared/daily-flame.js';
 import { dailyFlameButton, openDailyFlamePanel, openCommunitySheet, levelChip, styleName, dfChatLine, flameArrival, levelUpBanner, flameSvg } from '../ui/daily-flame-ui.js';
 import { liveRecorder } from '../ui/replay-live.js';
+import { openSoundSheet } from '../ui/sound-sheet.js';
 import { recBadge } from '../ui/replay-ui.js';
 import { liveModeration, openTeamSheet } from '../ui/live-mod.js';
 import { logEntry } from '../services/live-mod.js';
@@ -110,7 +111,9 @@ export async function render(root, { params }) {
   /** The other host's guests shown here while two lives are linked or battle (shared/live-video.js guestsShown). */
   const theirGuests = () => (duelOn() && battleCtl.opponent ? battleCtl.theirGuests() : linkCtl?.mutual ? linkCtl.guests() : [])
     .filter(g => g.uid !== hostUid).map(g => ({ ...g, theirs: true }));
-  const linkAudio = () => (linkCtl?.mutual && !duelOn() ? linkCtl.audio() : []);
+  /** Heard here already (or it's me): their sound from another live too would be an echo. */
+  const heardHere = uid => uid === me || participants.some(p => p.identity === uid);
+  const linkAudio = () => (linkCtl?.mutual && !duelOn() ? linkCtl.audio(heardHere) : []);
   root.append(wrap);
 
   /* ── Live replay (host): records the stage on this phone, see ui/replay-live.js ── */
@@ -944,6 +947,7 @@ export async function render(root, { params }) {
   function moreMenu() {
     actionSheet('Live', [
       isHost && { label: 'Who is watching', icon: 'eye', onClick: viewersSheet },
+      stage?.publishing && stage.local.audio && { label: 'Sound', icon: 'music', onClick: () => openSoundSheet(stage) },
       { label: 'Share live', icon: 'share', onClick: async () => { const url = `${location.origin}${location.pathname}#/live/${hostUid}`; try { navigator.share ? await navigator.share({ title: room.title, url }) : (await navigator.clipboard.writeText(url), toast('Link copied.')); } catch {} } },
       ...(recorder ? recorder.menuItems() : []),
       !isHost && { label: `View ${room.hostName}'s Legend File`, icon: 'legend', onClick: () => navigate(`/legend/${hostUid}`) },
@@ -1192,7 +1196,7 @@ export async function render(root, { params }) {
       ro.observe(battleCtl.hud); // the stage sits below the score bar: follow its height
     } else {
       // A duel draws on this same stage (the two hosts side by side, co-hosts below them).
-      battleCtl = mountBattle(battleLayer, { battleId: id, hostUid, isHost, getRoom: () => room,
+      battleCtl = mountBattle(battleLayer, { battleId: id, hostUid, isHost, heardHere, getRoom: () => room,
         getLink: uid => (linkCtl?.mutual && linkCtl.partner.uid === uid ? linkCtl : null),
         // This live is linking to the opponent's (accepting a battle links the lives): wait for it.
         linkIntended: uid => room?.link?.uid === uid,
