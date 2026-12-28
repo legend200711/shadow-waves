@@ -38,10 +38,8 @@ export const MOMENTS = [
 ];
 export const momentLabel = m => MOMENTS.find(x => x[0] === m)?.[1] || 'Moments';
 export const CLIP_MAX_S = 60, HIGHLIGHT_MAX_S = 600, CLIP_MIN_S = 2;
-export const DEFAULT_SETTINGS = { record: true, visibility: 'public', viewerClips: 'off' };
+export const DEFAULT_SETTINGS = { visibility: 'public', viewerClips: 'off' };
 export const replaySettings = (profile = store.get().profile) => ({ ...DEFAULT_SETTINGS, ...(profile?.replaySettings || {}) });
-/** Record this Legend's lives? Only once they turned it on (recordChosen): it keeps the phone busy for the whole live. */
-export const recordsLives = (s = replaySettings()) => s.record !== false && s.recordChosen === true;
 
 /* ═══════════════ Worker: uploads, links, delete ═══════════════ */
 
