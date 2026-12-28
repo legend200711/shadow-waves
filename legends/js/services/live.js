@@ -44,6 +44,7 @@ export function normalizeRoom(id, d = {}) {
     endedLog: typeof d.endedLog === 'string' ? d.endedLog : null,
     viewers: Math.max(0, d.viewers || d.viewerCount || 0),
     flames: Math.max(0, d.flames || d.likes || 0),
+    autoFlame: Number.isInteger(d.autoFlame) ? Math.max(0, Math.min(20, d.autoFlame)) : 0, // how many viewers may use Auto Flame
     giftCount: Math.max(0, d.giftCount || 0), // gifts received this live (written by the Worker)
     seats: seatsOf(d.seats),
     stageMax: stageMax(d), // boxes on this stage (shared/live-video.js)
@@ -229,9 +230,9 @@ export const setModBadges = (hostUid, mods) => updateDoc(roomRef(hostUid), { mod
 /* ── Flames in live (batched to keep writes low) ── */
 const FLAME_EVERY = 2000, FLAME_MAX = 25; // the rules take 1–25 per write
 let pending = 0, timer = null, pendingHost = null, sent = 0;
-export function liveFlame(hostUid) {
+export function liveFlame(hostUid, n = 1) {
   if (pendingHost !== hostUid) { if (pending) flush(); pending = 0; sent = 0; pendingHost = hostUid; }
-  pending = Math.min(pending + 1, FLAME_MAX * 4);
+  pending = Math.min(pending + n, FLAME_MAX * 4);
   if (!timer) timer = setTimeout(flush, FLAME_EVERY);
 }
 function flush() {
@@ -245,6 +246,12 @@ function flush() {
 export const flamesWaiting = hostUid => (pendingHost === hostUid ? pending : 0);
 /** How many of the flames that just arrived in the room's count were mine (they were shown when I tapped). */
 export const takeSentFlames = hostUid => { if (pendingHost !== hostUid) return 0; const n = sent; sent = 0; return n; };
+
+/* ── Auto Flame (ui/auto-flame.js) ── */
+/** The host: how many people may use it at once in this live (0: off). */
+export const setAutoFlame = (hostUid, n) => updateDoc(roomRef(hostUid), { autoFlame: n });
+/** A viewer takes a place, or gives it back: part of their entry in the live's presence. */
+export const claimAutoFlame = (hostUid, on) => { const r = dbRef(rtdb, `livePresence/${hostUid}/${store.get().user.uid}/af`); return on ? dbSet(r, dbTimestamp()) : dbRemove(r); };
 
 /* ── Presence / viewer count ── */
 export function joinPresence(hostUid) {
