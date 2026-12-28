@@ -1,6 +1,6 @@
 // GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/live-video.js + legends/shared/accounts.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/shared/live-mod.js + legends/worker/rtc-api.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/worker/cloud-usage.js + legends/worker/media-api.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
 // For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild with `npm run build:worker`.
-// esbuild 0.28.2 · sources sha256 34fa361026e767f3d70bc36bfe22edec37271b03960d754128da57a947a95f4a
+// esbuild 0.28.2 · sources sha256 86909909f2e8045634a6b56feca2d07a123da813b5b1ba4bb7e4b47ae514f111
 
 // legends/shared/gift-catalog.js
 var GIFTS = [
@@ -853,8 +853,10 @@ function makeDb(env, c, H, bearer) {
       const res = await call2("POST", `${parent}:runQuery`, { structuredQuery: sq });
       return res.filter((r) => r.document).map((r) => fromDoc(r.document));
     },
-    /** Aggregations over one collection: aggs { alias: ['count'] | ['sum', field] }. */
+    /** Aggregations over one collection: aggs { alias: ['count'] | ['sum', field] }. One sum at a time: two fields in one
+        query need an index of their own, and so does a sum with a condition on another field. */
     async agg(from, where, aggs, parent, transaction) {
+      if (Object.values(aggs).filter(([kind]) => kind === "sum").length > 1) throw new Error("one sum per query");
       const sq = { from: [{ collectionId: from }] };
       if (where) sq.where = where;
       const res = await call2("POST", `${parent ? `${root}/${parent}` : root}:runAggregationQuery`, { ...transaction ? { transaction } : {}, structuredAggregationQuery: {
@@ -1395,9 +1397,9 @@ async function opDashboard({ db, f, svc }) {
     safe(liveRoomsNow(db, f)),
     safe(db.count("battles", f.eq("status", "active"))),
     safe(db.agg("wallets", null, { n: ["count"], coins: ["sum", "shadowCoins"] })),
-    safe(db.agg("creatorEarnings", null, { available: ["sum", "availableCoins"], lifetime: ["sum", "lifetimeCoins"] })),
-    safe(giftWindow(db, f, since(DAY))),
-    safe(giftWindow(db, f, since(7 * DAY))),
+    safe(Promise.all(["availableCoins", "lifetimeCoins"].map((k) => db.agg("creatorEarnings", null, { v: ["sum", k] }))).then(([a, l]) => ({ available: a.v, lifetime: l.v }))),
+    safe(giftWindow(db, f.gte("createdAt", since(DAY)))),
+    safe(giftWindow(db, f.gte("createdAt", since(7 * DAY)))),
     safe(db.count("reports", f.in("status", ["open", "pending", "reviewing"]))),
     safe(db.count("appeals", f.eq("status", "open"))),
     safe(db.count("walletAdjustments", f.eq("status", "pending")))
@@ -1414,13 +1416,10 @@ async function opDashboard({ db, f, svc }) {
     moderation: { pendingReports: reports, openAppeals: appeals, pendingAdjustments: pendingAdj }
   };
 }
-async function giftWindow(db, f, from) {
-  const where = f.gte("createdAt", from);
-  try {
-    return await db.agg("giftTransactions", where, { count: ["count"], coins: ["sum", "coinAmount"] });
-  } catch {
-    return { count: await db.count("giftTransactions", where), coins: null };
-  }
+async function giftWindow(db, where) {
+  const count = await db.count("giftTransactions", where);
+  if (!count) return { count, coins: 0 };
+  return { count, coins: await db.agg("giftTransactions", where, { v: ["sum", "coinAmount"] }).then((x) => x.v, () => null) };
 }
 async function opHealth({ db, env, svc, A, H }) {
   const timed = async (name, fn) => {
@@ -2404,7 +2403,7 @@ async function dayMetrics(db, f, day) {
     c("flames"),
     c("battles"),
     db.get(`activityDays/${day}`).catch(() => null),
-    db.agg("giftTransactions", range("createdAt"), { count: ["count"], coins: ["sum", "coinAmount"] }).catch(() => c("giftTransactions").then((n) => ({ count: n, coins: null })))
+    giftWindow(db, range("createdAt")).catch(() => ({ count: null, coins: null }))
   ]);
   return { day, newUsers, posts, follows, flames, battles, active: num2(act2?.count), lives: num2(act2?.lives), gifts: gifts?.count ?? null, giftCoins: gifts?.coins ?? null };
 }
