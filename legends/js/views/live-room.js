@@ -43,6 +43,7 @@ import { dailyFlameButton, openDailyFlamePanel, openCommunitySheet, levelChip, s
 import { liveRecorder } from '../ui/replay-live.js';
 import { openSoundSheet } from '../ui/sound-sheet.js';
 import { mountAutoFlame } from '../ui/auto-flame.js';
+import { mountReadAloud } from '../ui/read-aloud.js';
 import { recBadge } from '../ui/replay-ui.js';
 import { liveModeration, openTeamSheet } from '../ui/live-mod.js';
 import { logEntry } from '../services/live-mod.js';
@@ -263,8 +264,10 @@ export async function render(root, { params }) {
   }));
 
   /* ── Chat ── */
+  const reader = mountReadAloud({ me, onStage: () => role !== 'viewer' });
+  cleanups.push(() => reader.destroy());
   cleanups.push(L.watchChat(hostUid, msgs => {
-    lastMsgs = msgs; paintChat(false); mod.chat(msgs);
+    lastMsgs = msgs; paintChat(false); mod.chat(msgs); reader.chat(msgs);
     msgs.filter(m => m.type === 'gift').forEach(m => {
       if (seenGift.has(m.id)) return; seenGift.add(m.id);
       if (!firstChat && m.userId !== me) playGiftFx(m.giftId, m.name, { username: m.username, test: !!m.test });
@@ -964,6 +967,7 @@ export async function render(root, { params }) {
       isHost && { label: 'Who is watching', icon: 'eye', onClick: viewersSheet },
       stage?.publishing && stage.local.audio && { label: 'Sound', icon: 'music', onClick: () => openSoundSheet(stage) },
       auto.menuItem(),
+      reader.menuItem(),
       { label: 'Share live', icon: 'share', onClick: async () => { const url = `${location.origin}${location.pathname}#/live/${hostUid}`; try { navigator.share ? await navigator.share({ title: room.title, url }) : (await navigator.clipboard.writeText(url), toast('Link copied.')); } catch {} } },
       ...(recorder ? recorder.menuItems() : []),
       !isHost && { label: `View ${room.hostName}'s Legend File`, icon: 'legend', onClick: () => navigate(`/legend/${hostUid}`) },
@@ -1552,7 +1556,7 @@ export async function render(root, { params }) {
 
   /* ── End / leave ── */
   function showEnded(r) {
-    if (ended) return; ended = true; wrap.dataset.myRole = ''; letSleep(); auto.destroy();
+    if (ended) return; ended = true; wrap.dataset.myRole = ''; letSleep(); auto.destroy(); reader.destroy();
     mod.clear();
     recorder?.close({ sheet: true });
     stage?.disconnect(); battleCtl?.destroy();
