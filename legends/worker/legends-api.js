@@ -39,6 +39,7 @@
  * talk to the Firestore emulator and accept the Auth emulator's unsigned tokens.
  * Never set LEGENDS_EMULATOR on a deployed Worker.
  */
+import { countUsage } from './cloud-usage.js';
 import { GIFTS, GIFTING_OPEN } from '../shared/gift-catalog.js';
 import { giftWrites } from './revenue-api.js';
 import { handleMedia, checkMediaAccess as mediaAccess, isProtectedMediaKey } from './media-api.js';
@@ -522,6 +523,9 @@ const MEMBER_PATHS = new Set(['/legends/ping', '/legends/account/status', '/lege
 export { isProtectedMediaKey };
 /** For wave-worker.js's GET route: null when legends/replays|clips/… may be served, else the refusal. */
 export const checkMediaAccess = (request, env, key, c) => mediaAccess(request, env, key, c, MEDIA_HELPERS);
+
+/** Every five minutes (wrangler.jsonc triggers): how much video the lives send through Cloudflare. */
+export const legendsTimer = (env, c) => countUsage(env, c, ADMIN_HELPERS);
 
 /**
  * Router for /legends/* paths. Returns null when the path is not ours.

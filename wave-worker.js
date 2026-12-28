@@ -38,7 +38,7 @@
  *   - Security response headers on every response
  */
 
-import { handleLegends, handleLiveKitToken as handleLegendsLiveKitToken, checkMediaAccess, isProtectedMediaKey } from './legends/worker/legends-api.js';
+import { handleLegends, legendsTimer, handleLiveKitToken as handleLegendsLiveKitToken, checkMediaAccess, isProtectedMediaKey } from './legends/worker/legends-api.js';
 
 const MAX_SIZE_IMAGE = 10   * 1024 * 1024;        // 10 MB  — images
 const MAX_SIZE_VIDEO = 2048 * 1024 * 1024;        // 2 GB   — video (matches UI limit)
@@ -1791,6 +1791,10 @@ function legendsCtx(cors, sec, ctx) {
 }
 
 export default {
+  /** The timer in wrangler.jsonc ("triggers"). */
+  async scheduled(event, env, ctx) {
+    try { await legendsTimer(env, legendsCtx({}, {}, ctx)); } catch (e) { console.error('[timer]', e.message, e.detail || ''); }
+  },
   async fetch(request, env, ctx) {
     const origin = request.headers.get('Origin') || '';
     const cors   = corsHeaders(origin);

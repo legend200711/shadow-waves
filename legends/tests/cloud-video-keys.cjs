@@ -1,6 +1,7 @@
 /**
  * cloud-video-keys.cjs — live video through Cloudflare: which app and secret the Worker uses, and what the
- * admin's health page says about them; the same for the relay (TURN) (legends/worker/rtc-api.js). No servers; Cloudflare is stood in for here.
+ * admin's health page says about them; the same for the relay (TURN) (legends/worker/rtc-api.js); and how the data a
+ * live sends is counted and limited (legends/shared/live-video.js). No servers; Cloudflare is stood in for here.
  *
  *   node legends/tests/cloud-video-keys.cjs
  */
@@ -49,6 +50,23 @@ const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? 'PASS' : 'FAIL'} 
   ok(await rel(T) === 'ok: token works' && asked[3].body === '{"ttl":60}', 'health: the token works');
   status = 401; ok(await rel(T) === "bad: Cloudflare doesn't accept the token (401)", 'health: a wrong token is said to be wrong');
   status = 500; ok(await rel(T) === "bad: Cloudflare's relay didn't answer (500)", 'health: trouble at Cloudflare is told apart from it');
+
+  const V = await import(pathToFileURL(path.join(__dirname, '../shared/live-video.js')).href), at = Date.now(), month = V.monthOf(at);
+  const may = (cfg, began) => V.cloudAllowed({ mode: 'on', ...cfg }, 'ana', began), capped = { month, at };
+  ok(may({}) && may({ limitGB: 5 }, at) && !may({ mode: 'off' }) && may({ mode: 'test', hosts: ['ana'] }) && !may({ mode: 'test', hosts: ['ben'] }), 'below the monthly limit the switch alone decides');
+  ok(!may({ capped }, at + 1) && !may({ capped }) && !may({ capped, mode: 'test', hosts: ['ana'] }, at + 1), 'limit reached: not for a new live, or one whose start isn\'t known');
+  ok(may({ capped }, at - 1) && may({ capped }, new Date(at - 1).toISOString()) && may({ capped }, { toMillis: () => at - 1 }) && !may({ capped, mode: 'off' }, at - 1), 'a live that was running already carries on, unless it is switched off');
+  ok(may({ capped: { month: '2020-01', at: 1 } }, at), 'the next month starts afresh');
+
+  const cam = { publish: true, w: 1, cf: { s: 's1', v: 'v', a: 'a' } }, view = { publish: false, w: 1 }, old = { publish: false };
+  const bits = (o, stage) => Math.round(V.cloudBitrate(new Map(Object.entries(o)), u => stage.includes(u)) / 1100);
+  const views = n => Object.fromEntries(Array.from({ length: n }, (_, i) => [`v${i}`, { ...view, ts: i }]));
+  ok(bits({ ana: cam }, ['ana']) === 0 && bits({ ana: cam, ...views(10) }, ['ana']) === 6400, `nobody watching: nothing; ten viewers, one camera: 640 kbit/s each (${bits({ ana: cam, ...views(10) }, ['ana'])})`);
+  ok(bits({ ana: cam, ben: cam, ...views(10) }, ['ana', 'ben']) === 22 * 640, 'two on stage also see each other');
+  ok(bits({ ana: cam, ben: cam, cat: cam, ...views(10) }, ['ana', 'ben', 'cat']) === 36 * 290, 'three cameras: smaller pictures');
+  ok(bits({ ana: { ...cam, cam: false }, ...views(2) }, ['ana']) === 80 && bits({ ana: { ...cam, mic: false }, v: { ...view, lq: true } }, ['ana']) === 150, 'camera off: sound only; lighter video counts as such');
+  ok(bits({ ana: cam, ...views(60) }, ['ana']) === 50 * 640, 'never more than the 50 viewers Cloudflare serves');
+  ok(bits({ ana: cam, old, eve: cam }, ['ana']) === 640 && bits({ ana: { publish: true }, ...views(5) }, ['ana']) === 0, 'phone to phone isn\'t counted, nor a camera of somebody who isn\'t on stage');
   console.log(`\nCloudflare video keys: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error('CRASH', e); process.exit(1); });

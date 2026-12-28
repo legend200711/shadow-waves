@@ -45,16 +45,13 @@ import { auth, rtdb, db } from '../core/firebase.js';
 import { doc, onSnapshot, dbRef, dbSet, dbRemove, dbPush, onValue, onChildAdded, onDisconnect } from '../core/fb.js';
 import { WORKER_URL, EMULATOR } from '../core/config.js';
 import { adaptive, policy as perfPolicy, isSaver, isLight, phoneIsBusy } from '../core/adaptive.js';
-import { CLOUD_MAX_VIEWERS, STAGE, cloudAllowed, sendsCloud, viaCloud, queuePlace } from '../../shared/live-video.js';
+import { CLOUD_MAX_VIEWERS, STAGE, LITE_BITRATE, boxBitrate, cloudAllowed, sendsCloud, viaCloud, queuePlace } from '../../shared/live-video.js';
 import { rtc, sendToCloud, watchFromCloud, watchingPc } from './live-cloud.js';
 
 export class LiveUnavailableError extends Error {}
 
 export const MAX_VIDEO_VIEWERS = 12;
 const VIDEO = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 30 } };
-const VIDEO_MAX_BITRATE = 600_000;   // per receiver — keeps a phone's upload manageable
-const VIDEO_SMALL_BITRATE = 250_000; // 3+ people on stage: tiles are small, send half resolution
-const VIDEO_TINY_BITRATE = 180_000;  // more than 6 on stage: smaller still, so 9 cameras take a viewer about as much data as 6
 const VIDEO_SAVER_BITRATE = 350_000; // this phone is in Data saver
 const SAVER_FPS = 15, FULL_FPS = 30, BOXES_FPS = 20; // four or more cameras: every phone draws them all, so fewer pictures of each
 const STRAIN_EVERY = 10000, STRAIN_TIMES = 3; // a phone that can't keep up this often in a row gets less to do (watchStrain)
@@ -118,7 +115,6 @@ function wrap(track, stage) {
   return w;
 }
 
-const boxBitrate = pubs => (pubs > STAGE ? VIDEO_TINY_BITRATE : pubs >= 3 ? VIDEO_SMALL_BITRATE : VIDEO_MAX_BITRATE);
 const newSession = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 
 /**
@@ -190,7 +186,7 @@ export class LiveStage {
     if (this.sending && this.sending.pc.connectionState !== 'connected') this.sendAgain();
     // The owner's switch: a camera that isn't going through Cloudflare starts to as soon as it may.
     if (publish) this._unsubs.push(onSnapshot(doc(db, 'siteSettings', 'liveVideo'), s => {
-      const may = cloudAllowed(s.data(), this.host);
+      const may = cloudAllowed(s.data(), this.host, this.policy.startedAt?.());
       if (may && !this.maySend) this._laterN = 0;
       this.maySend = may; this.cloudLater();
     }, () => {}));
@@ -462,7 +458,7 @@ export class LiveStage {
   sizes() {
     const pubs = this.cameras(), small = pubs >= 3, saver = this.easy();
     const maxFramerate = this.fps(pubs), top = Math.min(boxBitrate(pubs), saver ? VIDEO_SAVER_BITRATE : Infinity);
-    return [{ rid: 'a', scaleResolutionDownBy: small ? 2 : 1, maxBitrate: top, maxFramerate }, { rid: 'b', scaleResolutionDownBy: small ? 4 : 2, maxBitrate: 150_000, maxFramerate: SAVER_FPS }];
+    return [{ rid: 'a', scaleResolutionDownBy: small ? 2 : 1, maxBitrate: top, maxFramerate }, { rid: 'b', scaleResolutionDownBy: small ? 4 : 2, maxBitrate: LITE_BITRATE, maxFramerate: SAVER_FPS }];
   }
   /** Sends my camera to Cloudflare. Not possible (switched off for this live, no way there): phone to phone. */
   async startSending() {

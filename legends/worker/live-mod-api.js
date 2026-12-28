@@ -468,7 +468,7 @@ const opApprove = c => onPerson(c, { perm: 'approve', more: (host, t) => [...ask
   if (isBlocked(ctx.room, t)) throw fail(409, 'target_blocked');
   const seats = Object.entries(ctx.room.seats || {}).filter(([, s]) => Number.isInteger(s?.slot));
   if (seats.some(([u]) => u === t)) throw fail(409, 'on_stage');
-  const guests = (cloudAllowed(ctx.D(VIDEO_CFG), ctx.host) ? stageMax(ctx.room) : STAGE) - 1;
+  const guests = (cloudAllowed(ctx.D(VIDEO_CFG), ctx.host, ctx.room.startedAt) ? stageMax(ctx.room) : STAGE) - 1;
   if (seats.length >= guests) throw fail(409, 'stage_full');
   const slot = Array.from({ length: guests }, (_, i) => i + 1).find(i => !seats.some(([, s]) => s.slot === i));
   return { writes: [

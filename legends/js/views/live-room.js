@@ -361,6 +361,7 @@ export async function render(root, { params }) {
         // and one whose camera the host turned off isn't seen.
         policy: {
           isPublisher: uid => uid === hostUid || !!room?.seats?.[uid],
+          startedAt: () => room?.startedAt,
           isMuted: uid => !!room?.seats?.[uid]?.forceMuted,
           isCamOff: uid => !!room?.seats?.[uid]?.forceCamOff,
           // Someone the moderators removed or blocked gets no video from this phone.

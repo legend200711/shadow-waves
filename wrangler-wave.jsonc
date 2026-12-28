@@ -65,6 +65,8 @@
 
   // ── R2 binding — Wave bucket only (legend2) ─────────────────────────────
   // NEVER change bucket_name to "legend" (that is Shadow Nexus Social's bucket).
+  // Every 5 minutes: how much live video Cloudflare sends (legends/worker/cloud-usage.js)
+  "triggers": { "crons": ["*/5 * * * *"] },
   "r2_buckets": [
     {
       "binding":     "BUCKET",

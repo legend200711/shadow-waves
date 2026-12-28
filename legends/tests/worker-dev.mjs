@@ -62,6 +62,12 @@ http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ on }));
   }
+  if (req.url === '/__test/timer' && req.method === 'POST') { // what wrangler.jsonc "triggers" does every five minutes
+    const made = { n: 0 };
+    await counting.run(made, () => worker.scheduled({ cron: '*/5 * * * *' }, env, { waitUntil() {} }));
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ requests: made.n }));
+  }
   if (req.url === '/__test/r2') {
     const objects = [...BUCKET.objects].map(([key, o]) => ({ key, size: o.bytes.length, type: o.httpMetadata.contentType || '', meta: o.customMetadata }));
     const uploads = [...BUCKET.uploads].map(([id, u]) => ({ id, key: u.key, parts: [...u.parts.keys()] }));

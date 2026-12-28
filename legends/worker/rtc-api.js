@@ -68,7 +68,7 @@ export async function handleRtc(request, env, c, H) {
     if (!UID.test(host)) throw refuse(400, 'bad_request');
     const [room, cfg] = await Promise.all(['liveRooms/' + host, 'siteSettings/liveVideo'].map(p => H.getAsUser(env, c, p, body.idToken)));
     if (op === 'drop') return H.json(c, 200, await drop(env, c, H, { uid, host, room, uids: body.uids }));
-    if (!cloudAllowed(cfg, host)) throw refuse(409, 'off');
+    if (!cloudAllowed(cfg, host, room?.startedAt)) throw refuse(409, 'off');
     if (room?.status !== 'live') throw refuse(409, 'not_live');
     const onStage = u => u === host || !!room.seats?.[u];
     if (op === 'send') return H.json(c, 200, await send(env, { uid, onStage, body }));
