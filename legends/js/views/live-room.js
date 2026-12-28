@@ -63,7 +63,8 @@ export async function render(root, { params }) {
   /* ── DOM ── */
   const stageEl = h('div.stage.n1', { 'aria-label': 'Live stage' });
   const chatEl = h('div.room-chat', { 'aria-live': 'polite' });
-  const viewersChip = h('span.pill.pill-dark', { 'data-viewers': '1' }, raw(icon('eye', 12)), '0');
+  // The host taps it to see who is watching.
+  const viewersChip = h(isHost ? 'button.pill.pill-dark.pill-tap' : 'span.pill.pill-dark', { 'data-viewers': '1', ...(isHost ? { type: 'button', title: 'Who is watching', onclick: () => viewersSheet() } : {}) }, raw(icon('eye', 12)), '0');
   // Gifts received in this live (counted by the Worker; TEST gifts included, they move no coins).
   const giftsChip = h('span.pill.pill-dark', { 'data-gift-count': '1', title: 'Gifts this live' }, raw(icon('gift', 12)), '0');
   const flamesChip = h('span.pill.pill-dark', { 'data-room-flames': '1', role: 'img', title: 'Flames (likes) in this live' });
@@ -156,6 +157,7 @@ export async function render(root, { params }) {
     if (prev && lastFlames != null && r.flames > lastFlames) floatFlames(Math.min(8, r.flames - lastFlames - L.takeSentFlames(hostUid)));
     lastFlames = r.flames;
     mount(viewersChip, raw(icon('eye', 12)), fmtNum(r.viewers));
+    if (isHost) viewersChip.setAttribute('aria-label', `${fmtNum(r.viewers)} watching. See who`);
     mount(giftsChip, raw(icon('gift', 12)), fmtNum(r.giftCount || 0));
     giftsChip.classList.toggle('hidden', !giftingOpen() && !r.giftCount); // nothing to count while gifting is closed
     // Only a counter moved (every flame from everybody does that): nothing else on the screen changes, so the
@@ -543,7 +545,10 @@ export async function render(root, { params }) {
     const net = h(`i.q-dot.${q}`, { 'data-net': q, title: { good: 'Connected', poor: 'Weak connection', lost: 'Connection lost', wait: 'Connecting…' }[q] });
     const photo = avatar({ displayName: person.name, avatar: person.avatar }, 'xs');
     Object.assign((photo.querySelector?.('.av') || photo).dataset, { rec: '', recFill: '#1a3a6e' });
-    tile.append(h('div.tl-name', { 'data-rec': 'box', 'data-rec-fill': 'rgba(0,0,0,.5)' }, photo,
+    // Tapping the name: their card, to follow them. Not while a battle runs: there every tap on a camera counts for that person.
+    const open = () => legendSheet(person), tap = person.uid !== me && !(battleCtl?.active && battleCtl.phase === 'live');
+    tile.append(h('div.tl-name', { 'data-rec': 'box', 'data-rec-fill': 'rgba(0,0,0,.5)', ...(tap ? { role: 'button', tabindex: 0, 'aria-label': `${person.name}: follow or see their Legend File`, 'data-box-name': person.uid, onclick: open,
+      onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } } } : {}) }, photo,
       person.host ? h('span.tl-host', { title: person.opponent ? 'Host of the other live' : 'Host' }, raw(icon('crown', 12))) : null,
       h('span.truncate.tl-nm', { 'data-rec': '' }, person.name), person.uid === me ? h('span.tl-you', 'you') : null, mic, cam, net));
     if (isHost && person.linked && !duel) tile.appendChild(h('div.tl-link-actions',
@@ -665,11 +670,42 @@ export async function render(root, { params }) {
       paintBar();
     },
   });
-  /** More on a person's sheet, for the host and the moderators. A new tab for people on camera: leaving this screen ends their part. */
+  /** A new tab for people on camera: leaving this screen ends their part. */
+  const openLegendFile = uid => (role === 'viewer' ? navigate(`/legend/${uid}`) : window.open(`#/legend/${uid}`, '_blank'));
+  /** Somebody in this live, from their name on a camera, in the chat or in the list of who is watching: follow them, their Legend File, report. */
+  function legendSheet(p, { report = hostUid } = {}) {
+    if (p.uid === me) return;
+    const go = fn => () => { sheet.close(); fn(); };
+    const sheet = openSheet({ title: p.name, content: h('div', { 'data-legend-sheet': p.uid },
+      h('div.row.gap', avatar({ displayName: p.name, avatar: p.avatar }, 'lg'),
+        h('div.grow', { style: { minWidth: 0 } }, h('b.truncate', { style: { display: 'block' } }, p.name), h('div.small.muted', p.uid === hostUid ? 'The host' : room?.seats[p.uid] ? 'On stage' : p.opponent || p.linked || p.theirs ? 'On the other live' : 'In this live')),
+        followButton(p.uid, { size: 'sm' })),
+      h('div.row.gap', { style: { marginTop: '16px', flexWrap: 'wrap' } },
+        h('button.btn.btn-sm', { 'data-legend-file': p.uid, onclick: go(() => openLegendFile(p.uid)) }, raw(icon('legend', 16)), 'View Legend File'),
+        mod.active() && p.uid !== hostUid && !p.opponent && !p.linked && !p.theirs ? h('button.btn.btn-sm', { 'data-legend-moderate': p.uid, onclick: go(() => mod.person({ uid: p.uid, name: p.name, avatar: p.avatar })) }, raw(icon('shield', 16)), 'Moderate') : null,
+        h('button.btn.btn-sm', { onclick: go(() => reportSheet({ type: 'live', targetId: report, targetUid: p.uid, title: `Report ${p.name}` })) }, raw(icon('flag', 16)), 'Report'))) });
+  }
+  /** The host: who is watching now. It follows people as they come and go. */
+  function viewersSheet() {
+    const body = h('div', { 'data-viewers-sheet': '1' });
+    let sig = null;
+    const paint = () => {
+      const all = presence.filter(p => p.uid !== me).sort((a, b) => (b.at || 0) - (a.at || 0)), next = JSON.stringify(all.map(p => [p.uid, p.name, p.avatar, !!room?.seats[p.uid]]));
+      if (next === sig) return;
+      sig = next;
+      mount(body, h('div.label', `Watching now · ${all.length}`),
+        all.length ? h('div.list', all.map(p => h('div.list-item', { 'data-watching': p.uid, onclick: () => legendSheet(p) }, avatar({ displayName: p.name, avatar: p.avatar }, 'sm'),
+          h('div.meta', h('div.name', p.name || 'Legend', mod.badge(p.uid)), room?.seats[p.uid] ? h('div.sub', 'On stage') : null), followButton(p.uid, { size: 'xs' })))) : h('p.muted.small', 'Nobody is watching yet.'));
+    };
+    paint();
+    const iv = setInterval(paint, 1000);
+    openSheet({ title: 'Who is watching', cls: 'sheet-tall', content: body, onClose: () => clearInterval(iv) });
+  }
+  /** More on a person's sheet, for the host and the moderators. */
   function personExtras(p, m) {
     const seat = room?.seats[p.uid];
     return [
-      p.uid !== me && { key: 'profile', label: 'View Legend File', icon: 'legend', onClick: () => (role === 'viewer' ? navigate(`/legend/${p.uid}`) : window.open(`#/legend/${p.uid}`, '_blank')) },
+      p.uid !== me && { key: 'profile', label: 'View Legend File', icon: 'legend', onClick: () => openLegendFile(p.uid) },
       isHost && p.uid !== me && !seat && room && !room.removed[p.uid]?.block && { key: 'invite', label: 'Invite on stage', icon: 'userPlus', onClick: () => L.inviteToSeat(hostUid, { uid: p.uid, name: p.name, avatar: p.avatar }, room).then(() => toast('Invited.')).catch(e => toast(errMsg(e), { type: 'error' })) },
       isHost && seat && { key: 'seat', label: 'Camera and microphone', icon: 'cam', onClick: () => (stillSeated(p) ? manageGuest({ uid: p.uid, ...room.seats[p.uid] }) : null) },
       p.uid !== me && { key: 'flag', label: 'Report to LEGENDS', icon: 'flag', danger: true, onClick: () => reportSheet({ type: 'live', targetId: m ? `${hostUid}/${m.id}` : hostUid, targetUid: p.uid, title: `Report ${p.name}` }) },
@@ -898,18 +934,16 @@ export async function render(root, { params }) {
   }
 
   /* ── Chat user menu ── the host and the moderators get everything they may do about this person
-     and this message (ui/live-mod-parts.js); a viewer opens the Legend File or reports. */
+     and this message (ui/live-mod-parts.js); everybody else can follow them, open the Legend File or report. */
   function chatUserMenu(m) {
     if (mod.active()) return mod.person({ uid: m.userId, name: m.name, avatar: m.avatar }, m);
     if (m.userId === me) return;
-    actionSheet(m.name, [
-      { label: 'View Legend File', icon: 'legend', onClick: () => navigate(`/legend/${m.userId}`) },
-      { label: 'Report', icon: 'flag', danger: true, onClick: () => reportSheet({ type: 'live', targetId: `${hostUid}/${m.id}`, targetUid: m.userId, title: `Report ${m.name}` }) },
-    ]);
+    legendSheet({ uid: m.userId, name: m.name, avatar: m.avatar }, { report: `${hostUid}/${m.id}` });
   }
 
   function moreMenu() {
     actionSheet('Live', [
+      isHost && { label: 'Who is watching', icon: 'eye', onClick: viewersSheet },
       { label: 'Share live', icon: 'share', onClick: async () => { const url = `${location.origin}${location.pathname}#/live/${hostUid}`; try { navigator.share ? await navigator.share({ title: room.title, url }) : (await navigator.clipboard.writeText(url), toast('Link copied.')); } catch {} } },
       ...(recorder ? recorder.menuItems() : []),
       !isHost && { label: `View ${room.hostName}'s Legend File`, icon: 'legend', onClick: () => navigate(`/legend/${hostUid}`) },
