@@ -56,23 +56,6 @@ const WORKER = process.env.WORKER_URL || 'http://127.0.0.1:8787';
   ok(await until(async () => (await K.playing(vic)).includes(ana.uid) && (await st(vic)).conns.join() === 'cloud:connected', 20000), 'and has the picture');
   ok(await until(async () => (await st(ana)).sent === 15, 15000), 'the host\'s phone sends 15 a second instead of 30');
   ok(!(await st(sam)).strained && (await K.playing(sam)).includes(ana.uid), 'nobody else is touched');
-
-  section('4. viewers who can\'t use Cloudflare');
-  // (Vic's phone is watching through Cloudflare; the two in front of Sam are older apps)
-  const base = `http://127.0.0.1:9000/legendsMesh/${ana.uid}/peers.json?ns=shadow-nexus-wave-default-rtdb`, patch = o => fetch(base, { method: 'PATCH', headers: { Authorization: 'Bearer owner' }, body: JSON.stringify(o) });
-  const noCloud = x => x.page.evaluate(() => { const s = window.__legendsStages.filter(s => s.active).at(-1); s._laterN = 1; s.cloudOk = false; s.pushPresence(); s.reconcile(); });
-  const copies = () => ana.page.evaluate(() => { const s = window.__legendsStages.filter(s => s.active).at(-1); return [...s.conns.values()].map(c => c.pc.getSenders().find(q => q.track?.kind === 'video')?.getParameters().encodings[0]?.maxFramerate); });
-  await ana.page.evaluate(() => { window.__slow = null; const s = window.__legendsStages.filter(s => s.active).at(-1); s.easy = () => false; s.tuneSenders(); });
-  await noCloud(sam);
-  ok(await until(async () => (await copies()).join() === '15', 8000), `the host's phone makes one viewer a copy, a small one (${await copies()})`);
-  ok(await until(async () => (await st(sam)).conns.join() === 'cloud:connected', 40000), 'who is back on Cloudflare soon');
-  await patch(Object.fromEntries([1, 2, 3, 4].map(i => [`old${i}`, { session: 'x', publish: false, ts: i }])));
-  ok(await until(async () => (await copies()).length === 2, 8000), 'four older apps in front: the host\'s phone makes two copies, not four');
-  await noCloud(sam); await wait(1500);
-  ok(!(await st(sam)).conns.length && (await copies()).length === 2 && await sam.page.evaluate(() => /Trying again/.test(document.querySelector('.stage').innerText)), 'the next one waits, and is told so');
-  ok(await until(async () => (await st(sam)).conns.join() === 'cloud:connected' && (await K.playing(sam)).includes(ana.uid), 40000), 'and gets the picture through Cloudflare by itself');
-  await patch(Object.fromEntries([1, 2, 3, 4].map(i => [`old${i}`, null])));
-
   await keys(WORKER, false); await cf.close();
   await K.finish('Cooler lives');
 })().catch(async e => { console.error('CRASH', e); await keys(WORKER, false).catch(() => {}); process.exit(1); });

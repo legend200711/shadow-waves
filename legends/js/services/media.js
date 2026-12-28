@@ -36,9 +36,7 @@
  * a camera that can't reach Cloudflare has no `cf`, a viewer who can't takes their `w` away.
  * It doesn't stay that way: a phone on stage keeps trying quietly (also when the owner switches Cloudflare on
  * while it is live), and the others follow through its presence. A viewer whose picture works is left alone; one
- * who can't connect phone to phone either tries Cloudflare again. A phone that sends through Cloudflare makes
- * at most BESIDE_CLOUD extra copies for viewers who can't, small ones: every copy is work, and heat, for it. The
- * other viewers wait and keep trying Cloudflare.
+ * who can't connect phone to phone either tries Cloudflare again.
  *
  * The LiveStage API (participants with Track-like objects that have attach()/detach())
  * is what live-room.js and battle-ui.js render from.
@@ -53,9 +51,7 @@ import { rtc, sendToCloud, watchFromCloud, watchingPc } from './live-cloud.js';
 export class LiveUnavailableError extends Error {}
 
 export const MAX_VIDEO_VIEWERS = 12;
-export const BESIDE_CLOUD = 2;       // … straight from a phone whose camera goes through Cloudflare too
-const CAMERA_FPS = 24;
-const VIDEO = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: CAMERA_FPS, max: 30 } };
+const VIDEO = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 30 } };
 const VIDEO_SAVER_BITRATE = 350_000; // this phone is in Data saver
 const SAVER_FPS = 15, FULL_FPS = 30, BOXES_FPS = 20; // four or more cameras: every phone draws them all, so fewer pictures of each
 const STRAIN_EVERY = 10000, STRAIN_TIMES = 3; // a phone that can't keep up this often in a row gets less to do (watchStrain)
@@ -155,7 +151,7 @@ export class LiveStage {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-          video: this.camera(this.facing),
+          video: { ...VIDEO, facingMode: this.facing },
         });
         this.local = { stream, audio: stream.getAudioTracks()[0] || null, video: stream.getVideoTracks()[0] || null };
       } catch (e) {
@@ -301,12 +297,10 @@ export class LiveStage {
   }
   /** Does `to` get `from`'s video through Cloudflare? Else phone to phone. */
   cloud(from, to) { return viaCloud(this.said(from), this.said(to), this.isPub(to)); }
-  /** How many viewers get `from`'s camera the way this one does. */
-  places(uid, from) { return this.cloud(from, uid) ? CLOUD_MAX_VIEWERS : sendsCloud(this.said(from)) ? BESIDE_CLOUD : MAX_VIDEO_VIEWERS; }
   /** Is there still a place for this viewer to see `from`'s camera? */
   hasPlace(uid, from) {
     const line = this.peers.has(this.me) ? new Map(this.peers).set(this.me, this.said(this.me)) : this.peers;
-    return queuePlace(line, uid, from, u => this.onStage(u), u => this.isRefused(u)) < this.places(uid, from);
+    return queuePlace(line, uid, from, u => this.onStage(u), u => this.isRefused(u)) < (this.cloud(from, uid) ? CLOUD_MAX_VIEWERS : MAX_VIDEO_VIEWERS);
   }
   wanted(uid) {
     if (uid === this.me || !this.peers.has(uid)) return false;
@@ -331,7 +325,6 @@ export class LiveStage {
     this.dropRefused();
     const pubs = this.amPub() ? [] : [...this.peers.keys()].filter(u => this.isPub(u));
     this.limit = pubs.some(u => this.cloud(u, this.me)) ? CLOUD_MAX_VIEWERS : MAX_VIDEO_VIEWERS;
-    this.waiting = !this.cloudOk && pubs.some(u => sendsCloud(this.peers.get(u))); // no place beside Cloudflare: it is tried again
     const full = pubs.length > 0 && (pubs.every(u => !this.wanted(u)) || !!this.toldFull);
     if (full !== this.full) { this.full = full; if (full) this.onState('full'); }
     this.tuneSenders();
@@ -416,8 +409,6 @@ export class LiveStage {
   easy() { return isSaver() || isLight() || !!this.strained; }
   /** A viewer's: lighter video, please. */
   light() { return perfPolicy().liveLowQuality || isLight() || !!this.strained; }
-  /** What is asked of the camera: a phone that sends 15 pictures a second doesn't need to take more. */
-  camera(facingMode) { return { ...VIDEO, ...(this.easy() ? { frameRate: { ideal: SAVER_FPS, max: 30 } } : {}), facingMode }; }
   fps(pubs) { return this.easy() ? SAVER_FPS : pubs >= 4 ? BOXES_FPS : FULL_FPS; }
   /**
    * A hot or busy phone falls behind: the browser says its processor holds the sending back, or a good part of
@@ -493,7 +484,7 @@ export class LiveStage {
   cloudMissing() {
     if (!this.active) return false;
     if (this.publishing && !this.sending) return !!this.maySend;
-    return !this.cloudOk && [...this.peers.keys()].some(u => sendsCloud(this.peers.get(u)) && this.isPub(u) && u !== this.me && !this.policy.isRefused(this.me, this.session) && this.conns.get(u)?.pc.connectionState !== 'connected');
+    return !this.cloudOk && [...this.peers.keys()].some(u => sendsCloud(this.peers.get(u)) && this.wanted(u) && this.conns.get(u)?.pc.connectionState !== 'connected');
   }
   /** Tries again after a while, longer each time, until there is no reason to. Nothing that works is touched before Cloudflare does. */
   cloudLater() {
@@ -602,8 +593,7 @@ export class LiveStage {
     const pubs = this.cameras();
     const saver = this.easy();
     for (const c of this.conns.values()) {
-      // (a viewer's copy beside the one Cloudflare gets: the small one)
-      const lq = !!this.peers.get(c.uid)?.lq || (!!this.sending && !this.isPub(c.uid));
+      const lq = !!this.peers.get(c.uid)?.lq;
       const scale = pubs >= 3 || lq ? 2 : 1;
       const maxBitrate = Math.min(boxBitrate(lq ? Math.max(3, pubs) : pubs), saver ? VIDEO_SAVER_BITRATE : Infinity);
       const maxFramerate = lq ? SAVER_FPS : this.fps(pubs);
@@ -753,7 +743,7 @@ export class LiveStage {
   async flipCamera() {
     if (!this.local.video) return;
     const facing = this.facing === 'user' ? 'environment' : 'user';
-    const s = await navigator.mediaDevices.getUserMedia({ video: this.camera(facing) });
+    const s = await navigator.mediaDevices.getUserMedia({ video: { ...VIDEO, facingMode: facing } });
     const next = s.getVideoTracks()[0];
     next.enabled = this.camState;
     const prev = this.local.video;

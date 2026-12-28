@@ -354,7 +354,7 @@ export async function render(root, { params }) {
           if (stage !== st) return;
           if (s === 'audio-blocked') showAudioUnlock();
           if (s === 'connected') videoNote = '';
-          if (s === 'full') videoNote = st.waiting ? 'Your connection is having trouble with the video. Trying again…' : `This live is full — video is limited to ${st.limit || MAX_VIDEO_VIEWERS} viewers. You can still chat.`;
+          if (s === 'full') videoNote = `This live is full — video is limited to ${st.limit || MAX_VIDEO_VIEWERS} viewers. You can still chat.`;
           paintStage();
         },
         // Only the host and seated co-hosts may send video; a force-muted co-host isn't heard,
