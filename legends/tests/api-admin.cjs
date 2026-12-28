@@ -126,6 +126,15 @@ const auditOf = async (action, targetUid) => (await adminList('adminAudit')).fil
   ok(r.status === 200 && r.body.users.registered === names.length && typeof r.body.users.online === 'number', `dashboard (${j(r.body.users)})`);
   ok(r.body.live && r.body.live.active === 0 && r.body.battles.active === 0 && r.body.coins.circulation === 0, `dashboard live/battles/coins (${j([r.body.live, r.body.battles, r.body.coins])})`);
   ok(r.body.moderation.pendingReports === 0 && r.body.gifts.last24h.count === 0, 'dashboard moderation and gifts');
+  ok(r.body.gifts.last24h.coins === 0 && r.body.gifts.last7d.coins === 0, 'no gifts is 0 coins');
+  await adminSet('creatorEarnings/sumA', { availableCoins: 30, lifetimeCoins: 100 });
+  await adminSet('creatorEarnings/sumB', { availableCoins: 5, lifetimeCoins: 11 });
+  await adminSet('giftTransactions/sumNow', { coinAmount: 7, createdAt: new Date() });
+  await adminSet('giftTransactions/sumOld', { coinAmount: 20, createdAt: new Date(Date.now() - 3 * 86400e3) });
+  r = await O.call('dashboard');
+  ok(r.body.coins.creatorAvailable === 35 && r.body.coins.creatorLifetime === 111, `dashboard adds up creator earnings (${j(r.body.coins)})`);
+  ok(j(r.body.gifts) === j({ last24h: { count: 1, coins: 7 }, last7d: { count: 2, coins: 27 } }), `dashboard adds up gift coins (${j(r.body.gifts)})`);
+  for (const p of ['creatorEarnings/sumA', 'creatorEarnings/sumB', 'giftTransactions/sumNow', 'giftTransactions/sumOld']) await adminDelete(p);
   r = await O.call('health');
   const chk = Object.fromEntries((r.body.checks || []).map(x => [x.name, x]));
   ok(r.status === 200 && chk.firestore?.ok && chk.realtime_database?.ok && chk.auth_admin?.ok && chk.r2_storage?.ok, `platform health (${j(r.body.checks?.map(x => [x.name, x.ok]))})`);
