@@ -27,6 +27,7 @@ import { VIDEO_MODES, MAX_TEST_HOSTS, CLOUD_MAX_VIEWERS } from '../shared/live-v
 import { oldSiteCopy } from '../shared/accounts.js';
 import { revenueOps, myEarnings } from './revenue-api.js';
 import { cloudVideoReady, cloudVideoCheck, relayCheck } from './rtc-api.js';
+import { opDataGet, opDataLimit } from './cloud-usage.js';
 import {
   ROLES, ASSIGNABLE_ROLES, ROLE_PERMISSIONS, RANK, permissionsFor, isGrantable, WALLET_LIMITS, restrictionOf,
 } from '../shared/admin-roles.js';
@@ -1617,6 +1618,8 @@ const OPS = {
   'notify/list':            { fn: opNotifyList, perm: 'notify.targeted' },
   'notify/status':          { fn: opNotifyStatus, perm: 'notify.targeted' },
   analytics:                { fn: opAnalytics, perm: 'analytics.view' },
+  'data/get':               { fn: opDataGet, perm: 'settings.manage' },
+  'data/limit':             { fn: opDataLimit, perm: 'settings.manage' },
   'settings/get':           { fn: opSettingsGet, perm: 'settings.manage' },
   'settings/save':          { fn: opSettingsSave, perm: 'settings.manage' },
   'audit/list':             { fn: opAuditList, perm: 'audit.view' },
@@ -1784,4 +1787,4 @@ export async function handleMemberEndpoints(request, env, c, H) {
 }
 
 /* The database, limits and notices are also what the live moderators' endpoints (live-mod-api.js) and phone notifications (push-api.js) use. */
-export { makeDb, F as filters, services, fail, str, num, autoId, memRate, liveOn, needUid, notice };
+export { makeDb, F as filters, services, fail, str, num, autoId, memRate, liveOn, needUid, notice, liveRoomsNow, namesFor, pool, audit };

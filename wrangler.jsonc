@@ -9,6 +9,8 @@
   "compatibility_date": "2024-01-01",
   "account_id":         "f276c4406b82d3c1e35efed1ef486235",
   "keep_vars":          true,
+  // Every 5 minutes: how much live video Cloudflare sends (legends/worker/cloud-usage.js)
+  "triggers": { "crons": ["*/5 * * * *"] },
   "r2_buckets": [
     { "binding": "BUCKET", "bucket_name": "legend2" }
   ],

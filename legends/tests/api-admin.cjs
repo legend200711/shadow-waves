@@ -631,6 +631,23 @@ const auditOf = async (action, targetUid) => (await adminList('adminAudit')).fil
   const lv = await adminGet('siteSettings/liveVideo');
   ok(r.status === 200 && lv.mode === 'test' && lv.hosts.join() === U.dee.uid && lv.names.join() === 'dee', `tried on one Legend's lives (${j(lv)})`);
   ok((await MO.call('settings/save', { section: 'liveVideo', values: { mode: 'on' }, confirm: 'SAVE' })).status === 403, 'a moderator can\'t switch it on');
+  // The month's data and its limit
+  r = await SA.call('data/get');
+  ok(r.status === 200 && r.body.gb === 0 && r.body.limitGB === 0 && r.body.capped === false && r.body.hosts.length === 0 && r.body.freeGB === 1000 && r.body.usdPerGB === 0.05, `nothing counted yet, no limit (${j(r.body)})`);
+  ok((await MO.call('data/get')).status === 403 && (await MO.call('data/limit', { limitGB: 5, confirm: 'SAVE' })).status === 403, 'a moderator sees no costs and sets no limit');
+  const limit = (limitGB, confirm = 'SAVE') => SA.call('data/limit', { limitGB, confirm });
+  ok((await limit(5, '')).body.error === 'confirmation_required' && (await limit(-1)).status === 400 && (await limit(1.5)).status === 400 && (await limit('x')).status === 400 && (await limit(100001)).status === 400, 'a limit is a whole number of GB, typed SAVE');
+  const mon = new Date().toISOString().slice(0, 7), prev = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+  await adminSet(`cloudUsage/${mon}`, { gb: 1200, hosts: { [U.dee.uid]: { gb: 900, sec: 7200 }, [U.ash.uid]: { gb: 300, sec: 60 } }, now: { lives: 1, gbHour: 3 }, at: Date.now() });
+  await adminSet(`cloudUsage/${prev}`, { gb: 40, hosts: {}, at: 1 });
+  r = await SA.call('data/get');
+  ok(r.body.gb === 1200 && Math.abs(r.body.cost - 10) < 1e-6 && r.body.hosts.map(x => x.uid).join() === `${U.dee.uid},${U.ash.uid}` && r.body.hosts[0].username && r.body.last.gb === 40 && r.body.last.cost === 0, `by host, the first 1,000 GB free (${j(r.body)})`);
+  ok((await limit(1500)).status === 200 && !(await adminGet('siteSettings/liveVideo')).capped, 'a limit above what is used changes nothing yet');
+  ok((await limit(1100)).status === 200 && (await adminGet('siteSettings/liveVideo')).capped?.month === mon && (await SA.call('data/get')).body.capped === true, 'one below it is reached at once');
+  ok((await video({ mode: 'test', names: ['@Dee'] })).status === 200 && (await adminGet('siteSettings/liveVideo')).limitGB === 1100 && (await adminGet('siteSettings/liveVideo')).capped, 'saving the switch keeps the limit');
+  ok((await limit(0)).status === 200 && !(await adminGet('siteSettings/liveVideo')).capped && (await adminGet('siteSettings/liveVideo')).mode === 'test', 'no limit: lives may again');
+  ok((await adminList('adminAudit')).filter(x => x.action === 'settings_dataLimit').length === 3, 'each change is in the audit log');
+  ok((await userGet(U.dee.idToken, `cloudUsage/${mon}`)) === 403 && (await userSet(U.dee.idToken, `cloudUsage/${mon}`, { gb: 0 })) === 403, 'no app reads or changes the count');
   await video({ mode: 'off', names: [] });
 
   // Owner requires 2FA: an admin without it gets an enrolment-only session.

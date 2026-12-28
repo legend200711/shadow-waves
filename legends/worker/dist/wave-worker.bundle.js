@@ -1,6 +1,6 @@
-// GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/worker/media-api.js + legends/shared/live-video.js + legends/shared/accounts.js + legends/shared/live-mod.js + legends/worker/rtc-api.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
+// GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/live-video.js + legends/shared/accounts.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/shared/live-mod.js + legends/worker/rtc-api.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/worker/cloud-usage.js + legends/worker/media-api.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
 // For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild with `npm run build:worker`.
-// esbuild 0.28.2 · sources sha256 d6d3bd963b7a2198f909a77681ea8f016893cdd897c58cc4345e56f1c1cf8d8a
+// esbuild 0.28.2 · sources sha256 2fee371ee0ae91563b0a305c6e913eab280e2d28aed7ccd0748cbe9e62393a0c
 
 // legends/shared/gift-catalog.js
 var GIFTS = [
@@ -12,6 +12,51 @@ var GIFTS = [
   { id: "stay_legendary", name: "STAY LEGENDARY", coins: 300, tier: 3, fx: "legendary", glyph: "crown" }
 ];
 var GIFTING_OPEN = false;
+
+// legends/shared/live-video.js
+var VIDEO_MODES = ["off", "test", "on"];
+var CLOUD_MAX_VIEWERS = 50;
+var MAX_TEST_HOSTS = 5;
+var STAGE = 6;
+var CLOUD_STAGE = 9;
+var stageMax = (room) => room?.stageMax === CLOUD_STAGE ? CLOUD_STAGE : STAGE;
+var monthOf = (t) => new Date(t).toISOString().slice(0, 7);
+var toMs = (v) => typeof v === "number" ? v : typeof v?.toMillis === "function" ? v.toMillis() : Date.parse(v) || 0;
+function cloudAllowed(cfg, hostUid, startedAt = null) {
+  if (cfg?.mode !== "on" && !(cfg?.mode === "test" && Array.isArray(cfg.hosts) && cfg.hosts.includes(hostUid))) return false;
+  if (cfg.capped?.month !== monthOf(Date.now())) return true;
+  const began = toMs(startedAt);
+  return began > 0 && began < cfg.capped.at;
+}
+var boxBitrate = (pubs) => pubs > STAGE ? 18e4 : pubs >= 3 ? 25e4 : 6e5;
+var LITE_BITRATE = 15e4;
+var SOUND_BITRATE = 4e4;
+function cloudBitrate(peers, onStage) {
+  const all = [...peers], sends = all.filter(([u, p]) => onStage(u) && p?.publish === true && sendsCloud(p));
+  const pub = (u) => onStage(u) && peers.get(u)?.publish === true, box = boxBitrate(all.filter(([u]) => pub(u)).length);
+  let bits = 0;
+  for (const [from, src] of sends) for (const [to, p] of all) {
+    if (to === from || !viaCloud(src, p, pub(to)) || !pub(to) && queuePlace(peers, to, from, pub) >= CLOUD_MAX_VIEWERS) continue;
+    if (src.cf.v && src.cam !== false) bits += p.lq ? Math.min(LITE_BITRATE, box) : box;
+    if (src.cf.a && src.mic !== false) bits += SOUND_BITRATE;
+  }
+  return bits * 1.1;
+}
+var sendsCloud = (p) => !!p?.cf?.s;
+function viaCloud(from, to, toPublishes) {
+  if (!sendsCloud(from) || !to?.w) return false;
+  return toPublishes ? sendsCloud(to) && !!from.w : true;
+}
+function queuePlace(peers, uid, from, isPublisher, isRefused = () => false) {
+  const src = peers.get(from), way = viaCloud(src, peers.get(uid), false);
+  const line2 = [...peers].filter(([u, p]) => !isPublisher(u) && !isRefused(u) && viaCloud(src, p, false) === way).sort((a, b) => (a[1].ts || 0) - (b[1].ts || 0) || (a[0] < b[0] ? -1 : 1));
+  const i = line2.findIndex(([u]) => u === uid);
+  return i < 0 ? Infinity : i;
+}
+
+// legends/shared/accounts.js
+var usedLegends = (u) => !!(u?.legendsVersion || u?.lastActiveAt);
+var oldSiteCopy = (u) => !!u?.linkedToShadowNexusSocial && !usedLegends(u);
 
 // legends/shared/revenue.js
 var UNIT = 100;
@@ -315,235 +360,6 @@ function revenueOps(K) {
   };
 }
 
-// legends/worker/media-api.js
-var KIND_FOLDER = { replay: "replays", clip: "clips" };
-var MEDIA_TYPES = { "video/webm": "webm", "video/mp4": "mp4" };
-var PART_SIZE = 8 * 1024 * 1024;
-var MAX_PART = 16 * 1024 * 1024;
-var LINK_TTL = 2 * 3600;
-var PUBLIC_YES_MS = 5e3;
-var PUBLIC_NO_MS = 3e3;
-var ID_RE = /^[A-Za-z0-9_-]{1,160}$/;
-var MEDIA_KEY_RE = /^legends\/(replays|clips)\/([A-Za-z0-9_-]{1,128})\/([A-Za-z0-9_-]{1,160})\.(webm|mp4)$/;
-var isProtectedMediaKey = (key) => key.startsWith("legends/replays/") || key.startsWith("legends/clips/");
-var parseMediaKey = (key) => {
-  const m = MEDIA_KEY_RE.exec(key);
-  return m ? { folder: m[1], uid: m[2], id: m[3], ext: m[4] } : null;
-};
-var partSizeOf = (env, h) => h.isEmu(env) && Number(env.MEDIA_PART_SIZE) > 0 ? Number(env.MEDIA_PART_SIZE) : PART_SIZE;
-var signing = null;
-async function signingKey(env, h) {
-  const source = h.isEmu(env) ? "emulator-only-test-secret" : env.MEDIA_URL_SECRET ? `secret:${env.MEDIA_URL_SECRET}` : env.WAVE_SA_PRIVATE_KEY ? `derived:${env.WAVE_SA_PRIVATE_KEY}` : null;
-  if (!source) return null;
-  if (signing?.source === source) return signing.key;
-  const raw = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`legends-media-link-v1
-${source}`));
-  const key = await crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
-  signing = { source, key };
-  return key;
-}
-var b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-var fromB64u = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), (ch) => ch.charCodeAt(0));
-var linkInput = (key, exp) => new TextEncoder().encode(`${key}
-${exp}`);
-async function signLink(env, h, key, exp) {
-  const k = await signingKey(env, h);
-  return k ? b64u(await crypto.subtle.sign("HMAC", k, linkInput(key, exp))) : null;
-}
-async function linkValid(env, h, key, exp, sig) {
-  if (!sig || !/^[A-Za-z0-9_-]{20,100}$/.test(sig) || !(exp > Date.now() / 1e3) || exp > Date.now() / 1e3 + LINK_TTL + 60) return false;
-  const k = await signingKey(env, h);
-  if (!k) return false;
-  try {
-    return await crypto.subtle.verify("HMAC", k, fromB64u(sig), linkInput(key, exp));
-  } catch {
-    return false;
-  }
-}
-var publicCache = /* @__PURE__ */ new Map();
-async function isPublicNow(env, c, h, key) {
-  const p = parseMediaKey(key);
-  if (!p) return false;
-  const hit = publicCache.get(key);
-  if (hit && hit.until > Date.now()) return hit.ok;
-  let ok = false;
-  try {
-    const r = await fetch(`${h.apiBase(env)}${h.dbRoot(env, c)}/videos/${p.id}`);
-    if (r.ok) {
-      const d = h.decFields((await r.json()).fields);
-      ok = d.status === "published" && d.visibility === "public" && d.creatorId === p.uid && d.r2Key === key;
-    }
-  } catch (e) {
-    console.warn("[legends/media] public check", e.message);
-  }
-  if (publicCache.size > 2e3) publicCache.clear();
-  publicCache.set(key, { ok, until: Date.now() + (ok ? PUBLIC_YES_MS : PUBLIC_NO_MS) });
-  return ok;
-}
-async function checkMediaAccess(request, env, key, c, h) {
-  if (!parseMediaKey(key)) return h.json(c, 404, { error: "not_found" });
-  const q = new URL(request.url).searchParams;
-  if (await linkValid(env, h, key, Number(q.get("exp")), q.get("sig"))) return null;
-  if (await isPublicNow(env, c, h, key)) return null;
-  return h.json(c, 403, { error: "private", message: "This video is private." });
-}
-var r2Error = (c, h, e) => h.json(c, 400, { error: "upload_failed", message: String(e?.message || e).slice(0, 200) });
-async function ownKey(env, c, h, key, idToken) {
-  const claims = await h.verify(env, c, idToken);
-  if (!claims) return { err: h.json(c, 401, { error: "unauthorized" }) };
-  const p = typeof key === "string" ? parseMediaKey(key) : null;
-  if (!p || p.uid !== claims.sub) return { err: h.json(c, 403, { error: "forbidden", message: "You can only upload your own videos." }) };
-  return { claims, p };
-}
-var validUploadId = (id) => typeof id === "string" && id.length > 0 && id.length <= 1024 && !/[\s\u0000-\u001f]/.test(id);
-async function start(request, env, c, h) {
-  const b = await request.json().catch(() => ({}));
-  const claims = await h.verify(env, c, b.idToken);
-  if (!claims) return h.json(c, 401, { error: "unauthorized" });
-  const folder = KIND_FOLDER[b.kind];
-  const type = String(b.mime || "").split(";")[0].trim().toLowerCase();
-  if (!folder || !ID_RE.test(b.id || "") || !MEDIA_TYPES[type]) return h.json(c, 400, { error: "bad_request" });
-  const key = `legends/${folder}/${claims.sub}/${b.id}.${MEDIA_TYPES[type]}`;
-  try {
-    const up = await env.BUCKET.createMultipartUpload(key, {
-      httpMetadata: { contentType: type },
-      customMetadata: { uploaderUid: claims.sub, app: "legends", kind: b.kind }
-    });
-    return h.json(c, 200, { key, uploadId: up.uploadId, partSize: partSizeOf(env, h) });
-  } catch (e) {
-    return r2Error(c, h, e);
-  }
-}
-async function part(request, env, c, h) {
-  const q = new URL(request.url).searchParams;
-  const token = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
-  const { err } = await ownKey(env, c, h, q.get("key"), token);
-  if (err) return err;
-  const n = Number(q.get("part")), uploadId = q.get("uploadId");
-  if (!Number.isInteger(n) || n < 1 || n > 1e4 || !validUploadId(uploadId)) return h.json(c, 400, { error: "bad_request" });
-  if (Number(request.headers.get("Content-Length") || 0) > MAX_PART) return h.json(c, 413, { error: "too_large" });
-  const body = await request.arrayBuffer();
-  if (!body.byteLength || body.byteLength > MAX_PART) return h.json(c, body.byteLength ? 413 : 400, { error: body.byteLength ? "too_large" : "empty_part" });
-  try {
-    const r = await env.BUCKET.resumeMultipartUpload(q.get("key"), uploadId).uploadPart(n, body);
-    return h.json(c, 200, { partNumber: r.partNumber, etag: r.etag });
-  } catch (e) {
-    return r2Error(c, h, e);
-  }
-}
-async function complete(request, env, c, h) {
-  const b = await request.json().catch(() => ({}));
-  const { err } = await ownKey(env, c, h, b.key, b.idToken);
-  if (err) return err;
-  const parts = Array.isArray(b.parts) ? b.parts : [];
-  const okParts = parts.length >= 1 && parts.length <= 1e4 && parts.every((p) => p && Number.isInteger(p.partNumber) && p.partNumber >= 1 && p.partNumber <= 1e4 && typeof p.etag === "string" && p.etag.length <= 200);
-  if (!validUploadId(b.uploadId) || !okParts) return h.json(c, 400, { error: "bad_request" });
-  try {
-    const obj = await env.BUCKET.resumeMultipartUpload(b.key, b.uploadId).complete(parts.map((p) => ({ partNumber: p.partNumber, etag: p.etag })).sort((x, y) => x.partNumber - y.partNumber));
-    return h.json(c, 200, { ok: true, key: b.key, size: obj?.size ?? null });
-  } catch (e) {
-    return r2Error(c, h, e);
-  }
-}
-async function abort(request, env, c, h) {
-  const b = await request.json().catch(() => ({}));
-  const { err } = await ownKey(env, c, h, b.key, b.idToken);
-  if (err) return err;
-  if (!validUploadId(b.uploadId)) return h.json(c, 400, { error: "bad_request" });
-  try {
-    await env.BUCKET.resumeMultipartUpload(b.key, b.uploadId).abort();
-  } catch (e) {
-    console.warn("[legends/media] abort", e.message);
-  }
-  return h.json(c, 200, { ok: true });
-}
-async function readVideo(env, c, h, id, idToken) {
-  try {
-    return await h.getAsUser(env, c, `videos/${id}`, idToken);
-  } catch (e) {
-    if (e.status === 403) return "denied";
-    throw e;
-  }
-}
-async function link(request, env, c, h) {
-  const b = await request.json().catch(() => ({}));
-  if (!await h.verify(env, c, b.idToken)) return h.json(c, 401, { error: "unauthorized" });
-  if (!ID_RE.test(b.id || "")) return h.json(c, 400, { error: "bad_request" });
-  const v = await readVideo(env, c, h, b.id, b.idToken);
-  if (v === "denied") return h.json(c, 403, { error: "private", message: "This video is private." });
-  const p = v && typeof v.r2Key === "string" ? parseMediaKey(v.r2Key) : null;
-  if (!p || p.id !== b.id || p.uid !== v.creatorId) return h.json(c, 404, { error: "not_found" });
-  const exp = Math.floor(Date.now() / 1e3) + LINK_TTL;
-  const sig = await signLink(env, h, v.r2Key, exp);
-  if (!sig) return h.json(c, 503, { error: "signing_unavailable", message: "Private videos need MEDIA_URL_SECRET or WAVE_SA_PRIVATE_KEY on the Worker." });
-  return h.json(c, 200, { url: `${new URL(request.url).origin}/${v.r2Key}?exp=${exp}&sig=${sig}`, exp });
-}
-async function remove(request, env, c, h) {
-  const b = await request.json().catch(() => ({}));
-  const claims = await h.verify(env, c, b.idToken);
-  if (!claims) return h.json(c, 401, { error: "unauthorized" });
-  if (!ID_RE.test(b.id || "")) return h.json(c, 400, { error: "bad_request" });
-  const v = await readVideo(env, c, h, b.id, b.idToken);
-  if (v === "denied") return h.json(c, 403, { error: "forbidden" });
-  if (!v) return h.json(c, 404, { error: "not_found" });
-  const uid = claims.sub;
-  const mayDelete = v.creatorId === uid || v.kind === "clip" && v.clip?.hostId === uid;
-  if (!mayDelete) return h.json(c, 403, { error: "forbidden", message: "Only the creator (or, for a clip, the host of the live) can delete this." });
-  const p = typeof v.r2Key === "string" ? parseMediaKey(v.r2Key) : null;
-  if (p && p.uid === v.creatorId && p.id === b.id) {
-    if (v.replay?.upload?.id) {
-      try {
-        await env.BUCKET.resumeMultipartUpload(v.r2Key, v.replay.upload.id).abort();
-      } catch {
-      }
-    }
-    await env.BUCKET.delete(v.r2Key);
-    publicCache.delete(v.r2Key);
-  }
-  try {
-    await h.fs(env, c, "DELETE", `${h.dbRoot(env, c)}/videos/${b.id}`, null, b.idToken);
-  } catch (e) {
-    return h.json(c, e.status === 403 ? 403 : 502, { error: "delete_failed", message: "The video file was removed but its post could not be deleted." });
-  }
-  return h.json(c, 200, { ok: true });
-}
-var ROUTES = { start, part, complete, abort, url: link, delete: remove };
-async function handleMedia(request, env, c, h) {
-  const m = /^\/legends\/media\/([a-z]+)$/.exec(new URL(request.url).pathname);
-  if (!m) return null;
-  const route = ROUTES[m[1]];
-  if (!route) return h.json(c, 404, { error: "not_found" });
-  if (!env.BUCKET) return h.json(c, 503, { error: "not_configured", message: "R2 bucket binding BUCKET is missing on the Worker." });
-  return route(request, env, c, h);
-}
-
-// legends/shared/live-video.js
-var VIDEO_MODES = ["off", "test", "on"];
-var CLOUD_MAX_VIEWERS = 50;
-var MAX_TEST_HOSTS = 5;
-var STAGE = 6;
-var CLOUD_STAGE = 9;
-var stageMax = (room) => room?.stageMax === CLOUD_STAGE ? CLOUD_STAGE : STAGE;
-function cloudAllowed(cfg, hostUid) {
-  if (cfg?.mode === "on") return true;
-  return cfg?.mode === "test" && Array.isArray(cfg.hosts) && cfg.hosts.includes(hostUid);
-}
-var sendsCloud = (p) => !!p?.cf?.s;
-function viaCloud(from, to, toPublishes) {
-  if (!sendsCloud(from) || !to?.w) return false;
-  return toPublishes ? sendsCloud(to) && !!from.w : true;
-}
-function queuePlace(peers, uid, from, isPublisher, isRefused = () => false) {
-  const src = peers.get(from), way = viaCloud(src, peers.get(uid), false);
-  const line2 = [...peers].filter(([u, p]) => !isPublisher(u) && !isRefused(u) && viaCloud(src, p, false) === way).sort((a, b) => (a[1].ts || 0) - (b[1].ts || 0) || (a[0] < b[0] ? -1 : 1));
-  const i = line2.findIndex(([u]) => u === uid);
-  return i < 0 ? Infinity : i;
-}
-
-// legends/shared/accounts.js
-var usedLegends = (u) => !!(u?.legendsVersion || u?.lastActiveAt);
-var oldSiteCopy = (u) => !!u?.linkedToShadowNexusSocial && !usedLegends(u);
-
 // legends/shared/live-mod.js
 var MOD_PERMS = [
   { key: "deleteMessages", group: "chat", label: "Delete messages", hint: "Remove single chat messages" },
@@ -645,7 +461,7 @@ async function handleRtc(request, env, c, H) {
     if (!UID.test(host)) throw refuse(400, "bad_request");
     const [room, cfg] = await Promise.all(["liveRooms/" + host, "siteSettings/liveVideo"].map((p) => H.getAsUser(env, c, p, body.idToken)));
     if (op === "drop") return H.json(c, 200, await drop(env, c, H, { uid, host, room, uids: body.uids }));
-    if (!cloudAllowed(cfg, host)) throw refuse(409, "off");
+    if (!cloudAllowed(cfg, host, room?.startedAt)) throw refuse(409, "off");
     if (room?.status !== "live") throw refuse(409, "not_live");
     const onStage = (u) => u === host || !!room.seats?.[u];
     if (op === "send") return H.json(c, 200, await send(env, { uid, onStage, body }));
@@ -908,7 +724,7 @@ function restrictionOf(profile, now = Date.now()) {
 var ADMIN_API_VERSION = "1.0.0";
 var DAY = 864e5;
 var utcDay = (t = Date.now()) => Math.floor(t / DAY);
-var monthOf = (t = Date.now()) => new Date(t).toISOString().slice(0, 7);
+var monthOf2 = (t = Date.now()) => new Date(t).toISOString().slice(0, 7);
 var MAX_JSON = 64 * 1024;
 var UID2 = /^[A-Za-z0-9_-]{1,128}$/;
 var ID = /^[A-Za-z0-9_-]{1,160}$/;
@@ -2797,6 +2613,8 @@ var OPS = {
   "notify/list": { fn: opNotifyList, perm: "notify.targeted" },
   "notify/status": { fn: opNotifyStatus, perm: "notify.targeted" },
   analytics: { fn: opAnalytics, perm: "analytics.view" },
+  "data/get": { fn: opDataGet, perm: "settings.manage" },
+  "data/limit": { fn: opDataLimit, perm: "settings.manage" },
   "settings/get": { fn: opSettingsGet, perm: "settings.manage" },
   "settings/save": { fn: opSettingsSave, perm: "settings.manage" },
   "audit/list": { fn: opAuditList, perm: "audit.view" }
@@ -2853,7 +2671,7 @@ async function activeAnnouncements(db, f) {
   return annCache.rows;
 }
 async function recordActivity(db, uid, u) {
-  const t = Date.now(), day = utcDay(t), month = monthOf(t);
+  const t = Date.now(), day = utcDay(t), month = monthOf2(t);
   if (u && num2(u.lastActiveDay) === day) return false;
   const once = async (marker, counter, extra = {}) => {
     try {
@@ -2882,7 +2700,7 @@ async function handlePing(request, env, c, H, db, f) {
     const room = await db.get(`liveRooms/${uid}`).catch(() => null);
     const started = num2(room?.startedAt);
     if (liveOn(room) && started && Date.now() - started < 15 * 6e4) {
-      const day = utcDay(), month = monthOf();
+      const day = utcDay(), month = monthOf2();
       try {
         await db.commit([
           db.set(`liveSessions/${uid}_${started}`, { host: uid, startedAt: new Date(started), title: str(room.title, 120), category: room.category || "" }, { mustNotExist: true }),
@@ -2993,6 +2811,285 @@ async function handleMemberEndpoints(request, env, c, H) {
     console.error("[legends/member]", path, e.message);
     return H.json(c, 500, { error: "server_error" });
   }
+}
+
+// legends/worker/cloud-usage.js
+var FREE_GB = 1e3;
+var USD_PER_GB = 0.05;
+var EVERY = 5 * 6e4;
+var LONGEST = 10 * 6e4;
+var AGAIN = 6e4;
+var ROOMS = 35;
+var CFG = "siteSettings/liveVideo";
+var usageDoc = (month) => `cloudUsage/${month}`;
+var MAX_LIMIT_GB = 1e5;
+function capWrites(db, cfg, gb, month, now, limit = num2(cfg?.limitGB)) {
+  const reached = limit > 0 && gb >= limit, is = cfg?.capped?.month === month;
+  if (reached && !is) return [db.set(CFG, { capped: { month, at: now } }, { merge: true })];
+  if (!reached && cfg?.capped) return [db.set(CFG, { capped: null }, { merge: true })];
+  return [];
+}
+async function countUsage(env, c, H, now = Date.now()) {
+  if (!cloudVideoReady(env)) return null;
+  const db = makeDb(env, c, H, await H.serviceToken(env)), svc = services(env, c, H), month = monthOf(now);
+  const rooms = (await liveRoomsNow(db, F(H))).filter((r) => !r.stale).sort((a, b) => num2(b.viewers) - num2(a.viewers));
+  const looked = await pool(rooms.slice(0, ROOMS), 6, async (r) => {
+    const peers = new Map(Object.entries(await svc.rtdb(`legendsMesh/${r._id}/peers`).catch(() => null) || {}));
+    return { host: r._id, on: [...peers.values()].some(sendsCloud), bits: cloudBitrate(peers, (u) => u === r._id || !!r.seats?.[u]) };
+  });
+  const mean = looked.reduce((n, x) => n + x.bits, 0) / (looked.length || 1);
+  const lives = [...looked, ...rooms.slice(ROOMS).map((r) => ({ host: r._id, on: true, bits: mean }))].filter((x) => x.on);
+  return db.tx([usageDoc(month), CFG], (D) => {
+    const was = D(usageDoc(month)), cfg = D(CFG);
+    const since = was?.at ? now - num2(was.at) : EVERY;
+    if (since < AGAIN) return { writes: [], result: was };
+    const sec = Math.min(since, LONGEST) / 1e3, hosts = { ...was?.hosts || {} };
+    let gb = num2(was?.gb);
+    for (const x of lives) {
+      const add = x.bits * sec / 8e9, h = hosts[x.host];
+      hosts[x.host] = { gb: num2(h?.gb) + add, sec: num2(h?.sec) + sec };
+      gb += add;
+    }
+    const next = { gb, hosts, now: { lives: lives.length, gbHour: lives.reduce((n, x) => n + x.bits, 0) * 3600 / 8e9 }, at: now };
+    return { writes: [db.set(usageDoc(month), next), ...capWrites(db, cfg, gb, month, now)], result: next };
+  });
+}
+var cost = (gb) => Math.max(0, gb - FREE_GB) * USD_PER_GB;
+async function opDataGet({ db, env }) {
+  const t = Date.now(), d = new Date(t), month = monthOf(t), before = monthOf(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1));
+  const m = await db.getMany([usageDoc(month), usageDoc(before), CFG]), u = m.get(usageDoc(month)), cfg = m.get(CFG), last = m.get(usageDoc(before));
+  const hosts = Object.entries(u?.hosts || {}).map(([uid, h]) => ({ uid, gb: num2(h.gb), sec: num2(h.sec) })).sort((a, b) => b.gb - a.gb).slice(0, 100);
+  const names = await namesFor(db, hosts.map((h) => h.uid)), gb = num2(u?.gb);
+  return {
+    month,
+    gb,
+    cost: cost(gb),
+    freeGB: FREE_GB,
+    usdPerGB: USD_PER_GB,
+    limitGB: num2(cfg?.limitGB),
+    capped: cfg?.capped?.month === month,
+    on: cloudVideoReady(env) && ["on", "test"].includes(cfg?.mode),
+    at: u?.at || null,
+    now: u && t - num2(u.at) < 2 * LONGEST ? u.now : null,
+    last: last ? { month: before, gb: num2(last.gb), cost: cost(num2(last.gb)) } : null,
+    hosts: hosts.map((h) => ({ ...h, name: names[h.uid]?.name || "", username: names[h.uid]?.username || "", avatar: names[h.uid]?.avatar || "" }))
+  };
+}
+async function opDataLimit({ A, db, body }) {
+  if (String(body.confirm || "").trim().toUpperCase() !== "SAVE") throw fail(400, "confirmation_required", { expected: "SAVE" });
+  const limitGB = Number(body.limitGB);
+  if (!Number.isInteger(limitGB) || limitGB < 0 || limitGB > MAX_LIMIT_GB) throw fail(400, "bad_request", { field: "limitGB" });
+  const now = Date.now(), month = monthOf(now);
+  return db.tx([usageDoc(month), CFG], (D) => {
+    const cfg = D(CFG), cap = capWrites(db, cfg, num2(D(usageDoc(month))?.gb), month, now, limitGB);
+    return { writes: [
+      db.set(CFG, { limitGB, updatedBy: A.uid }, { merge: true, serverTime: ["updatedAt"] }),
+      ...cap,
+      audit(db, A, "settings_dataLimit", { targetType: "settings", targetId: "dataLimit", before: { limitGB: num2(cfg?.limitGB) }, after: { limitGB } })
+    ], result: { ok: true } };
+  });
+}
+
+// legends/worker/media-api.js
+var KIND_FOLDER = { replay: "replays", clip: "clips" };
+var MEDIA_TYPES = { "video/webm": "webm", "video/mp4": "mp4" };
+var PART_SIZE = 8 * 1024 * 1024;
+var MAX_PART = 16 * 1024 * 1024;
+var LINK_TTL = 2 * 3600;
+var PUBLIC_YES_MS = 5e3;
+var PUBLIC_NO_MS = 3e3;
+var ID_RE = /^[A-Za-z0-9_-]{1,160}$/;
+var MEDIA_KEY_RE = /^legends\/(replays|clips)\/([A-Za-z0-9_-]{1,128})\/([A-Za-z0-9_-]{1,160})\.(webm|mp4)$/;
+var isProtectedMediaKey = (key) => key.startsWith("legends/replays/") || key.startsWith("legends/clips/");
+var parseMediaKey = (key) => {
+  const m = MEDIA_KEY_RE.exec(key);
+  return m ? { folder: m[1], uid: m[2], id: m[3], ext: m[4] } : null;
+};
+var partSizeOf = (env, h) => h.isEmu(env) && Number(env.MEDIA_PART_SIZE) > 0 ? Number(env.MEDIA_PART_SIZE) : PART_SIZE;
+var signing = null;
+async function signingKey(env, h) {
+  const source = h.isEmu(env) ? "emulator-only-test-secret" : env.MEDIA_URL_SECRET ? `secret:${env.MEDIA_URL_SECRET}` : env.WAVE_SA_PRIVATE_KEY ? `derived:${env.WAVE_SA_PRIVATE_KEY}` : null;
+  if (!source) return null;
+  if (signing?.source === source) return signing.key;
+  const raw = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`legends-media-link-v1
+${source}`));
+  const key = await crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+  signing = { source, key };
+  return key;
+}
+var b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+var fromB64u = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), (ch) => ch.charCodeAt(0));
+var linkInput = (key, exp) => new TextEncoder().encode(`${key}
+${exp}`);
+async function signLink(env, h, key, exp) {
+  const k = await signingKey(env, h);
+  return k ? b64u(await crypto.subtle.sign("HMAC", k, linkInput(key, exp))) : null;
+}
+async function linkValid(env, h, key, exp, sig) {
+  if (!sig || !/^[A-Za-z0-9_-]{20,100}$/.test(sig) || !(exp > Date.now() / 1e3) || exp > Date.now() / 1e3 + LINK_TTL + 60) return false;
+  const k = await signingKey(env, h);
+  if (!k) return false;
+  try {
+    return await crypto.subtle.verify("HMAC", k, fromB64u(sig), linkInput(key, exp));
+  } catch {
+    return false;
+  }
+}
+var publicCache = /* @__PURE__ */ new Map();
+async function isPublicNow(env, c, h, key) {
+  const p = parseMediaKey(key);
+  if (!p) return false;
+  const hit = publicCache.get(key);
+  if (hit && hit.until > Date.now()) return hit.ok;
+  let ok = false;
+  try {
+    const r = await fetch(`${h.apiBase(env)}${h.dbRoot(env, c)}/videos/${p.id}`);
+    if (r.ok) {
+      const d = h.decFields((await r.json()).fields);
+      ok = d.status === "published" && d.visibility === "public" && d.creatorId === p.uid && d.r2Key === key;
+    }
+  } catch (e) {
+    console.warn("[legends/media] public check", e.message);
+  }
+  if (publicCache.size > 2e3) publicCache.clear();
+  publicCache.set(key, { ok, until: Date.now() + (ok ? PUBLIC_YES_MS : PUBLIC_NO_MS) });
+  return ok;
+}
+async function checkMediaAccess(request, env, key, c, h) {
+  if (!parseMediaKey(key)) return h.json(c, 404, { error: "not_found" });
+  const q = new URL(request.url).searchParams;
+  if (await linkValid(env, h, key, Number(q.get("exp")), q.get("sig"))) return null;
+  if (await isPublicNow(env, c, h, key)) return null;
+  return h.json(c, 403, { error: "private", message: "This video is private." });
+}
+var r2Error = (c, h, e) => h.json(c, 400, { error: "upload_failed", message: String(e?.message || e).slice(0, 200) });
+async function ownKey(env, c, h, key, idToken) {
+  const claims = await h.verify(env, c, idToken);
+  if (!claims) return { err: h.json(c, 401, { error: "unauthorized" }) };
+  const p = typeof key === "string" ? parseMediaKey(key) : null;
+  if (!p || p.uid !== claims.sub) return { err: h.json(c, 403, { error: "forbidden", message: "You can only upload your own videos." }) };
+  return { claims, p };
+}
+var validUploadId = (id) => typeof id === "string" && id.length > 0 && id.length <= 1024 && !/[\s\u0000-\u001f]/.test(id);
+async function start(request, env, c, h) {
+  const b = await request.json().catch(() => ({}));
+  const claims = await h.verify(env, c, b.idToken);
+  if (!claims) return h.json(c, 401, { error: "unauthorized" });
+  const folder = KIND_FOLDER[b.kind];
+  const type = String(b.mime || "").split(";")[0].trim().toLowerCase();
+  if (!folder || !ID_RE.test(b.id || "") || !MEDIA_TYPES[type]) return h.json(c, 400, { error: "bad_request" });
+  const key = `legends/${folder}/${claims.sub}/${b.id}.${MEDIA_TYPES[type]}`;
+  try {
+    const up = await env.BUCKET.createMultipartUpload(key, {
+      httpMetadata: { contentType: type },
+      customMetadata: { uploaderUid: claims.sub, app: "legends", kind: b.kind }
+    });
+    return h.json(c, 200, { key, uploadId: up.uploadId, partSize: partSizeOf(env, h) });
+  } catch (e) {
+    return r2Error(c, h, e);
+  }
+}
+async function part(request, env, c, h) {
+  const q = new URL(request.url).searchParams;
+  const token = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  const { err } = await ownKey(env, c, h, q.get("key"), token);
+  if (err) return err;
+  const n = Number(q.get("part")), uploadId = q.get("uploadId");
+  if (!Number.isInteger(n) || n < 1 || n > 1e4 || !validUploadId(uploadId)) return h.json(c, 400, { error: "bad_request" });
+  if (Number(request.headers.get("Content-Length") || 0) > MAX_PART) return h.json(c, 413, { error: "too_large" });
+  const body = await request.arrayBuffer();
+  if (!body.byteLength || body.byteLength > MAX_PART) return h.json(c, body.byteLength ? 413 : 400, { error: body.byteLength ? "too_large" : "empty_part" });
+  try {
+    const r = await env.BUCKET.resumeMultipartUpload(q.get("key"), uploadId).uploadPart(n, body);
+    return h.json(c, 200, { partNumber: r.partNumber, etag: r.etag });
+  } catch (e) {
+    return r2Error(c, h, e);
+  }
+}
+async function complete(request, env, c, h) {
+  const b = await request.json().catch(() => ({}));
+  const { err } = await ownKey(env, c, h, b.key, b.idToken);
+  if (err) return err;
+  const parts = Array.isArray(b.parts) ? b.parts : [];
+  const okParts = parts.length >= 1 && parts.length <= 1e4 && parts.every((p) => p && Number.isInteger(p.partNumber) && p.partNumber >= 1 && p.partNumber <= 1e4 && typeof p.etag === "string" && p.etag.length <= 200);
+  if (!validUploadId(b.uploadId) || !okParts) return h.json(c, 400, { error: "bad_request" });
+  try {
+    const obj = await env.BUCKET.resumeMultipartUpload(b.key, b.uploadId).complete(parts.map((p) => ({ partNumber: p.partNumber, etag: p.etag })).sort((x, y) => x.partNumber - y.partNumber));
+    return h.json(c, 200, { ok: true, key: b.key, size: obj?.size ?? null });
+  } catch (e) {
+    return r2Error(c, h, e);
+  }
+}
+async function abort(request, env, c, h) {
+  const b = await request.json().catch(() => ({}));
+  const { err } = await ownKey(env, c, h, b.key, b.idToken);
+  if (err) return err;
+  if (!validUploadId(b.uploadId)) return h.json(c, 400, { error: "bad_request" });
+  try {
+    await env.BUCKET.resumeMultipartUpload(b.key, b.uploadId).abort();
+  } catch (e) {
+    console.warn("[legends/media] abort", e.message);
+  }
+  return h.json(c, 200, { ok: true });
+}
+async function readVideo(env, c, h, id, idToken) {
+  try {
+    return await h.getAsUser(env, c, `videos/${id}`, idToken);
+  } catch (e) {
+    if (e.status === 403) return "denied";
+    throw e;
+  }
+}
+async function link(request, env, c, h) {
+  const b = await request.json().catch(() => ({}));
+  if (!await h.verify(env, c, b.idToken)) return h.json(c, 401, { error: "unauthorized" });
+  if (!ID_RE.test(b.id || "")) return h.json(c, 400, { error: "bad_request" });
+  const v = await readVideo(env, c, h, b.id, b.idToken);
+  if (v === "denied") return h.json(c, 403, { error: "private", message: "This video is private." });
+  const p = v && typeof v.r2Key === "string" ? parseMediaKey(v.r2Key) : null;
+  if (!p || p.id !== b.id || p.uid !== v.creatorId) return h.json(c, 404, { error: "not_found" });
+  const exp = Math.floor(Date.now() / 1e3) + LINK_TTL;
+  const sig = await signLink(env, h, v.r2Key, exp);
+  if (!sig) return h.json(c, 503, { error: "signing_unavailable", message: "Private videos need MEDIA_URL_SECRET or WAVE_SA_PRIVATE_KEY on the Worker." });
+  return h.json(c, 200, { url: `${new URL(request.url).origin}/${v.r2Key}?exp=${exp}&sig=${sig}`, exp });
+}
+async function remove(request, env, c, h) {
+  const b = await request.json().catch(() => ({}));
+  const claims = await h.verify(env, c, b.idToken);
+  if (!claims) return h.json(c, 401, { error: "unauthorized" });
+  if (!ID_RE.test(b.id || "")) return h.json(c, 400, { error: "bad_request" });
+  const v = await readVideo(env, c, h, b.id, b.idToken);
+  if (v === "denied") return h.json(c, 403, { error: "forbidden" });
+  if (!v) return h.json(c, 404, { error: "not_found" });
+  const uid = claims.sub;
+  const mayDelete = v.creatorId === uid || v.kind === "clip" && v.clip?.hostId === uid;
+  if (!mayDelete) return h.json(c, 403, { error: "forbidden", message: "Only the creator (or, for a clip, the host of the live) can delete this." });
+  const p = typeof v.r2Key === "string" ? parseMediaKey(v.r2Key) : null;
+  if (p && p.uid === v.creatorId && p.id === b.id) {
+    if (v.replay?.upload?.id) {
+      try {
+        await env.BUCKET.resumeMultipartUpload(v.r2Key, v.replay.upload.id).abort();
+      } catch {
+      }
+    }
+    await env.BUCKET.delete(v.r2Key);
+    publicCache.delete(v.r2Key);
+  }
+  try {
+    await h.fs(env, c, "DELETE", `${h.dbRoot(env, c)}/videos/${b.id}`, null, b.idToken);
+  } catch (e) {
+    return h.json(c, e.status === 403 ? 403 : 502, { error: "delete_failed", message: "The video file was removed but its post could not be deleted." });
+  }
+  return h.json(c, 200, { ok: true });
+}
+var ROUTES = { start, part, complete, abort, url: link, delete: remove };
+async function handleMedia(request, env, c, h) {
+  const m = /^\/legends\/media\/([a-z]+)$/.exec(new URL(request.url).pathname);
+  if (!m) return null;
+  const route = ROUTES[m[1]];
+  if (!route) return h.json(c, 404, { error: "not_found" });
+  if (!env.BUCKET) return h.json(c, 503, { error: "not_configured", message: "R2 bucket binding BUCKET is missing on the Worker." });
+  return route(request, env, c, h);
 }
 
 // legends/worker/live-mod-api.js
@@ -3420,7 +3517,7 @@ var opApprove = (c) => onPerson(c, { perm: "approve", more: (host, t) => [...ask
   if (isBlocked(ctx.room, t)) throw fail(409, "target_blocked");
   const seats = Object.entries(ctx.room.seats || {}).filter(([, s]) => Number.isInteger(s?.slot));
   if (seats.some(([u]) => u === t)) throw fail(409, "on_stage");
-  const guests = (cloudAllowed(ctx.D(VIDEO_CFG), ctx.host) ? stageMax(ctx.room) : STAGE) - 1;
+  const guests = (cloudAllowed(ctx.D(VIDEO_CFG), ctx.host, ctx.room.startedAt) ? stageMax(ctx.room) : STAGE) - 1;
   if (seats.length >= guests) throw fail(409, "stage_full");
   const slot = Array.from({ length: guests }, (_, i) => i + 1).find((i) => !seats.some(([, s]) => s.slot === i));
   return { writes: [
@@ -4897,6 +4994,7 @@ var MEDIA_HELPERS = { json, verify, getAsUser, fs, dbRoot, apiBase, decFields, i
 var ADMIN_HELPERS = { json, verify, getAsUser, fs, dbRoot, apiBase, enc, encFields, decFields, isEmu, serviceToken, serviceTokenFor, pushNotices, pushBroadcast };
 var MEMBER_PATHS = /* @__PURE__ */ new Set(["/legends/ping", "/legends/account/status", "/legends/appeal", "/legends/announcement/seen", "/legends/earnings"]);
 var checkMediaAccess2 = (request, env, key, c) => checkMediaAccess(request, env, key, c, MEDIA_HELPERS);
+var legendsTimer = (env, c) => countUsage(env, c, ADMIN_HELPERS);
 async function handleLegends(request, env, c) {
   const path = new URL(request.url).pathname;
   if (!path.startsWith("/legends/")) return null;
@@ -6357,6 +6455,14 @@ function legendsCtx(cors, sec, ctx) {
   return { cors, sec, projectId: WAVE_PROJECT_ID, verifyIdToken: verifyFirebaseIdToken, signLiveKitJwt, defer };
 }
 var wave_worker_default = {
+  /** The timer in wrangler.jsonc ("triggers"). */
+  async scheduled(event, env, ctx) {
+    try {
+      await legendsTimer(env, legendsCtx({}, {}, ctx));
+    } catch (e) {
+      console.error("[timer]", e.message, e.detail || "");
+    }
+  },
   async fetch(request, env, ctx) {
     const origin = request.headers.get("Origin") || "";
     const cors = corsHeaders(origin);

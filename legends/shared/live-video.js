@@ -25,10 +25,37 @@ export function guestsShown(theirs, mine) {
     .sort(([a, x], [b, y]) => x.slot - y.slot || (a < b ? -1 : 1)).slice(0, Math.max(0, max)).map(([uid, seat]) => ({ uid, name: seat.name, avatar: seat.avatar, slot: seat.slot, seat }));
 }
 
-/** siteSettings/liveVideo → may this host's lives go through Cloudflare? Anything unknown is "no". */
-export function cloudAllowed(cfg, hostUid) {
-  if (cfg?.mode === 'on') return true;
-  return cfg?.mode === 'test' && Array.isArray(cfg.hosts) && cfg.hosts.includes(hostUid);
+/** The month data is counted in, 'YYYY-MM' (UTC). */
+export const monthOf = t => new Date(t).toISOString().slice(0, 7);
+/** A time as Firestore gives it, in the app or in the Worker → milliseconds (0: none). */
+const toMs = v => (typeof v === 'number' ? v : typeof v?.toMillis === 'function' ? v.toMillis() : Date.parse(v) || 0);
+/**
+ * siteSettings/liveVideo → may this host's lives go through Cloudflare? Anything unknown is "no".
+ * capped { month, at }: this month's data limit was reached then (worker/cloud-usage.js). Lives that were running
+ * already (room.startedAt) carry on; new ones are phone to phone until the month ends or the limit is raised.
+ */
+export function cloudAllowed(cfg, hostUid, startedAt = null) {
+  if (cfg?.mode !== 'on' && !(cfg?.mode === 'test' && Array.isArray(cfg.hosts) && cfg.hosts.includes(hostUid))) return false;
+  if (cfg.capped?.month !== monthOf(Date.now())) return true;
+  const began = toMs(startedAt);
+  return began > 0 && began < cfg.capped.at;
+}
+
+/* ── How much a live sends ── */
+/** The most one copy of a camera takes (bits a second), by how many cameras the live has; LITE: for a phone that asked for lighter video. */
+export const boxBitrate = pubs => (pubs > STAGE ? 180_000 : pubs >= 3 ? 250_000 : 600_000);
+export const LITE_BITRATE = 150_000, SOUND_BITRATE = 40_000;
+/** What Cloudflare sends out for one live, in bits a second, at most: from everybody's presence in its video room. */
+export function cloudBitrate(peers, onStage) {
+  const all = [...peers], sends = all.filter(([u, p]) => onStage(u) && p?.publish === true && sendsCloud(p));
+  const pub = u => onStage(u) && peers.get(u)?.publish === true, box = boxBitrate(all.filter(([u]) => pub(u)).length);
+  let bits = 0;
+  for (const [from, src] of sends) for (const [to, p] of all) {
+    if (to === from || !viaCloud(src, p, pub(to)) || (!pub(to) && queuePlace(peers, to, from, pub) >= CLOUD_MAX_VIEWERS)) continue;
+    if (src.cf.v && src.cam !== false) bits += p.lq ? Math.min(LITE_BITRATE, box) : box;
+    if (src.cf.a && src.mic !== false) bits += SOUND_BITRATE;
+  }
+  return bits * 1.1; // … and what wraps it on the way
 }
 
 /** A phone's presence in the live's room (services/media.js): cf = it sends through Cloudflare, w = it can watch that way. */
