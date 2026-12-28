@@ -21,6 +21,8 @@ const { kit, H, wait, until, OUT } = require('./live-mods-kit.cjs');
   const told = (x, re) => until(() => x.page.evaluate(s => new RegExp(s).test(document.querySelector('.toasts')?.textContent || ''), re.source), 10000);
 
   await K.startLive(ana, 'Auto'); await K.join(ana, vic, sam);
+  const usual = await vic.page.evaluate(async () => { const u = performance.getEntriesByType('resource').map(r => r.name).find(n => /ui\/auto-flame\.js/.test(n)); return (await import(u)).AUTO; });
+  ok(usual.perSecond * usual.every / 1000 === 20 && usual.every === 4000, `20 flames every 4 seconds (${JSON.stringify(usual)})`);
   for (const x of [vic, sam]) await speed(x, { every: 2000 });
 
   section('1. off until the host allows it');
@@ -32,10 +34,10 @@ const { kit, H, wait, until, OUT } = require('./live-mods-kit.cjs');
 
   section('2. a viewer switches it on and off');
   const base = await flames();
-  await open(vic); ok(/2 flames a second/.test(await note(vic)) && !(await sw(vic).isChecked()), 'the switch is there, off');
+  await open(vic); ok(/5 flames a second/.test(await note(vic)) && !(await sw(vic).isChecked()), 'the switch is there, off');
   await flip(vic); ok(await until(() => isOn(vic), 8000), 'on: a dot shows next to the flames'); await vic.page.screenshot({ path: `${OUT}/auto-viewer.png` });
-  ok(await until(async () => (await flames()) >= base + 8, 12000), 'flames come in by themselves');
-  ok((await flames()) % 4 === base % 4, `four every two seconds, all counted (${base} → ${await flames()})`);
+  ok(await until(async () => (await flames()) >= base + 20, 12000), 'flames come in by themselves');
+  const n = await flames(); ok(n % 10 === base % 10, `ten every two seconds here, all counted (${base} → ${n})`);
   ok(!(await isOn(sam)), 'nobody else\'s phone does it');
   ok(await until(async () => /1 of 5/.test(await ana.page.locator('[data-auto-using]').textContent()), 5000), 'the host sees one person using it');
   await flip(vic); ok(await until(async () => !(await isOn(vic)), 5000), 'off again');

@@ -44,7 +44,7 @@ export function normalizeRoom(id, d = {}) {
     endedLog: typeof d.endedLog === 'string' ? d.endedLog : null,
     viewers: Math.max(0, d.viewers || d.viewerCount || 0),
     flames: Math.max(0, d.flames || d.likes || 0),
-    autoFlame: Number.isInteger(d.autoFlame) ? Math.max(0, Math.min(20, d.autoFlame)) : 0, // how many viewers may use Auto Flame
+    autoFlame: Number.isInteger(d.autoFlame) ? Math.max(0, Math.min(10, d.autoFlame)) : 0, // how many viewers may use Auto Flame
     giftCount: Math.max(0, d.giftCount || 0), // gifts received this live (written by the Worker)
     seats: seatsOf(d.seats),
     stageMax: stageMax(d), // boxes on this stage (shared/live-video.js)

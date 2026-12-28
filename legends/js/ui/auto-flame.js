@@ -14,8 +14,8 @@ import { toggle } from './components.js';
 import { toast, errMsg } from './toast.js';
 import * as L from '../services/live.js';
 
-export const AUTO = { perSecond: 2, every: 10000, last: 10 * 60000 };
-export const LIMITS = [0, 5, 10, 20];
+export const AUTO = { perSecond: 5, every: 4000, last: 10 * 60000 };
+export const LIMITS = [0, 5, 10];
 /** May it run in this live now? */
 const fits = r => !!r && !r.link && !r.battleId;
 const using = list => list.filter(p => typeof p.af === 'number').sort((a, b) => a.af - b.af || (a.uid < b.uid ? -1 : 1));
