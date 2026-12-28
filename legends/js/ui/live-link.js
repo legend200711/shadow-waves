@@ -21,7 +21,7 @@ import * as L from '../services/live.js';
 import { LiveStage, LiveUnavailableError } from '../services/media.js';
 import { guestsShown } from '../../shared/live-video.js';
 
-const LINK_WAIT_MS = 30000;
+const LINK_WAIT_MS = 30000, ASK_AGAIN_MS = 8000;
 
 /** Whose video a phone takes from the other live: its host and the guests shown here (guests()), as their host allows. room(): the other live. */
 export const partnerPolicy = (uid, guests, room) => {
@@ -56,7 +56,13 @@ export function mountLink({ hostUid, partner, isHost, getRoom, onChange, onEnded
     if (!live && r !== undefined) end('offline');
     sync();
   };
-  const unsub = L.watchRoom(partner.uid, check);
+  let unsub = L.watchRoom(partner.uid, check);
+  // Both hosts write their link at the same moment, and a phone that starts listening just then can miss the other's:
+  // while they aren't seen to link back, listen afresh (that reads the room again) instead of waiting for the timeout.
+  const askAgain = setInterval(() => {
+    if (mutual || ended) return clearInterval(askAgain);
+    if (navigator.onLine !== false) { unsub(); unsub = L.watchRoom(partner.uid, check); }
+  }, ASK_AGAIN_MS);
   const recheck = setInterval(() => { if (last !== undefined) check(last); }, 5000);
   const wait = setTimeout(() => { if (!mutual) end('timeout'); }, LINK_WAIT_MS);
 
@@ -89,7 +95,7 @@ export function mountLink({ hostUid, partner, isHost, getRoom, onChange, onEnded
     onGone(fn) { goneFns.add(fn); return () => goneFns.delete(fn); },
     destroy() {
       if (destroyed) return;
-      destroyed = true; mutual = false; unsub(); clearTimeout(wait); clearInterval(recheck);
+      destroyed = true; mutual = false; unsub(); clearTimeout(wait); clearInterval(recheck); clearInterval(askAgain);
       stage?.disconnect(); stage = null; parts = [];
       // Told once, from a copy: a listener may look for another connection (never this one again).
       const gone = [...goneFns]; goneFns.clear(); partsFns.clear();

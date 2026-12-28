@@ -24,6 +24,7 @@
  * sent at high priority. A viewer in Data saver asks publishers for lighter video (presence
  * `lq`); a publisher in Data saver sends lighter video to everyone.
  * A phone that can't keep up (hot, old, or with many boxes) is treated like one in Data saver: watchStrain().
+ * A phone on stage also measures its own internet and sends less while it is weak (watchNet, net-quality.js).
  * Recovery: when this phone's Realtime Database connection drops, its presence is removed on the
  * server, so the other phones drop their connections to it. Once it reconnects it joins again
  * with a new session and everyone reconnects; a seat on stage is never given up for it.
@@ -49,6 +50,7 @@ import { CLOUD_MAX_VIEWERS, STAGE, LITE_BITRATE, boxBitrate, cloudAllowed, sends
 import { rtc, sendToCloud, watchFromCloud, watchingPc } from './live-cloud.js';
 import { h264IsEasier, picturesMade } from './video-type.js';
 import { soundMode, micFor, soundBitrate } from './sound.js';
+import { NET_EVERY, NET_LIMITS, netMeter, readNet } from './net-quality.js';
 
 export class LiveUnavailableError extends Error {}
 
@@ -59,6 +61,7 @@ const SAVER_FPS = 15, FULL_FPS = 30, BOXES_FPS = 20; // four or more cameras: ev
 const PICTURES_EVERY = 4000, PICTURES_NONE = 2; // H.264 that makes no picture this often in a row: back to the usual type
 const STRAIN_EVERY = 10000, STRAIN_TIMES = 3; // a phone that can't keep up this often in a row gets less to do (watchStrain)
 const ICE_RESTART_AFTER = 5000;      // 'disconnected' this long → restart ICE (don't wait for 'failed')
+const NET_MOVED = [1500, 3500];      // Wi-Fi ↔ mobile data: what broke is made again this soon
 const CLOUD_TRIES = 3;               // then this phone goes on phone to phone
 const CLOUD_LATER = [5000, 10000, 20000, 40000, 60000]; // … and tries again after this long
 const CLOUD_STEADY = 60000;          // up this long: the next loss starts from the first of those again
@@ -213,7 +216,7 @@ export class LiveStage {
     const onOnline = () => { this.restartStuck(true); this.restartCloud(); };
     window.addEventListener('online', onOnline);
     this._unsubs.push(() => window.removeEventListener('online', onOnline));
-    this.watchStrain();
+    this.watchStrain(); this.watchNet();
     let lowQ = this.light(), saver = this.easy();
     this._unsubs.push(adaptive.subscribe(() => {
       const nextLowQ = this.light(), nextSaver = this.easy();
@@ -412,7 +415,9 @@ export class LiveStage {
   easy() { return isSaver() || isLight() || !!this.strained; }
   /** A viewer's: lighter video, please. */
   light() { return perfPolicy().liveLowQuality || isLight() || !!this.strained; }
-  fps(pubs) { return this.easy() ? SAVER_FPS : pubs >= 4 ? BOXES_FPS : FULL_FPS; }
+  fps(pubs) { return Math.min(this.easy() ? SAVER_FPS : pubs >= 4 ? BOXES_FPS : FULL_FPS, NET_LIMITS[this.net]?.fps ?? Infinity); }
+  /** The most my video may take: the live's, this phone's and my internet's limit. */
+  most(pubs) { return Math.min(boxBitrate(pubs), this.easy() ? VIDEO_SAVER_BITRATE : Infinity, NET_LIMITS[this.net]?.video ?? Infinity); }
   /**
    * A hot or busy phone falls behind: the browser says its processor holds the sending back, or a good part of
    * the pictures that arrive are dropped before they are shown. Three times in a row, half a minute: this phone sends
@@ -445,6 +450,37 @@ export class LiveStage {
     }, STRAIN_EVERY);
     this._unsubs.push(() => clearInterval(t));
   }
+  /** My internet, measured while I'm on stage: lighter video while it is weak, back to the usual when it is good again. */
+  watchNet() {
+    this.net = 'good';
+    if (this.publishing) {
+      const meter = netMeter(); let before = new Map(), busy = false;
+      const t = setInterval(async () => {
+        if (!this.active || busy) return;
+        if (document.hidden) { before = new Map(); return; }
+        busy = true;
+        const seen = await readNet(this.sending ? [this.sending.pc] : [...this.conns.values()].map(c => c.pc), before).finally(() => { busy = false; });
+        if (!seen || !this.active) return;
+        const level = meter.look(seen);
+        if (level === this.net) return;
+        const was = this.net; this.net = level;
+        this.tuneSenders(); this.emit(); this.onState(level === 'bad' ? 'net-bad' : was === 'bad' ? 'net-better' : 'net');
+      }, NET_EVERY);
+      this._unsubs.push(() => clearInterval(t));
+    }
+    const link = navigator.connection; let type = link?.type;
+    if (!link?.addEventListener) return;
+    let timers = [];
+    const moved = () => {
+      if (link.type === type) return;
+      type = link.type; timers.forEach(clearTimeout);
+      timers = NET_MOVED.map(ms => setTimeout(() => { if (this.active && navigator.onLine !== false) { this.restartStuck(); this.restartCloud(); } }, ms));
+    };
+    link.addEventListener('change', moved);
+    this._unsubs.push(() => { link.removeEventListener('change', moved); timers.forEach(clearTimeout); });
+  }
+  /** Bits a second for my microphone, now. */
+  soundRate() { return Math.min(soundBitrate(this.sound), NET_LIMITS[this.net]?.[this.sound === 'music' ? 'music' : 'voice'] ?? Infinity); }
   /** What this phone is doing now, for services/phone-health.js. */
   load() {
     const sends = this.publishing && !!this.camState, direct = [...this.conns.values()].filter(c => !c.cloud && c.pc?.connectionState === 'connected').length;
@@ -459,9 +495,9 @@ export class LiveStage {
   /** How many cameras share the screen with mine when it is one of the small ones (a guest while two lives are linked); 0: count this live's own. */
   setBoxes(n) { if (n !== this.boxes) { this.boxes = n; if (this.active) this.tuneSenders(); } }
   sizes() {
-    const pubs = this.cameras(), small = pubs >= 3, saver = this.easy();
-    const maxFramerate = this.fps(pubs), top = Math.min(boxBitrate(pubs), saver ? VIDEO_SAVER_BITRATE : Infinity);
-    return [{ rid: 'a', scaleResolutionDownBy: small ? 2 : 1, maxBitrate: top, maxFramerate }, { rid: 'b', scaleResolutionDownBy: small ? 4 : 2, maxBitrate: LITE_BITRATE, maxFramerate: SAVER_FPS }];
+    const pubs = this.cameras(), small = pubs >= 3 || this.net === 'bad', lite = NET_LIMITS[this.net];
+    const maxFramerate = this.fps(pubs), top = this.most(pubs);
+    return [{ rid: 'a', scaleResolutionDownBy: small ? 2 : 1, maxBitrate: top, maxFramerate }, { rid: 'b', scaleResolutionDownBy: small ? 4 : 2, maxBitrate: Math.min(LITE_BITRATE, lite?.small ?? Infinity), maxFramerate: Math.min(SAVER_FPS, maxFramerate) }];
   }
   /** Sends my camera to Cloudflare. Not possible (switched off for this live, no way there): phone to phone. */
   async startSending() {
@@ -612,13 +648,12 @@ export class LiveStage {
    *  receiver's connection by itself. Audio goes first when bandwidth is short. */
   cameras() { return Math.max(this.boxes || 0, [...this.peers.keys()].filter(u => this.isPub(u)).length); }
   tuneSenders() {
-    const pubs = this.cameras();
-    const saver = this.easy();
+    const pubs = this.cameras(), sound = this.soundRate();
     for (const c of this.conns.values()) {
       const lq = !!this.peers.get(c.uid)?.lq;
-      const scale = pubs >= 3 || lq ? 2 : 1;
-      const maxBitrate = Math.min(boxBitrate(lq ? Math.max(3, pubs) : pubs), saver ? VIDEO_SAVER_BITRATE : Infinity);
-      const maxFramerate = lq ? SAVER_FPS : this.fps(pubs);
+      const scale = pubs >= 3 || lq || this.net === 'bad' ? 2 : 1;
+      const maxBitrate = this.most(lq ? Math.max(3, pubs) : pubs);
+      const maxFramerate = lq ? Math.min(SAVER_FPS, this.fps(pubs)) : this.fps(pubs);
       for (const sender of c.pc.getSenders()) {
         const kind = sender.track?.kind;
         if (!kind) continue;
@@ -626,8 +661,8 @@ export class LiveStage {
         const e = prm.encodings?.[0];
         if (!e) continue;
         if (kind === 'audio') {
-          if (e.priority === 'high' && e.maxBitrate === soundBitrate(this.sound)) continue;
-          e.priority = 'high'; e.networkPriority = 'high'; e.maxBitrate = soundBitrate(this.sound);
+          if (e.priority === 'high' && e.maxBitrate === sound) continue;
+          e.priority = 'high'; e.networkPriority = 'high'; e.maxBitrate = sound;
         } else {
           if (e.scaleResolutionDownBy === scale && e.maxBitrate === maxBitrate && e.maxFramerate === maxFramerate) continue;
           e.scaleResolutionDownBy = scale; e.maxBitrate = maxBitrate; e.maxFramerate = maxFramerate;
@@ -644,7 +679,7 @@ export class LiveStage {
       let changed = false;
       const set = (e, k, v) => { if (e[k] !== v) { e[k] = v; changed = true; } };
       list.forEach((e, i) => {
-        if (sender.track.kind === 'audio') { set(e, 'priority', 'high'); set(e, 'networkPriority', 'high'); set(e, 'maxBitrate', soundBitrate(this.sound)); return; }
+        if (sender.track.kind === 'audio') { set(e, 'priority', 'high'); set(e, 'networkPriority', 'high'); set(e, 'maxBitrate', this.soundRate()); return; }
         const want = sizes.find(s => s.rid === e.rid) || sizes[i];
         if (want) for (const k of ['scaleResolutionDownBy', 'maxBitrate', 'maxFramerate']) set(e, k, want[k]);
       });
@@ -732,7 +767,7 @@ export class LiveStage {
       identity: this.me, isLocal: true,
       video: this.publishing && this.camState && this.local.video ? wrap(this.local.video, this) : null, audio: null,
       camOn: this.publishing && !!this.camState, micOn: this.publishing && !!this.micState,
-      quality: 'good', speaking: false, publishing: this.publishing,
+      quality: this.net === 'good' || !this.net ? 'good' : 'poor', speaking: false, publishing: this.publishing,
     }];
     for (const [uid, c] of this.conns) {
       if (!this.isPub(uid)) continue; // media only from the host / seated co-hosts
