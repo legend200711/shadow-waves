@@ -783,11 +783,8 @@ export class LiveStage {
     const open = m => navigator.mediaDevices.getUserMedia({ audio: micFor(m) }).then(s => s.getAudioTracks()[0]);
     let next = null, failed = null;
     try {
-      try { next = await open(mode); }
-      catch { // some phones open a microphone one way at a time
-        prev.stop();
-        try { next = await open(mode); } catch (e) { failed = e; next = await open(this.sound); }
-      }
+      prev.stop(); // first: a microphone still open one way is given again as it is, whatever is asked for
+      try { next = await open(mode); } catch (e) { failed = e; next = await open(this.sound); }
       if (this.local.stream !== stream) { next.stop(); return; } // left meanwhile
       if (!failed) this.sound = mode;
       next.enabled = !!this.micState;

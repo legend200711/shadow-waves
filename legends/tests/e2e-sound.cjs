@@ -47,7 +47,7 @@ const WORKER = process.env.WORKER_URL || 'http://127.0.0.1:8787';
   await K.startLive(ana, 'Again'); await K.join(ana, vic, gia); ok(await hears(vic, ana.uid), 'heard through Cloudflare');
   const e = await mic(ana); ok(!e.noise && e.echo && e.rate.every(r => r === 96000), 'the choice is kept for the next live');
   await choose(ana, 'voice'); const f = await mic(ana);
-  ok(f.noise && f.all && f.sends === 1 && f.id !== e.id && await hears(vic, ana.uid), 'changed there too, and still heard');
+  ok(f.noise && f.all && f.sends === 1 && f.id !== e.id && await hears(vic, ana.uid), `changed there too, and still heard (${JSON.stringify(f)})`);
   await K.closeSheets(ana);
   await H.adminPatch(`liveRooms/${ana.uid}`, { seats: { [gia.uid]: { name: 'Gia Guest', avatar: '', slot: 1 } } });
   ok(await hears(ana, gia.uid), 'a co-host is heard'); await choose(gia, 'music');
