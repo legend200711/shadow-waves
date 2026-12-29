@@ -1,7 +1,7 @@
 /**
  * presence.js — who is online, the daily check-in, and platform announcements.
  *
- *   RTDB presence/{uid} = { online, lastSeen, app: 'legends' }  (the existing presence path and
+ *   RTDB presence/{uid} = { online, lastSeen while online, app: 'legends' }  (the existing presence path and
  *   rules: each Legend writes only their own node; it turns offline on disconnect)
  *   POST /legends/ping once per app start (and every 30 minutes): the Worker counts the Legend as
  *   active today, and answers with their admin role (or null) and the active announcements.
@@ -11,27 +11,42 @@ import { dbRef, dbSet, onValue, onDisconnect, dbTimestamp } from '../core/fb.js'
 import { WORKER_URL } from '../core/config.js';
 import { store } from '../core/store.js';
 
-let current = null; // { uid, unsub, ref }
+let current = null; // { uid, stop, ref }
 export function startPresence(uid) {
   if (current?.uid === uid) return;
   stopPresence();
   if (!uid) return;
   const ref = dbRef(rtdb, `presence/${uid}`);
-  const unsub = onValue(dbRef(rtdb, '.info/connected'), s => {
-    if (s.val() !== true) return;
-    onDisconnect(ref).set({ online: false, lastSeen: dbTimestamp(), app: 'legends' })
-      .then(() => dbSet(ref, { online: true, lastSeen: dbTimestamp(), app: 'legends' }))
-      .catch(e => console.warn('[presence]', e.code || e.message));
-  });
-  current = { uid, unsub, ref };
+  let connected = false, armed = false, said = null, there = null;
+  // Settings → "Show when I'm online" (users/{uid}.hideOnline). Nothing is said before the choice is known.
+  const wanted = () => { const p = store.get().profile; return p?.uid === uid ? p.hideOnline !== true : null; };
+  const failed = e => console.warn('[presence]', e.code || e.message);
+  const say = () => {
+    const on = wanted();
+    if (!connected || !armed || on == null || on === said) return;
+    said = on;
+    // Hidden: not when I was here last either.
+    dbSet(ref, on ? { online: true, lastSeen: dbTimestamp(), app: 'legends' } : { online: false, app: 'legends' }).catch(failed);
+  };
+  const offs = [
+    onValue(dbRef(rtdb, '.info/connected'), s => {
+      connected = s.val() === true; armed = false; said = null;
+      if (!connected) return;
+      onDisconnect(ref).set({ online: false, app: 'legends' }).then(() => { armed = true; say(); }).catch(failed);
+    }),
+    // Closed on another device of mine: this one is still here.
+    onValue(dbRef(rtdb, `presence/${uid}/online`), s => { const v = s.val(); if (there === true && v !== true && said === true) { said = null; say(); } there = v; }, failed),
+    store.subscribe(say),
+  ];
+  current = { uid, stop: () => offs.forEach(f => f()), ref };
 }
 /** Before signing out (the write needs the sign-in). */
 export async function stopPresence() {
   if (!current) return;
-  const { unsub, ref } = current;
+  const { stop, ref } = current;
   current = null;
-  unsub();
-  await dbSet(ref, { online: false, lastSeen: dbTimestamp(), app: 'legends' }).catch(() => {});
+  stop();
+  await dbSet(ref, { online: false, app: 'legends' }).catch(() => {});
 }
 
 let pingTimer = null, lastPing = 0;

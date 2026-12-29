@@ -57,7 +57,7 @@ export async function getUserByUsername(name) {
   return s.exists() ? getUser(s.data().uid) : null;
 }
 
-const EDITABLE = ['displayName', 'bio', 'avatar', 'cover', 'accent', 'isPrivate', 'location', 'website', 'dmPolicy'];
+const EDITABLE = ['displayName', 'bio', 'avatar', 'cover', 'accent', 'isPrivate', 'location', 'website', 'dmPolicy', 'hideOnline'];
 export async function updateMyProfile(uid, patch) {
   const clean = {};
   for (const k of EDITABLE) if (k in patch) clean[k] = patch[k];
