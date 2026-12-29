@@ -3,6 +3,7 @@ import { h, raw, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { navigate } from '../core/router.js';
 import { startRoom, goLiveRefusal } from '../services/live.js';
+import { openCamera as openMine, handOver } from '../services/camera.js';
 import { ping } from '../services/presence.js';
 import { liveAccess, liveAccessText, onLiveAccess } from '../services/live-access.js';
 import { LIVE_CATEGORIES } from '../core/config.js';
@@ -16,7 +17,7 @@ import { store } from '../core/store.js';
 import { openSplitSheet } from '../ui/earnings-ui.js';
 
 export async function render(root) {
-  let stream = null, cat = LIVE_CATEGORIES[0];
+  let mine = null, cat = LIVE_CATEGORIES[0];
   // camera: 'starting' (or the browser is still asking for it) | 'on' | 'off' (refused or missing).
   // go: null | 'waiting' (tapped, the live starts as soon as the camera is on) | 'starting' (the live is being opened).
   let camera = 'starting', go = null, left = false;
@@ -71,11 +72,11 @@ export async function render(root) {
 
   /** The browser's own answer (allowed, refused, no camera): the preview, or what to do without it. */
   async function openCamera() {
-    let s = null;
-    try { s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: true }); } catch { /* s stays null */ }
+    let s = null, c = null;
+    try { c = await openMine(); s = c.stream; } catch { /* s stays null */ }
     if (left) { s?.getTracks().forEach(t => t.stop()); return; } // the page was closed while the browser was asking
     camera = s ? 'on' : 'off';
-    if (s) { stream = s; video.srcObject = s; }
+    if (s) { mine = c; video.srcObject = s; }
     status.textContent = s ? '' : 'Camera/microphone unavailable — allow access in your browser to broadcast. You can still start the live and enable them later.';
     if (go !== 'waiting') return;
     // Without a camera nothing starts by itself: the button is back, for whoever wants to go live without one.
@@ -100,12 +101,14 @@ export async function render(root) {
     go = 'starting'; paintGo();
     closeAllSheets(); // the moderators' window, opened while waiting: the live takes over the screen
     try {
-      stream?.getTracks().forEach(t => t.stop()); stream = null;
       const id = await startRoom({ title: title.value, category: cat, recordReplay: record });
       ping({ live: true }).catch(() => {});
+      if (mine) { handOver(mine); mine = null; } // still on: the live goes on with it
       navigate(`/live/${id}`, { replace: true });
     } catch (e) { toast(errMsg(e), { type: 'error' }); go = null; paintGo(); }
   }
+  // What the live needs, fetched while the host is still choosing.
+  import('./live-room.js').then(() => import('../services/media.js')).then(m => m.warmUp()).catch(() => {});
   openCamera(); // not awaited: the page (and leaving it) works while the browser is asking
-  return () => { stopAccess.forEach(f => f()); left = true; go = null; stream?.getTracks().forEach(t => t.stop()); };
+  return () => { stopAccess.forEach(f => f()); left = true; go = null; mine?.stream.getTracks().forEach(t => t.stop()); mine = null; };
 }

@@ -667,6 +667,7 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 .round-btn .badge { top: -4px; right: -4px; }
 /* My microphone / camera while the host has it switched off: locked. */
 .room-bar [data-mic]:disabled, .room-bar [data-cam]:disabled { opacity: .5; cursor: default; }
+.stage-early { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
 .room { touch-action: manipulation; } /* fast taps are likes, not a zoom */
 .room > .stage { user-select: none; -webkit-user-select: none; }
 .key-only:not(:focus-visible) { position: absolute; width: 1px; height: 1px; min-width: 0; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }

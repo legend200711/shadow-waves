@@ -180,8 +180,9 @@ export async function startRoom({ title, category, recordReplay = false }) {
     seats: {}, mutedUids: [], mutes: {}, removed: {}, pinned: null, mods, battleId: null, battleKind: null, link: null, layout: 'auto', spotlight: null, recordReplay: !!recordReplay, recording: null, awayAt: 0,
     startedAt: serverTimestamp(), createdAt: serverTimestamp(),
   });
-  await updateDoc(doc(db, COL.users, user.uid), { isLive: true }).catch(() => {});
-  await systemLine(user.uid, `${profile.displayName} started the live`);
+  // Not waited for: the live is on. (A phone's writes are sent in order, so one that ends it comes after these.)
+  updateDoc(doc(db, COL.users, user.uid), { isLive: true }).catch(() => {});
+  systemLine(user.uid, `${profile.displayName} started the live`);
   return user.uid;
 }
 /**
