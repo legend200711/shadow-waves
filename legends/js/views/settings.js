@@ -66,6 +66,10 @@ export async function render(root, { query }) {
         try { await updateMyProfile(user.uid, { isPrivate: v }); toast(v ? 'Your Legend File is now private. New posts default to Legends only.' : 'Your Legend File is now public.'); }
         catch (x) { toast(errMsg(x), { type: 'error' }); }
       }, 'Private account')),
+      h('div', { 'data-show-online': '1' }, row('dot', 'Show when I\'m online', 'Only to Legends you follow who follow you back', toggle(!p.hideOnline, async v => {
+        try { await updateMyProfile(user.uid, { hideOnline: !v }); toast(v ? 'Your friends can see when you\'re online.' : 'Nobody can see when you\'re online.'); }
+        catch (x) { toast(errMsg(x), { type: 'error' }); }
+      }, 'Show when I\'m online'))),
       row('message', 'Who can message you', null, dmSel),
       row('block', 'Blocked Legends', 'Manage who you\'ve blocked', null, blockedSheet)),
     h('div.label', 'Creator'),
