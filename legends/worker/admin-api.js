@@ -1183,8 +1183,10 @@ async function opBattlesReset({ A, db, body, f }) {
 
 /* ═══════════════ Moderation: reports, content, cases, appeals ═══════════════ */
 const OPEN = ['open', 'pending', 'reviewing'];
+/** An app problem: what the person's phone said about itself (written by the app, so only short text is passed on). */
+const aboutOf = a => (a && typeof a === 'object' ? Object.fromEntries(['phone', 'version', 'app', 'where', 'net'].map(k => [k, str(a[k], 120)])) : null);
 function reportRow(r) {
-  return { id: r._id, type: r.type || 'unknown', targetId: r.targetId || null, targetUid: r.targetUid || null, reason: r.reason || '', details: r.details || '', reporterUid: r.reporterUid || null, status: OPEN.includes(r.status) ? 'open' : r.status || 'open', rawStatus: r.status || null, createdAt: r.createdAt || null, outcome: r.outcome || null, resolvedByName: r.resolvedByName || null, resolvedAt: r.resolvedAt || null, note: r.note || '', app: r.app || 'wave' };
+  return { ...(r.type === 'problem' ? { about: aboutOf(r.about) } : {}), id: r._id, type: r.type || 'unknown', targetId: r.targetId || null, targetUid: r.targetUid || null, reason: r.reason || '', details: r.details || '', reporterUid: r.reporterUid || null, status: OPEN.includes(r.status) ? 'open' : r.status || 'open', rawStatus: r.status || null, createdAt: r.createdAt || null, outcome: r.outcome || null, resolvedByName: r.resolvedByName || null, resolvedAt: r.resolvedAt || null, note: r.note || '', app: r.app || 'wave' };
 }
 async function opReportsList({ db, body, f }) {
   const status = ['open', 'resolved', 'dismissed', 'all'].includes(body.status) ? body.status : 'open';
@@ -1250,7 +1252,9 @@ async function opReportResolve({ A, db, body }) {
     const writes = [rateWrite(db, A, D, 'write'),
       db.set(`reports/${id}`, { status: outcome, outcome: str(body.action, 40) || outcome, note, resolvedBy: A.uid, resolvedByName: A.name }, { merge: true, serverTime: ['resolvedAt'] }),
       audit(db, A, `report_${outcome}`, { targetType: 'report', targetId: id, targetUid: r.targetUid || null, reason: note || null, before: { status: r.status }, details: { type: r.type } })];
-    if (body.notifyReporter && r.reporterUid && UID.test(r.reporterUid)) writes.push(notice(db, r.reporterUid, { title: 'Update on your report', body: outcome === 'resolved' ? 'Thanks for reporting. We reviewed it and took action.' : 'Thanks for reporting. We reviewed it and found it doesn\'t break the community rules.', kind: 'admin_info' }));
+    if (body.notifyReporter && r.reporterUid && UID.test(r.reporterUid)) writes.push(notice(db, r.reporterUid, r.type === 'problem'
+      ? { title: 'The problem you reported', body: outcome === 'resolved' ? 'Thanks for telling us. It\'s fixed: close LEGENDS fully and open it again.' : 'Thanks for telling us. We looked into it.', kind: 'admin_info' }
+      : { title: 'Update on your report', body: outcome === 'resolved' ? 'Thanks for reporting. We reviewed it and took action.' : 'Thanks for reporting. We reviewed it and found it doesn\'t break the community rules.', kind: 'admin_info' }));
     return { writes, result: { ok: true, status: outcome } };
   });
 }

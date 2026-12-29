@@ -1,6 +1,6 @@
 // GENERATED single-file build of wave-worker.js + legends/shared/gift-catalog.js + legends/shared/live-video.js + legends/shared/accounts.js + legends/shared/revenue.js + legends/worker/revenue-api.js + legends/shared/live-mod.js + legends/worker/rtc-api.js + legends/shared/live-access.js + legends/worker/live-access.js + legends/shared/admin-roles.js + legends/worker/admin-api.js + legends/worker/cloud-usage.js + legends/worker/media-api.js + legends/worker/live-mod-api.js + legends/shared/push-kinds.js + legends/shared/daily-flame.js + legends/worker/web-push.js + legends/worker/push-api.js + legends/worker/legends-api.js.
 // For pasting into the Cloudflare dashboard editor. Do not edit by hand: rebuild with `npm run build:worker`.
-// esbuild 0.28.2 · sources sha256 7ca9cd3f2298465c5a70ce7d6d881efd46f0c5475e0493423753d5e6cf297b20
+// esbuild 0.28.2 · sources sha256 ca96c198420da96c79519b016c5e643b7877559624af2736b6e96717d330769b
 
 // legends/shared/gift-catalog.js
 var GIFTS = [
@@ -2212,8 +2212,9 @@ async function opBattlesReset({ A, db, body, f }) {
   return { ok: true, battles: gone.length, records: records.length, done: !(gone.length && battles.length === RESET_STEP) && records.length < RESET_STEP };
 }
 var OPEN = ["open", "pending", "reviewing"];
+var aboutOf = (a) => a && typeof a === "object" ? Object.fromEntries(["phone", "version", "app", "where", "net"].map((k) => [k, str(a[k], 120)])) : null;
 function reportRow(r) {
-  return { id: r._id, type: r.type || "unknown", targetId: r.targetId || null, targetUid: r.targetUid || null, reason: r.reason || "", details: r.details || "", reporterUid: r.reporterUid || null, status: OPEN.includes(r.status) ? "open" : r.status || "open", rawStatus: r.status || null, createdAt: r.createdAt || null, outcome: r.outcome || null, resolvedByName: r.resolvedByName || null, resolvedAt: r.resolvedAt || null, note: r.note || "", app: r.app || "wave" };
+  return { ...r.type === "problem" ? { about: aboutOf(r.about) } : {}, id: r._id, type: r.type || "unknown", targetId: r.targetId || null, targetUid: r.targetUid || null, reason: r.reason || "", details: r.details || "", reporterUid: r.reporterUid || null, status: OPEN.includes(r.status) ? "open" : r.status || "open", rawStatus: r.status || null, createdAt: r.createdAt || null, outcome: r.outcome || null, resolvedByName: r.resolvedByName || null, resolvedAt: r.resolvedAt || null, note: r.note || "", app: r.app || "wave" };
 }
 async function opReportsList({ db, body, f }) {
   const status = ["open", "resolved", "dismissed", "all"].includes(body.status) ? body.status : "open";
@@ -2282,7 +2283,7 @@ async function opReportResolve({ A, db, body }) {
       db.set(`reports/${id}`, { status: outcome, outcome: str(body.action, 40) || outcome, note, resolvedBy: A.uid, resolvedByName: A.name }, { merge: true, serverTime: ["resolvedAt"] }),
       audit(db, A, `report_${outcome}`, { targetType: "report", targetId: id, targetUid: r.targetUid || null, reason: note || null, before: { status: r.status }, details: { type: r.type } })
     ];
-    if (body.notifyReporter && r.reporterUid && UID2.test(r.reporterUid)) writes.push(notice(db, r.reporterUid, { title: "Update on your report", body: outcome === "resolved" ? "Thanks for reporting. We reviewed it and took action." : "Thanks for reporting. We reviewed it and found it doesn't break the community rules.", kind: "admin_info" }));
+    if (body.notifyReporter && r.reporterUid && UID2.test(r.reporterUid)) writes.push(notice(db, r.reporterUid, r.type === "problem" ? { title: "The problem you reported", body: outcome === "resolved" ? "Thanks for telling us. It's fixed: close LEGENDS fully and open it again." : "Thanks for telling us. We looked into it.", kind: "admin_info" } : { title: "Update on your report", body: outcome === "resolved" ? "Thanks for reporting. We reviewed it and took action." : "Thanks for reporting. We reviewed it and found it doesn't break the community rules.", kind: "admin_info" }));
     return { writes, result: { ok: true, status: outcome } };
   });
 }
