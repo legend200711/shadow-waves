@@ -10,6 +10,7 @@ import { pageHeader, toggle, userRow, loader, empty } from '../ui/components.js'
 import { openSheet, confirmSheet } from '../ui/sheet.js';
 import { toast, errMsg } from '../ui/toast.js';
 import { replaySettingsRows } from '../ui/replay-ui.js';
+import { problemSheet } from '../ui/problem-sheet.js';
 import { pushSettings } from '../ui/push-ui.js';
 import { restrictionOf } from '../../shared/admin-roles.js';
 import { adaptive, CHOICES, MODE_LABELS, QUALITY_LABELS } from '../core/adaptive.js';
@@ -92,6 +93,8 @@ export async function render(root, { query }) {
       row('shield', 'Admin Control Center', `${store.get().admin.label} access`, null, () => navigate('/admin'))) : null,
     restrictionOf(p).live ? h('div.label', 'Account status') : null,
     restrictionOf(p).live ? h('div.set-group', row('live', 'Live restriction', 'See why and appeal', null, () => navigate('/restricted?type=live'))) : null,
+    h('div.label', 'Help'),
+    h('div.set-group', h('div', { 'data-report-problem': '1' }, row('alert', 'Report a problem', 'Something not working? Tell us', null, () => problemSheet()))),
     h('div.label', 'About LEGENDS'),
     h('div.set-group', { 'data-legal': '1' },
       ...[['Privacy Policy', 'privacy.html'], ['Terms & community guidelines', 'terms.html'], ['Child safety', 'child-safety.html']]

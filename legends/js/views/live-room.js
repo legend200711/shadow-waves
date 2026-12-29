@@ -982,6 +982,7 @@ export async function render(root, { params }) {
       { label: 'Share live', icon: 'share', onClick: async () => { const url = `${location.origin}${location.pathname}#/live/${hostUid}`; try { navigator.share ? await navigator.share({ title: room.title, url }) : (await navigator.clipboard.writeText(url), toast('Link copied.')); } catch {} } },
       ...(recorder ? recorder.menuItems() : []),
       !isHost && { label: `View ${room.hostName}'s Legend File`, icon: 'legend', onClick: () => navigate(`/legend/${hostUid}`) },
+      { label: 'Report a problem', icon: 'alert', onClick: () => import('../ui/problem-sheet.js').then(m => m.problemSheet({ where: isHost ? 'Hosting a live' : stage?.publishing ? 'In a box' : 'Watching a live' })).catch(e => toast(errMsg(e), { type: 'error' })) },
       !isHost && { label: 'Report live', icon: 'flag', danger: true, onClick: () => reportSheet({ type: 'live', targetId: hostUid, targetUid: hostUid, title: 'Report live' }) },
     ]);
   }
