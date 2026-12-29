@@ -5,7 +5,7 @@
  *
  *   1. a tap before the camera is on counts: the button says it is waiting, a second tap changes
  *      nothing, and the live starts by itself, once, as soon as the camera is on, with the title and
- *      the choices as they are by then; the preview's camera is let go and the live has a picture
+ *      the choices as they are by then; the live goes on with the preview's camera
  *   2. the camera is refused: nothing starts by itself, the page says why and the button is back;
  *      whoever taps again goes live without a camera
  *   3. leaving the page while it waits: no live, and a camera that is allowed later is let go
@@ -61,6 +61,8 @@ const answer = yes => { const c = window.__camera; c.mode = yes ? 'give' : 'refu
   };
   const lines = async () => (await K.messages(ana)).filter(m => /started the live/.test(m.text || '')).length;
   const previewLetGo = () => ana.page.evaluate(() => { const g = window.__camera.given[0]; return !!g && g.getTracks().every(t => t.readyState === 'ended'); });
+  /** The camera was asked for once, and the live sends that very one. */
+  const keptOn = () => until(() => ana.page.evaluate(() => { const g = window.__camera.given, s = window.__legendsStages.filter(x => x.active).at(-1); return g.length === 1 && !!s && s.local.stream === g[0] && g[0].getTracks().length === 2 && g[0].getTracks().every(t => t.readyState === 'live' && t.enabled); }), 8000);
   const end = async () => {
     await ana.page.click('[data-end-live]'); await K.yes(ana);
     // The app tidies up and then opens the host's Legend File by itself.
@@ -91,7 +93,7 @@ const answer = yes => { const c = window.__camera; c.mode = yes ? 'give' : 'refu
   ok(r1.title === 'The title in the end' && r1.category === category && r1.recordReplay === false, `with the title and the choices as they were by then ("${r1.title}", ${r1.category}, replay: ${r1.recordReplay})`);
   await wait(1200);
   ok(await lines() === 1, `once (${await lines()} "started the live" in the chat)`);
-  ok(await previewLetGo(), 'the preview\'s camera was let go');
+  ok(await keptOn(), 'the live goes on with the preview\'s camera and microphone, opened once');
   ok(await until(async () => (await K.playing(ana)).includes(ana.uid), 15000), 'and the live has a picture');
   await end();
 
@@ -158,7 +160,7 @@ const answer = yes => { const c = window.__camera; c.mode = yes ? 'give' : 'refu
   ok(await says() === '' && (await button()).text === 'Go Live', 'the preview is on, the button is ready');
   await tap();
   ok((await button())?.text !== 'Waiting for your camera…' && await started(), 'one tap starts the live at once');
-  ok(await previewLetGo(), 'the preview\'s camera was let go');
+  ok(await keptOn(), 'the live goes on with the preview\'s camera and microphone, opened once');
   await end();
 
   section('7. the moderators\' window opened while waiting');
@@ -212,5 +214,36 @@ const answer = yes => { const c = window.__camera; c.mode = yes ? 'give' : 'refu
   }
   await ana.page.evaluate(answer, true); await wait(500);
   ok(!(await live()), 'none of these started a live after the page was left');
+
+  section('10. from the preview to the live');
+  await ana.page.setViewportSize({ width: 390, height: 780 });
+  /** From the tap on: the longest time without my own moving picture on the screen. */
+  const watchPicture = () => ana.page.evaluate(() => {
+    const w = window.__w = { dark: 0, since: null, live: null, from: performance.now() };
+    const look = () => {
+      const on = [...document.querySelectorAll('.live-setup video, .stage video')].some(v => v.readyState >= 2 && !v.paused && v.srcObject?.active && v.getBoundingClientRect().height > 100), now = performance.now();
+      if (on) w.since = null; else { w.since ??= now; w.dark = Math.max(w.dark, now - w.since); }
+      if (on && w.live == null && location.hash.startsWith('#/live/')) w.live = now - w.from;
+      if (now - w.from < 5000) requestAnimationFrame(look);
+    }; look();
+  });
+  for (const music of [false, true]) {
+    await ana.page.evaluate(m => localStorage.setItem('legends.sound', m ? 'music' : 'voice'), music);
+    await open('give'); await ready(); await wait(1200);
+    // Opening a camera again would take a real phone a while.
+    await ana.page.evaluate(() => { const c = window.__camera, real = c.real; c.real = async q => { await new Promise(r => setTimeout(r, 1500)); return real(q); }; });
+    await watchPicture(); await tap(); ok(await started() && await keptOn(), 'the live starts with the camera that is on'); await wait(5000);
+    const w = await ana.page.evaluate(() => window.__w);
+    ok(w.dark < 300 && w.live != null && w.live < 3000, `no black screen on the way (at most ${Math.round(w.dark)} ms; in the live after ${Math.round(w.live)} ms)`);
+    const mic = await ana.page.evaluate(() => { const s = window.__legendsStages.filter(x => x.active).at(-1), m = s.local.audio.getSettings(); return { mode: s.sound, echo: m.echoCancellation, noise: m.noiseSuppression }; });
+    ok(mic.echo && mic.noise === !music && mic.mode === (music ? 'music' : 'voice'), `the microphone is as chosen under Sound (${JSON.stringify(mic)})`);
+    ok(!await ana.page.$('[data-early-camera]'), 'and the live\'s own picture has taken over');
+    await end(); ok(await until(previewLetGo, 5000), 'the live over: camera and microphone are off');
+    await ana.page.evaluate(() => { delete window.__camera; }); await ana.page.reload(); await wait(1500);
+  }
+  await ana.page.evaluate(() => localStorage.removeItem('legends.sound'));
+  await open('give'); await ready(); await wait(800); await ana.page.evaluate(() => window.__camera.given[0].getVideoTracks()[0].stop());
+  await tap(); ok(await started() && await until(async () => (await K.playing(ana)).includes(ana.uid), 15000), 'a preview camera that has stopped: the live opens it again');
+  await end(); ok(await until(() => ana.page.evaluate(() => window.__camera.given.every(s => s.getTracks().every(t => t.readyState === 'ended'))), 5000), 'and nothing is left on');
   await K.finish('Go Live');
 })().catch(e => { console.error('CRASH', e); process.exit(1); });

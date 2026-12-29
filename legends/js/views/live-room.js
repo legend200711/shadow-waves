@@ -19,6 +19,7 @@ import { setGuestCamOff, chatMutedUntil } from '../services/live.js';
 import { reportHealth, watchHealth } from '../services/phone-health.js';
 import * as B from '../services/battles.js';
 import { STAGE, CLOUD_STAGE } from '../../shared/live-video.js';
+import { heldCamera, dropCamera } from '../services/camera.js';
 import { LiveStage, LiveUnavailableError, MAX_VIDEO_VIEWERS, warmUp } from '../services/media.js';
 import { avatar, followButton, empty, userRow } from '../ui/components.js';
 import { openSheet, actionSheet, confirmSheet, closeAllSheets } from '../ui/sheet.js';
@@ -67,6 +68,9 @@ export async function render(root, { params }) {
 
   /* ── DOM ── */
   const stageEl = h('div.stage.n1', { 'aria-label': 'Live stage' });
+  // Straight from the Go Live screen: my camera is on already, so I stay on the screen while the live opens.
+  const early = isHost && heldCamera();
+  if (early) { const v = h('video.stage-early', { autoplay: true, muted: true, playsInline: true, 'data-early-camera': '1' }); v.srcObject = early; stageEl.append(v); v.play?.().catch(() => {}); }
   const chatEl = h('div.room-chat', { 'aria-live': 'polite' });
   // The host taps it to see who is watching.
   const viewersChip = h(isHost ? 'button.pill.pill-dark.pill-tap' : 'span.pill.pill-dark', { 'data-viewers': '1', ...(isHost ? { type: 'button', title: 'Who is watching', onclick: () => viewersSheet() } : {}) }, raw(icon('eye', 12)), '0');
@@ -1563,7 +1567,7 @@ export async function render(root, { params }) {
 
   /* ── End / leave ── */
   function showEnded(r) {
-    if (ended) return; ended = true; wrap.dataset.myRole = ''; letSleep(); auto.destroy(); reader.destroy();
+    if (ended) return; ended = true; dropCamera(); wrap.dataset.myRole = ''; letSleep(); auto.destroy(); reader.destroy();
     mod.clear();
     recorder?.close({ sheet: true });
     stage?.disconnect(); battleCtl?.destroy();

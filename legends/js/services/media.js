@@ -49,13 +49,13 @@ import { adaptive, policy as perfPolicy, isSaver, isLight, phoneIsBusy } from '.
 import { CLOUD_MAX_VIEWERS, STAGE, LITE_BITRATE, boxBitrate, cloudAllowed, sendsCloud, viaCloud, queuePlace } from '../../shared/live-video.js';
 import { rtc, sendToCloud, watchFromCloud, watchingPc } from './live-cloud.js';
 import { h264IsEasier, picturesMade } from './video-type.js';
-import { soundMode, micFor, soundBitrate } from './sound.js';
+import { micFor, soundBitrate } from './sound.js';
+import { VIDEO, openCamera, takeCamera } from './camera.js';
 import { NET_EVERY, NET_LIMITS, netMeter, readNet } from './net-quality.js';
 
 export class LiveUnavailableError extends Error {}
 
 export const MAX_VIDEO_VIEWERS = 12;
-const VIDEO = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 30 } };
 const VIDEO_SAVER_BITRATE = 350_000; // this phone is in Data saver
 const SAVER_FPS = 15, FULL_FPS = 30, BOXES_FPS = 20; // four or more cameras: every phone draws them all, so fewer pictures of each
 const PICTURES_EVERY = 4000, PICTURES_NONE = 2; // H.264 that makes no picture this often in a row: back to the usual type
@@ -151,26 +151,34 @@ export class LiveStage {
     if (!me) throw new Error('Sign in first.');
     this.me = me; this.roomName = roomName; this.host = roomName.replace(/^legends_/, '');
     this.session = newSession(); this.joinedAt = Date.now();
+    const run = this._run = {}, stopped = () => this._run !== run; // left while it was still connecting
+    // My own picture first: it needs nobody else, and mustn't wait for the connection.
+    const mine = c => {
+      const { stream } = c; this.sound = c.mode;
+      this.local = { stream, audio: stream.getAudioTracks()[0] || null, video: stream.getVideoTracks()[0] || null };
+      this.publishing = true;
+      // What the host switched off on this co-host's seat stays off from the first moment.
+      this.camState = !!this.local.video && !this.policy.isCamOff(me);
+      this.micState = !!this.local.audio && !this.policy.isMuted(me);
+      if (this.local.video) this.local.video.enabled = this.camState;
+      if (this.local.audio) this.local.audio.enabled = this.micState;
+      this.emit();
+    };
+    const ready = publish ? takeCamera() : null;
+    if (ready) mine(ready);
     this.ice = await iceServers();
+    if (stopped()) throw new LiveUnavailableError('Cancelled.');
     this.cloudOk = !!iceCache?.cloud; this.cloudWait = new Map(); this.seen = new Map(); this.dropped = new Set();
-    if (publish) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: micFor(this.sound = soundMode()),
-          video: { ...VIDEO, facingMode: this.facing },
-        });
-        this.local = { stream, audio: stream.getAudioTracks()[0] || null, video: stream.getVideoTracks()[0] || null };
-      } catch (e) {
+    if (publish && !ready) {
+      let camera;
+      try { camera = await openCamera(this.facing); }
+      catch (e) {
         console.warn('[stage] media permission', e);
         throw Object.assign(e, { userMessage: 'Camera/microphone permission is needed to go on stage.' });
       }
+      if (stopped()) { camera.stream.getTracks().forEach(t => t.stop()); throw new LiveUnavailableError('Cancelled.'); }
+      mine(camera);
     }
-    this.publishing = publish;
-    // What the host switched off on this co-host's seat stays off from the first moment.
-    this.camState = !!this.local.video && !this.policy.isCamOff(me);
-    this.micState = !!this.local.audio && !this.policy.isMuted(me);
-    if (this.local.video) this.local.video.enabled = this.camState;
-    if (this.local.audio) this.local.audio.enabled = this.micState;
     // Before the others see me: they should ask Cloudflare for my camera from the start.
     if (publish && this.cloudOk) { const mine = this.session; await this.startSending(); if (this.session !== mine || !this.local.stream) throw new LiveUnavailableError('Cancelled.'); }
     const base = `legendsMesh/${this.host}`;
@@ -845,7 +853,7 @@ export class LiveStage {
     // Everything up to the presence removal runs synchronously, so a new stage for the
     // same room (role switch) always writes its presence after this removal.
     const wasActive = this.active;
-    this.active = false;
+    this.active = false; this._run = null;
     this._unsubs.splice(0).forEach(u => { try { u(); } catch {} });
     for (const uid of [...this.conns.keys()]) this.closeConn(uid);
     this.stopSending(); this.cloudOk = false; clearTimeout(this._later); this._later = null; this._laterN = 0; this.maySend = false; this.toldFull = false; this.limit = 0;
