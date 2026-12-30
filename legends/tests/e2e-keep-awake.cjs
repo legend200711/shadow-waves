@@ -7,6 +7,8 @@
  *   3. a refusal (battery saver) doesn't touch the live, and a tap asks again
  *   4. leaving, and a live that ends: the phone may sleep again
  *   5. a browser without the feature: the live works as before
+ *   6. an iPhone, which says yes only right after a tap until it has said yes once: held without another tap,
+ *      however long the live takes to open; and a lock lost while the page is on the screen comes back by itself
  *
  *   node legends/tests/e2e-keep-awake.cjs   (emulators + static server + worker-dev running)
  */
@@ -20,6 +22,15 @@ const fakeLock = () => {
     const l = { type, released: false, release: async () => { l.released = true; W.held = W.held.filter(x => x !== l); } };
     W.held.push(l); return l;
   } } });
+};
+/** Says yes only within a second of a tap, until it has said yes once. */
+const iPhoneLock = () => {
+  const lock = navigator.wakeLock, ask = lock.request; let tapped = -1e9, trusted = false;
+  addEventListener('click', () => { tapped = performance.now(); }, true);
+  lock.request = async type => {
+    if (!trusted && performance.now() - tapped > 1000) { window.__wake.asked++; throw new DOMException('A tap is needed', 'NotAllowedError'); }
+    trusted = true; return ask(type);
+  };
 };
 const noLock = () => { delete Navigator.prototype.wakeLock; Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: undefined }); };
 /** What a browser does when the page is hidden or shown: the lock goes with the page. */
@@ -71,5 +82,22 @@ const turn = hidden => {
   ok(await until(() => K.has(vic, '.room-ended'), 15000) && await holds(vic, 0), 'and so may a viewer\'s, still on the "ended" screen');
   const before = await asked(vic); await vic.page.mouse.click(5, 300); await vic.page.evaluate(turn, true); await vic.page.evaluate(turn, false); await wait(400);
   ok(await asked(vic) === before && await held(vic) === 0, 'nothing asks for it any more');
+
+  section('6. an iPhone');
+  const ivy = await K.mk('Ivy Phone', 'ivyphone');
+  await ivy.page.evaluate(fakeLock); await ivy.page.evaluate(iPhoneLock);
+  // The camera takes 2.5 s: the live opens long after the tap.
+  await ivy.page.evaluate(() => { const m = navigator.mediaDevices, get = m.getUserMedia.bind(m); m.getUserMedia = async c => { await new Promise(r => setTimeout(r, 2500)); return get(c); }; });
+  await H.go(ivy.page, '/go-live'); await wait(700);
+  ok(await asked(ivy) === 0, 'nothing is asked before the tap');
+  await ivy.page.click('[data-start-live]');
+  ok(await holds(ivy, 1, 1000), 'held from the tap on Go Live');
+  await ivy.page.waitForSelector('#liveChatInput', { timeout: 30000 });
+  ok(await holds(ivy, 1, 2000), 'and in the live, without another tap'); await wait(1500);
+  ok(await held(ivy) === 1, 'once');
+  await ivy.page.evaluate(() => window.__wake.held.forEach(l => l.release()));
+  ok(await holds(ivy, 1, 8000), 'lost while the page is on the screen: held again by itself');
+  await ivy.page.click('[data-end-live]'); await K.yes(ivy);
+  ok(await holds(ivy, 0, 15000), 'the live ends: the phone may sleep');
   await K.finish('The screen stays on');
 })().catch(e => { console.error('CRASH', e); process.exit(1); });

@@ -2,6 +2,7 @@
 import { h, raw, mount } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { navigate } from '../core/router.js';
+import { keepAwake } from '../core/keep-awake.js';
 import { startRoom, goLiveRefusal } from '../services/live.js';
 import { openCamera as openMine, handOver } from '../services/camera.js';
 import { ping } from '../services/presence.js';
@@ -21,6 +22,10 @@ export async function render(root) {
   // camera: 'starting' (or the browser is still asking for it) | 'on' | 'off' (refused or missing).
   // go: null | 'waiting' (tapped, the live starts as soon as the camera is on) | 'starting' (the live is being opened).
   let camera = 'starting', go = null, left = false;
+  // The screen stays on from the tap on Go Live: an iPhone only agrees to that in the tap itself, and the live
+  // opens too long after it. The live then holds it by itself (views/live-room.js).
+  let letSleep = null;
+  const awake = on => { if (on) letSleep ||= keepAwake(); else { letSleep?.(); letSleep = null; } };
   const video = h('video', { autoplay: true, muted: true, playsInline: true });
   const status = h('div.small.muted', { 'data-live-status': '1' });
   const hint = h('p.tiny.muted', { role: 'status', 'data-live-hint': '1' });
@@ -80,7 +85,7 @@ export async function render(root) {
     status.textContent = s ? '' : 'Camera/microphone unavailable — allow access in your browser to broadcast. You can still start the live and enable them later.';
     if (go !== 'waiting') return;
     // Without a camera nothing starts by itself: the button is back, for whoever wants to go live without one.
-    if (s) start(); else { go = null; paintGo(); }
+    if (s) start(); else { go = null; awake(false); paintGo(); }
   }
   /** Why this account can't go live now, told at once. */
   function refused() {
@@ -91,13 +96,13 @@ export async function render(root) {
   /* The button works from the start: a tap while the camera is still starting counts, and the live
      starts by itself as soon as the camera is on (with the title and choices as they are then). */
   function tapGo() {
-    if (go) return;
+    if (go || refused()) return;
+    awake(true);
     if (camera !== 'starting') return start();
-    if (refused()) return;
     go = 'waiting'; paintGo();
   }
   async function start() {
-    if (refused()) { go = null; paintGo(); return; }
+    if (refused()) { go = null; awake(false); paintGo(); return; }
     go = 'starting'; paintGo();
     closeAllSheets(); // the moderators' window, opened while waiting: the live takes over the screen
     try {
@@ -105,10 +110,10 @@ export async function render(root) {
       ping({ live: true }).catch(() => {});
       if (mine) { handOver(mine); mine = null; } // still on: the live goes on with it
       navigate(`/live/${id}`, { replace: true });
-    } catch (e) { toast(errMsg(e), { type: 'error' }); go = null; paintGo(); }
+    } catch (e) { toast(errMsg(e), { type: 'error' }); go = null; awake(false); paintGo(); }
   }
   // What the live needs, fetched while the host is still choosing.
   import('./live-room.js').then(() => import('../services/media.js')).then(m => m.warmUp()).catch(() => {});
   openCamera(); // not awaited: the page (and leaving it) works while the browser is asking
-  return () => { stopAccess.forEach(f => f()); left = true; go = null; mine?.stream.getTracks().forEach(t => t.stop()); mine = null; };
+  return () => { stopAccess.forEach(f => f()); left = true; go = null; awake(false); mine?.stream.getTracks().forEach(t => t.stop()); mine = null; };
 }
