@@ -120,6 +120,7 @@ document.addEventListener('legends:route', e => {
   topbar.classList.toggle('hidden', opts.bare);
   nav.classList.toggle('hidden', ['/auth', '/auth/:mode', '/onboarding', '/restricted', '/maintenance'].includes(r) || adminRoute);
   annRoute = !opts.bare; stripRoute = ['/home', '/live-feed', '/messages'].includes(r);
+  updateRoute = ['/home', '/global', '/live-feed', '/messages', '/notifications', '/legend', '/legend/:uid', '/search', '/settings'].includes(r); // nothing half-written to lose
   document.body.dataset.bare = opts.bare ? '1' : '0';
   paintAnnouncements();
   app.dataset.immersive = opts.immersive ? '1' : '0';
@@ -203,18 +204,20 @@ store.subscribe(s => {
 });
 
 /* ── Platform announcements (from the check-in), shown until dismissed ── */
-let annRoute = false, stripRoute = false;
+let annRoute = false, stripRoute = false, updateRoute = false, updateStrip = null;
 const ANN_HIDDEN = 'legends.annDismissed', ANN_SEEN = 'legends.annSeen';
 const readSet = k => { try { return new Set(JSON.parse(localStorage.getItem(k) || '[]')); } catch { return new Set(); } };
 const writeSet = (k, set) => { try { localStorage.setItem(k, JSON.stringify([...set].slice(-100))); } catch {} };
 function paintAnnouncements() {
   const hidden = readSet(ANN_HIDDEN);
   const list = (store.get().announcements || []).filter(a => a && a.id && !hidden.has(a.id)).slice(0, 2);
-  const strip = pushStrip && stripRoute && list.length < 2 ? [pushStrip] : []; // the offer to turn notifications on
-  annBar.classList.toggle('hidden', !annRoute || !(list.length + strip.length));
-  if (!annRoute || !(list.length + strip.length)) { annBar.replaceChildren(); return; }
+  const first = updateStrip && updateRoute ? [updateStrip] : []; // a new version to refresh to (ui/update-ready.js)
+  const strip = pushStrip && stripRoute && list.length + first.length < 2 ? [pushStrip] : []; // the offer to turn notifications on
+  const any = annRoute && first.length + list.length + strip.length > 0;
+  annBar.classList.toggle('hidden', !any);
+  if (!any) { annBar.replaceChildren(); return; }
   const seen = readSet(ANN_SEEN);
-  annBar.replaceChildren(...list.map(a => {
+  annBar.replaceChildren(...first, ...list.map(a => {
     if (!seen.has(a.id)) { seen.add(a.id); markAnnouncementSeen(a.id); }
     const level = ['info', 'success', 'warning', 'critical'].includes(a.level) ? a.level : 'info';
     const link = typeof a.link === 'string' && (a.link.startsWith('#/') || a.link.startsWith('https://')) ? a.link : null;
@@ -281,5 +284,8 @@ mountNetStatus();
    the first screen on a slow connection. It also shows the notifications (PUSH: not in emulator runs
    that don't ask for them). ── */
 if ('serviceWorker' in navigator && PUSH && (EMULATOR || location.protocol === 'https:')) {
-  afterFirstScreen(() => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+  afterFirstScreen(() => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    import('./ui/update-ready.js').then(m => m.startUpdates({ strip: el => { updateStrip = el; paintAnnouncements(); } })).catch(e => console.warn('[update]', e.message));
+  });
 }

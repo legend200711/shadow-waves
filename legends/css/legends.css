@@ -1611,6 +1611,7 @@ img.gift-art, video.gift-art { object-fit: contain; display: block; user-select:
 .ann-t p { margin: 2px 0 0; color: var(--text-2); }
 .ann-link { display: inline-block; margin-top: 4px; color: var(--electric); font-weight: 700; }
 .ann-x { flex: none; width: 32px; height: 32px; }
+.upd { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .ann-success { border-color: rgba(62,230,168,.4); } .ann-success .ann-ico { background: rgba(62,230,168,.14); color: var(--ok); }
 .ann-warning { border-color: rgba(255,200,97,.45); } .ann-warning .ann-ico { background: rgba(255,200,97,.14); color: var(--gold); }
 .ann-critical { border-color: rgba(255,79,110,.5); } .ann-critical .ann-ico { background: rgba(255,79,110,.16); color: var(--danger); }
